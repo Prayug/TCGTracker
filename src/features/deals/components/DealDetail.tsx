@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import { Basis } from '../../../components/exchange/Price';
-import { formatCurrency, formatPercent } from '../../../utils/cardDisplay';
+import { formatCurrency } from '../../../utils/cardDisplay';
 import type { Deal, IncorrectMatchReason } from '../types';
 import {
   INCORRECT_MATCH_LABELS,
@@ -13,7 +13,7 @@ import {
 } from '../types';
 import { moneyView } from '../moneyView';
 import { qualifiedBecause } from '../qualified';
-import { DealPair } from './DealCard';
+import { DealPair, SavingLine } from './DealCard';
 
 const CHECK_STATUS_LABELS = {
   confirmed: 'Stated in the listing',
@@ -61,7 +61,7 @@ export function DealDetail({
   const live = isLiveAuction(deal);
   const because = qualifiedBecause(deal);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   // The page re-renders every few seconds; the latest close handler must not re-run the focus effect.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -100,7 +100,7 @@ export function DealDetail({
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/50" onClick={onClose} aria-hidden />
-      <aside
+      <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
@@ -181,10 +181,7 @@ export function DealDetail({
                 hours.
               </p>
             ) : (
-              <p className="mt-2 text-[13px] font-medium text-gain">
-                {formatCurrency(deal.discountAmount)} ({formatPercent(deal.discountPercent)}) under
-                the market estimate
-              </p>
+              <SavingLine deal={deal} className="mt-2" />
             )}
             {onOpenCard ? (
               <button
@@ -209,7 +206,7 @@ export function DealDetail({
           <DetailSection title="Is this the right card?">
             {because ? <p className="mb-2 text-[13px] text-ink-secondary">{because}</p> : null}
             {deal.reviewReasons?.length ? (
-              <ul className="mb-2 space-y-1 text-[13px] text-warn">
+              <ul className="mb-2 space-y-1 border-l-2 border-warn pl-2 text-[13px] text-ink-primary">
                 {deal.reviewReasons.map((reason) => (
                   <li key={reason}>{REVIEW_REASON_LABELS[reason]}</li>
                 ))}
@@ -220,7 +217,13 @@ export function DealDetail({
                 {deal.matchChecks.map((check) => (
                   <div key={check.field} className="contents">
                     <dt className="text-ink-secondary">{MATCH_CHECK_LABELS[check.field]}</dt>
-                    <dd className={check.status === 'confirmed' ? 'text-ink-primary' : 'text-warn'}>
+                    <dd
+                      className={
+                        check.status === 'confirmed'
+                          ? 'text-ink-secondary'
+                          : 'font-medium text-ink-primary'
+                      }
+                    >
                       {CHECK_STATUS_LABELS[check.status]}
                     </dd>
                   </div>
@@ -295,7 +298,7 @@ export function DealDetail({
               </div>
             </dl>
             {deal.riskFlags.length > 0 ? (
-              <ul className="mt-2 space-y-1 text-[13px] text-warn">
+              <ul className="mt-2 space-y-1 border-l-2 border-warn pl-2 text-[13px] text-ink-primary">
                 {deal.riskFlags.map((flag) => (
                   <li key={flag}>{RISK_FLAG_LABELS[flag]}</li>
                 ))}
@@ -307,7 +310,7 @@ export function DealDetail({
             </p>
           </DetailSection>
         </div>
-      </aside>
+      </div>
     </>
   );
 }

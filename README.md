@@ -36,20 +36,24 @@ Supports **Pokemon** and **One Piece** via an in-app game switcher.
 
 ### Collection
 - **Browse** — search by name/set/rarity with undervalued, population, and return filters
-- **Vault** — log purchases, track portfolio value and P/L
-- **Sets** — generation-grouped set tracker with completion rings
+- **Vault** — one lot per acquisition, with the exact finish and what you paid (an unknown cost stays unknown, never $0). A ledger with sales and undo, a visual shelf, CSV import and export that round-trip, and a dated portfolio history
+- **Sets** — generation-grouped set tracker; completion and cost to complete follow the scope you choose (base set, master set, reverse holos), and the scope lives in the URL
 - **Binders** — page-style collection views for organizing owned cards
 - **Wishlist** — save cards and sets you want next
+- **Decision journal** — write down why you bought, passed or sold, frozen against that day's market, and see later what happened
 
 ### Market
-- **Price tracker** — personal watchlists, 7-day movers, and price alerts
+- **Card research** — the exact print and its family of finishes, an observed price history that marks its gaps, and a check of a seller's price against the basis after fees
+- **Market replay** — step through a card's market from a past day, with no hindsight in what is shown
+- **Price tracker** — personal watchlists, 7-day movers, and price alerts that fire once per real crossing
 - **Market insights** — AI predictions (7d → 1yr), recovery/momentum/overheat categories, return calibration, backtests, and Groq-powered explanations
 
 ### Tools
+- **Card show mode** — a table for buying at a card show: a budget, an offer share, the pile in front of you (an unknown price is never counted as $0), an offline queue, and a read-only offer link for the seller
 - **Pack shop** — tiered simulated rips with boosted mode and cinematic 3D open (React Three Fiber)
 - **Card scanner** — camera / upload recognition via a Python OCR backend
 - **Phone capture** — QR-linked mobile capture sessions for scanner and grading workflows
-- **Grading** — photo-based condition estimates with sub-scores and history
+- **Grading** — photo-based condition estimates with sub-scores and history; a sub-score the photos cannot support is withheld with its reason
 
 ### Product polish
 - Dark / light themes · command palette (`Ctrl/Cmd+K`) · responsive layout · JWT auth
@@ -215,6 +219,27 @@ npm run dev
 npm test
 npm run build
 ```
+
+### Working without touching anything live
+
+```bash
+npm run build:shared                          # shared package, needed by the backend
+(cd backend && npx ts-node --transpile-only src/scripts/buildSeedDb.ts)   # synthetic seed in .isolated/seed/
+scripts/isolated-api.sh dev 4101 "$PWD/.isolated/seed/tcg-seed.db"   # private copy: jobs off, mail to a local sink, outbound network blocked
+VITE_API_URL=http://127.0.0.1:4101 npm run dev
+npm run e2e                                   # browser stories on a production build and an isolated API
+npm run verify                                # every check in one run, with a summary table
+node scripts/gallery.mjs --base http://127.0.0.1:5173 --out .isolated/shots/after   # screenshots of every route
+```
+
+`scripts/isolated-api.sh NAME PORT [snapshot|empty|/path/to.db]` refuses port
+3001 and the live database, and keeps its copy under `.isolated/` (ignored by
+Git). The synthetic seed
+(`backend/src/scripts/buildSeedDb.ts`) uses real card numbering and invented
+prices. Work in progress, acceptance results and the design direction are in
+[`docs/moonshot/PROGRESS.md`](./docs/moonshot/PROGRESS.md),
+[`docs/moonshot/ACCEPTANCE.md`](./docs/moonshot/ACCEPTANCE.md) and
+[`docs/design/collectors-exchange.md`](./docs/design/collectors-exchange.md).
 
 ---
 

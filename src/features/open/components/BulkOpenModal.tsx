@@ -161,7 +161,7 @@ export const BulkOpenModal: React.FC<BulkOpenModalProps> = ({
 
         <div className="mt-4 min-h-0 flex-1 overflow-y-auto pb-2 pr-1">
           <div className="mb-3 flex items-center gap-2">
-            <Package className="h-4 w-4 text-gold" />
+            <Package className="h-4 w-4 text-ink-muted" aria-hidden />
             <h4 className="text-sm font-bold text-ink-primary">
               Chase hits ({session.hits.length}
               {stackedHits.length !== session.hits.length ? ` · ${stackedHits.length} unique` : ''})

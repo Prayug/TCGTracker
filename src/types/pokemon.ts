@@ -186,7 +186,7 @@ export type CardCondition =
 
 export interface VaultStats {
   totalCards: number;
-  totalValue: number; // Sum of effective purchase prices (unset → market)
+  totalValue: number; // Known basis only: sum of recorded costs; an unknown cost adds nothing
   currentValue: number; // Sum of current market prices
   profit: number; // Difference between current and purchase
   profitPercentage: number;

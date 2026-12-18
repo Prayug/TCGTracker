@@ -727,7 +727,12 @@ export function buildGradeDecision(
           highScores: highCategoryScores(result),
         })
     : null;
-  if (psaRange && surfaceUnknown && !knockout) {
+  // A range from the vision service already accounts for the axes it withheld;
+  // only a range worked out here, or an older report's surface flags, is widened.
+  const widen = Boolean(
+    result.surfaceRefused || result.surfaceRetakeRecommended || (surfaceWithheld && !backendRange)
+  );
+  if (psaRange && widen && !knockout) {
     psaRange = {
       low: Math.max(1, psaRange.low - 1),
       high: Math.min(10, psaRange.high + 1),
@@ -744,12 +749,22 @@ export function buildGradeDecision(
     economics,
   });
 
-  const limiter = rankedCategories(result)[0];
+  const measured = rankedCategories(result).filter((row) => row.score != null);
+  const limiter = measured[0];
+  // Nothing tells the categories apart when they share a score and the first has
+  // no defect, so none of them is called the weakest.
+  const tied =
+    limiter != null &&
+    measured.length > 1 &&
+    limiter.defects.length === 0 &&
+    measured.every((row) => row.score === limiter.score);
   const why = knockoutRow
     ? `${knockoutRow.text} is why this copy cannot grade higher.`
-    : limiter
-      ? `${limiter.label} is the weakest category.`
-      : 'No major issues detected.';
+    : !limiter
+      ? 'No category could be measured from these photos.'
+      : tied
+        ? 'All measured categories score the same.'
+        : `${limiter.label} is the weakest category.`;
 
   const hypo = hypotheticalGradeWithoutKnockouts(result, impacts);
   const counterfactual =

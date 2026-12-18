@@ -15,7 +15,6 @@ import {
   finishName,
   groupLotsByPrint,
   ledgerStats,
-  lotQuote,
   money,
   numberOf,
   setNameOf,
@@ -25,6 +24,7 @@ import {
   type PrintGroup,
 } from './lotModel';
 import { useVaultLots } from './useVaultLots';
+import { useLotQuotes, waitingCopies } from './useLotQuotes';
 import { cn } from '@/lib/utils';
 
 /** Groups mounted per step; more mount as the list scrolls (each row also skips offscreen paint). */
@@ -92,11 +92,14 @@ export function LotLedger({ game }: { game: VaultGame }) {
   const listRef = useRef<HTMLUListElement>(null);
   const sentinel = useRef<HTMLLIElement>(null);
 
+  // One set of marks for the rows, the totals and the insurance inventory.
+  const quotes = useLotQuotes(lots);
+  const { quoteFor } = quotes;
   const groups = useMemo(() => {
-    const all = groupLotsByPrint(lots);
+    const all = groupLotsByPrint(lots, quoteFor);
     const focused = focus ? all.filter((g) => g.key === focus) : [];
     return sortGroups(focused.length > 0 ? focused : filterGroups(all, query), sort);
-  }, [lots, query, sort, focus]);
+  }, [lots, quoteFor, query, sort, focus]);
   const focused = Boolean(focus && groups.length === 1 && groups[0].key === focus);
 
   useEffect(() => {
@@ -112,7 +115,10 @@ export function LotLedger({ game }: { game: VaultGame }) {
       },
       { replace: true }
     );
-  const stats = useMemo(() => ledgerStats(lots), [lots]);
+  const stats = useMemo(() => ledgerStats(lots, quoteFor), [lots, quoteFor]);
+  const waiting = waitingCopies(lots, quotes);
+  const loadingQuotes = quotes.status === 'loading' && waiting > 0;
+  const failedQuotes = quotes.status === 'failed' && waiting > 0;
   const byId = useMemo(() => new Map(lots.map((l) => [l.lotId, l])), [lots]);
   const selectedLots = [...selected]
     .map((id) => byId.get(id))
@@ -206,32 +212,69 @@ export function LotLedger({ game }: { game: VaultGame }) {
     <section aria-label="Ledger" className="space-y-4">
       <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2 border-b border-border-subtle pb-3">
         <p className="text-[14px] text-ink-secondary">
-          <span className="font-mono tabular-nums text-ink-primary">{stats.copies}</span> copies in{' '}
-          <span className="font-mono tabular-nums text-ink-primary">{stats.lots}</span> lots
+          <span className="font-mono tabular-nums text-ink-primary">{stats.copies}</span>{' '}
+          {stats.copies === 1 ? 'copy' : 'copies'} in{' '}
+          <span className="font-mono tabular-nums text-ink-primary">{stats.lots}</span>{' '}
+          {stats.lots === 1 ? 'lot' : 'lots'}
         </p>
         <p className="text-[14px] text-ink-secondary">
           Market{' '}
-          <span className="font-mono tabular-nums text-ink-primary">
-            {stats.marketValueCents === null ? 'unknown' : money(stats.marketValueCents)}
-          </span>
-          {stats.unquotedCopies > 0 ? (
-            <span className="text-ink-muted"> · {stats.unquotedCopies} without a quote</span>
+          {stats.marketValueCents === null ? (
+            <span className="text-ink-muted">
+              {loadingQuotes
+                ? `looking up today’s price for ${waiting} ${waiting === 1 ? 'copy' : 'copies'}`
+                : 'unknown'}
+            </span>
+          ) : (
+            <span className="font-mono tabular-nums text-ink-primary">
+              {money(stats.marketValueCents)}
+            </span>
+          )}
+          {loadingQuotes && stats.marketValueCents !== null ? (
+            <span className="text-ink-muted">
+              {' '}
+              · looking up today’s price for {waiting} more {waiting === 1 ? 'copy' : 'copies'}
+            </span>
+          ) : null}
+          {stats.unquotedCopies - (loadingQuotes ? waiting : 0) > 0 ? (
+            <span className="text-ink-muted">
+              {' '}
+              · {stats.unquotedCopies - (loadingQuotes ? waiting : 0)} without a quote
+            </span>
           ) : null}
         </p>
         <p className="text-[14px] text-ink-secondary">
-          Known cost{' '}
-          <span className="font-mono tabular-nums text-ink-primary">
-            {money(stats.knownBasisCents)}
-          </span>
-          <span className="text-ink-muted">
-            {' '}
-            · {stats.costKnownCopies} of {stats.copies} copies
-          </span>
+          {stats.costKnownCopies === 0 ? (
+            <>
+              Cost <span className="text-ink-muted">not recorded</span>
+              {stats.copies > 0 ? (
+                <span className="text-ink-muted">
+                  {' '}
+                  for {stats.copies === 1 ? 'this copy' : `any of ${stats.copies} copies`}
+                </span>
+              ) : null}
+            </>
+          ) : (
+            <>
+              Known cost{' '}
+              <span className="font-mono tabular-nums text-ink-primary">
+                {money(stats.knownBasisCents)}
+              </span>
+              <span className="text-ink-muted">
+                {' '}
+                · {stats.costKnownCopies} of {stats.copies} {stats.copies === 1 ? 'copy' : 'copies'}
+              </span>
+            </>
+          )}
         </p>
         <p className="text-[14px] text-ink-secondary">
           Unrealized{' '}
           {stats.unrealizedCents === null ? (
-            <span className="text-ink-muted">not stated (no copy has both a cost and a quote)</span>
+            <span className="text-ink-muted">
+              {loadingQuotes
+                ? 'waiting for today’s prices'
+                : 'not stated (no copy has both a cost and a quote)'}
+            </span>
           ) : (
             <>
               <span
@@ -276,6 +319,19 @@ export function LotLedger({ game }: { game: VaultGame }) {
                 with no cost
               </span>
             ) : null}
+          </p>
+        ) : null}
+        {failedQuotes ? (
+          <p role="status" className="basis-full text-[14px] text-ink-secondary">
+            Today’s prices could not be loaded, so {waiting}{' '}
+            {waiting === 1 ? 'copy is' : 'copies are'} shown without a quote.{' '}
+            <button
+              type="button"
+              className="min-h-[44px] text-accent hover:underline"
+              onClick={quotes.retry}
+            >
+              Try again
+            </button>
           </p>
         ) : null}
       </div>
@@ -338,11 +394,12 @@ export function LotLedger({ game }: { game: VaultGame }) {
         <button
           type="button"
           className="btn-ghost min-h-[44px]"
-          disabled={stats.copies === 0}
+          // Not while prices are being looked up: a copy would be listed as unvalued only for that.
+          disabled={stats.copies === 0 || loadingQuotes}
           onClick={() =>
             download(
               `tcg-insurance-inventory-${game}-${stamp}.csv`,
-              exportInsuranceCsv(lots, lotQuote)
+              exportInsuranceCsv(lots, quoteFor)
             )
           }
         >
@@ -467,7 +524,11 @@ export function LotLedger({ game }: { game: VaultGame }) {
                     <span className="block font-mono text-[14px] tabular-nums text-ink-primary">
                       {value === null ? (
                         <span className="text-ink-muted">
-                          {group.copies > 0 ? 'No quote' : 'Sold out'}
+                          {group.copies === 0
+                            ? 'Sold out'
+                            : quotes.status === 'loading' && quotes.isWaiting(group.key)
+                              ? 'Looking up'
+                              : 'No quote'}
                         </span>
                       ) : (
                         money(value)

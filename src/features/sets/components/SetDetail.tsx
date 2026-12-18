@@ -47,6 +47,7 @@ import { lotsFromVault } from '../scope/holdings';
 import {
   buildOnePieceSlotViews,
   buildPokemonSlotViews,
+  slotDisplayName,
   wishKey,
   type SetSlotView,
 } from '../scope/setView';
@@ -571,7 +572,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
                 <CardRow
                   key={status.slot.slotId}
                   item={checklistRowItem(view, status, quote)}
-                  href={cardPath(view.card.id)}
+                  href={rowHref(view)}
                   action={{
                     label: status.owned ? 'Add a copy' : 'Add to vault',
                     onClick: () => setAdding(view),
@@ -627,7 +628,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
 };
 
 function slotName(view: SetSlotView): string {
-  return view.tag ? `${view.card.name} (${view.tag})` : view.card.name;
+  return slotDisplayName(view);
 }
 
 /** The shared quote the API sent for this slot's finish, when it sent one. */
@@ -635,10 +636,19 @@ function slotQuote(view: SetSlotView): SetSlotQuote | null {
   return view.card.finishes?.find((f) => f.slotId === view.slot.slotId)?.quote ?? null;
 }
 
+/** Card research on this row's own finish, so the page opens on the price the row shows. */
+function rowHref(view: SetSlotView): string {
+  return view.variantKey
+    ? `${cardPath(view.card.id)}?finish=${encodeURIComponent(view.variantKey)}`
+    : cardPath(view.card.id);
+}
+
 /** The finish a row is: its tag for a reverse, parallel or other finish, else the primary finish. */
 function rowFinish(view: SetSlotView): string | null {
   if (view.tag) return view.tag;
-  return view.card.finishes?.find((f) => f.slotId === view.slot.slotId)?.label ?? null;
+  const finish = view.card.finishes?.find((f) => f.slotId === view.slot.slotId);
+  // A card the catalog lists no finish for is quoted in its default finish; name that one.
+  return finish?.label ?? finish?.quote?.finishLabel ?? null;
 }
 
 function shortDay(day: string | null | undefined): string | null {

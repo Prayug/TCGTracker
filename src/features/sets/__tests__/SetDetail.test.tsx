@@ -398,6 +398,10 @@ describe('set page: checklist rows, gaps and hand-offs', () => {
     const gullReverse = rows.find((r) => r.getAttribute('data-card-id') === 'tst-1::reverse')!;
     expect(gullReverse.textContent).toContain('$0.25');
     expect(gullReverse.textContent).toContain('Not owned');
+    // The name opens card research on the same finish, where the same quote is the headline.
+    expect(within(gullReverse).getByRole('link', { name: 'Gull' }).getAttribute('href')).toBe(
+      '/card/tst-1?finish=reverseHolofoil'
+    );
   });
 
   it('adds a copy in the row’s own finish, with that finish’s market reference in cents', async () => {

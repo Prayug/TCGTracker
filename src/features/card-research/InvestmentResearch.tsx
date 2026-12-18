@@ -153,16 +153,31 @@ export function InvestmentResearch({
                           {s.bullish ? ' (supports buying)' : ' (argues against)'}
                         </span>
                       </p>
-                      {evidenceLine(s.evidence) ? (
-                        <p className="mt-0.5 font-mono text-[11.5px] text-ink-muted">
-                          {evidenceLine(s.evidence)}
-                        </p>
-                      ) : null}
                     </div>
                   </li>
                 ))}
               </ul>
             )}
+            {/* The why reads in sentences; the raw inputs behind it open on request. */}
+            {signals.some((s) => evidenceLine(s.evidence)) ? (
+              <details className="mt-2">
+                <summary className="inline-flex min-h-11 cursor-pointer items-center text-[12.5px] text-accent sm:min-h-0">
+                  The figures behind these signals
+                </summary>
+                <dl className="mt-1 space-y-1.5 text-[12.5px]">
+                  {signals
+                    .filter((s) => evidenceLine(s.evidence))
+                    .map((s) => (
+                      <div key={s.id}>
+                        <dt className="text-ink-secondary">{s.label}</dt>
+                        <dd className="font-mono text-[11.5px] text-ink-muted">
+                          {evidenceLine(s.evidence)}
+                        </dd>
+                      </div>
+                    ))}
+                </dl>
+              </details>
+            ) : null}
           </div>
 
           <div className="grid gap-6 sm:grid-cols-2">

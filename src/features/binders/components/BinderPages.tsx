@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ChevronLeft, ChevronRight, Lock, MoreHorizontal } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Lock, MoreHorizontal } from 'lucide-react';
 import { CardArt } from '../../../components/exchange/CardArt';
 import type { Binder } from '../types';
 import {
@@ -17,24 +17,12 @@ import {
   moveWithin,
   pocketCard,
   pocketKind,
+  pocketLabel,
   pocketPlace,
 } from '../binderLayout';
 import { coverFor, type BinderCover } from '../binderCovers';
 import { usePrefersReducedMotion } from '../../../hooks/useMotionPreferences';
 import { cn } from '@/lib/utils';
-
-/** Screen-reader and tooltip text for a pocket: where it is and what is in it. */
-export function pocketLabel(p: Pocket, perPage = 9): string {
-  const { page, pocket } = pocketPlace(p.index, perPage);
-  const where = `Page ${page}, pocket ${pocket}`;
-  const name = p.card?.cardName ?? p.card?.cardId ?? 'card';
-  const kind = pocketKind(p.slot);
-  const lock = p.slot?.locked ? ', locked' : '';
-  if (kind === 'empty') return `${where}: empty`;
-  if (kind === 'vacant') return `${where}: open since ${name} was sold${lock}`;
-  if (kind === 'owned') return `${where}: ${name}, ${p.slot?.mirror ? 'mirror of a copy placed elsewhere' : 'your copy'}${lock}`;
-  return `${where}: ${name}, planned${lock}`;
-}
 
 /** The short caption under a pocket: what kind of pocket it is, in words. */
 function PocketCaption({ pocket }: { pocket: Pocket }) {
@@ -72,10 +60,12 @@ export function PocketFace({
   pocket,
   small = false,
   caption = false,
+  selected = false,
 }: {
   pocket: Pocket;
   small?: boolean;
   caption?: boolean;
+  selected?: boolean;
 }) {
   const kind = pocketKind(pocket.slot);
   return (
@@ -84,7 +74,8 @@ export function PocketFace({
         className={cn(
           'sleeve relative block aspect-[63/88] w-full',
           (kind === 'empty' || kind === 'vacant') && 'sleeve-empty',
-          kind === 'planned' && 'outline-dashed outline-1 -outline-offset-2 outline-[var(--rule-strong)]'
+          kind === 'planned' &&
+            'outline-dashed outline-1 -outline-offset-2 outline-[var(--rule-strong)]'
         )}
       >
         {pocket.card && kind !== 'empty' ? (
@@ -102,7 +93,14 @@ export function PocketFace({
       </span>
       {caption ? (
         <span className="mt-1 flex h-4 items-center text-[11px] leading-none">
-          <PocketCaption pocket={pocket} />
+          {selected ? (
+            <span className="inline-flex items-center gap-1 font-medium text-accent">
+              <Check className="h-3 w-3" aria-hidden />
+              Selected
+            </span>
+          ) : (
+            <PocketCaption pocket={pocket} />
+          )}
         </span>
       ) : null}
     </span>
@@ -256,7 +254,12 @@ export function BinderPages({
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       const next = moveWithin(pos, e.key, cols, dims.rows);
-      if (next === pos && e.key === 'ArrowRight' && pos % cols === cols - 1 && current < spreads - 1) {
+      if (
+        next === pos &&
+        e.key === 'ArrowRight' &&
+        pos % cols === cols - 1 &&
+        current < spreads - 1
+      ) {
         goSpread(current + 1);
         setFocus(pos - (cols - 1));
         return;
@@ -294,7 +297,8 @@ export function BinderPages({
   };
 
   const dragProps = (p: Pocket) => ({
-    draggable: Boolean(p.card) && !busy && !selectMode && !p.slot?.locked && pocketKind(p.slot) !== 'vacant',
+    draggable:
+      Boolean(p.card) && !busy && !selectMode && !p.slot?.locked && pocketKind(p.slot) !== 'vacant',
     onDragStart: (e: DragEvent) => {
       setDragFrom(p);
       e.dataTransfer.effectAllowed = 'move';
@@ -347,11 +351,7 @@ export function BinderPages({
             return (
               <div key={p.index} role="gridcell" className="group/pocket relative min-w-0">
                 <motion.div
-                  animate={
-                    isHeld && !reduced
-                      ? { y: -8, scale: 1.04 }
-                      : { y: 0, scale: 1 }
-                  }
+                  animate={isHeld && !reduced ? { y: -8, scale: 1.04 } : { y: 0, scale: 1 }}
                   transition={{ duration: 0.16, ease: [0.2, 0.8, 0.2, 1] }}
                 >
                   <button
@@ -367,17 +367,22 @@ export function BinderPages({
                     aria-pressed={selectMode ? isSelected : isHeld}
                     aria-label={`${pocketLabel(p, dims.perPage)}${isHeld ? ', picked up' : ''}${isSelected ? ', selected' : ''}`}
                     className={cn(
-                      'block w-full rounded-[4.6%/3.3%] text-left',
-                      p.card && !selectMode && !p.slot?.locked && 'cursor-grab active:cursor-grabbing',
+                      'relative block w-full rounded-[4.6%/3.3%] text-left',
+                      p.card &&
+                        !selectMode &&
+                        !p.slot?.locked &&
+                        'cursor-grab active:cursor-grabbing',
                       isHeld &&
-                        'shadow-[0_18px_30px_-12px_rgba(0,0,0,0.6)] outline outline-2 outline-offset-2 outline-accent',
-                      isSelected && 'outline outline-2 outline-offset-2 outline-accent',
-                      isOver && 'outline outline-2 outline-offset-2 outline-[var(--gold-line)]',
+                        'shadow-[0_18px_30px_-12px_rgba(0,0,0,0.6)] ring-2 ring-accent ring-offset-2 ring-offset-[var(--surface-base)]',
+                      isSelected &&
+                        'ring-2 ring-accent ring-offset-2 ring-offset-[var(--surface-base)]',
+                      isOver &&
+                        'ring-2 ring-[var(--gold-line)] ring-offset-2 ring-offset-[var(--surface-base)]',
                       dragFrom?.index === p.index && 'opacity-40'
                     )}
                     {...dragProps(p)}
                   >
-                    <PocketFace pocket={p} caption />
+                    <PocketFace pocket={p} caption selected={isSelected} />
                   </button>
                 </motion.div>
                 {onOpenPocket && !selectMode ? (
@@ -468,7 +473,13 @@ export function BinderPages({
         className="binder-shell mx-auto rounded-[22px] p-2.5 sm:p-3.5"
         style={{
           background: cover.bg,
-          maxWidth: per === 2 ? (dims.cols === 2 ? '52rem' : '68rem') : dims.cols === 2 ? '26rem' : '34rem',
+          // Facing pages fit the window height: width follows the spread's proportions.
+          maxWidth:
+            per === 2
+              ? `min(68rem, max(36rem, calc((100vh - 15rem) * ${((dims.cols * 2) / (dims.rows * 1.55)).toFixed(2)})))`
+              : dims.cols === 2
+                ? '26rem'
+                : '34rem',
         }}
       >
         <div

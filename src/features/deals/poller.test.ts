@@ -328,6 +328,98 @@ describe('deal poller', () => {
   });
 });
 
+describe('no reconnect storm', () => {
+  it('switching tabs does not jump a Retry-After from our own server', async () => {
+    const h = harness();
+    h.poller.start();
+    await h.answer(0, new Failure(429, 120_000));
+    await h.advance(5_000);
+    h.setHidden(true);
+    h.setHidden(false);
+    expect(h.calls).toHaveLength(1);
+    expect(h.poller.getState().nextAttemptAt).toBe(START + 120_000);
+    await h.advance(114_999);
+    expect(h.calls).toHaveLength(1);
+    await h.advance(1);
+    expect(h.calls).toHaveLength(2);
+  });
+
+  it('twenty quick tab switches during an outage add no request before the backoff ends', async () => {
+    const h = harness();
+    h.poller.start();
+    await h.answer(0, result());
+    await h.advance(POLL_WHEN_IDLE_MS);
+    await h.answer(1, new Failure(null));
+    // Backing off: the next try is 2 s away.
+    for (let i = 0; i < 20; i += 1) {
+      h.setHidden(true);
+      h.setHidden(false);
+    }
+    expect(h.calls).toHaveLength(2);
+    await h.advance(2_000);
+    expect(h.calls).toHaveLength(3);
+  });
+
+  it('an eBay quota window is not polled through by showing the tab again', async () => {
+    const h = harness();
+    h.poller.start();
+    await h.answer(
+      0,
+      result({
+        state: 'upstream_quota',
+        cooldownReason: 'quota',
+        stateDetail: {
+          retryAt: new Date(START + 2 * 3_600_000).toISOString(),
+          stalledForMs: null,
+          staleReason: null,
+        },
+      })
+    );
+    await h.advance(10 * 60_000);
+    h.setHidden(true);
+    await h.advance(10 * 60_000);
+    h.setHidden(false);
+    expect(h.calls).toHaveLength(1);
+    await h.advance(2 * 3_600_000);
+    expect(h.calls).toHaveLength(2);
+  });
+
+  it('a poll that came due while the tab was hidden still runs as soon as it is shown', async () => {
+    const h = harness();
+    h.poller.start();
+    await h.answer(0, result({ scanning: true, state: 'first_scan' }));
+    h.setHidden(true);
+    await h.advance(POLL_WHILE_SCANNING_MS + 1);
+    h.setHidden(false);
+    expect(h.calls).toHaveLength(2);
+  });
+
+  it('coming back online with older deals on screen reads as connecting until the server answers', async () => {
+    const h = harness();
+    h.poller.start();
+    await h.answer(0, result({ scanning: true, state: 'first_scan' }));
+    h.setOnline(false);
+    h.setOnline(true);
+    expect(h.calls).toHaveLength(2);
+    expect(h.poller.getState().connection).toBe('connecting');
+    await h.answer(1, result());
+    expect(h.poller.getState().connection).toBe('online');
+  });
+
+  it('remembers whether the server answered with an error or could not be reached', async () => {
+    const h = harness();
+    h.poller.start();
+    await h.answer(0, new Failure(500));
+    expect(h.poller.getState()).toMatchObject({ connection: 'reconnecting', lastErrorStatus: 500 });
+    await h.advance(2_000);
+    await h.answer(1, new Failure(null));
+    expect(h.poller.getState().lastErrorStatus).toBeNull();
+    await h.advance(4_000);
+    await h.answer(2, result());
+    expect(h.poller.getState()).toMatchObject({ connection: 'online', lastErrorStatus: null });
+  });
+});
+
 describe('snapshot kept on this device', () => {
   function store() {
     const map = new Map<string, string>();

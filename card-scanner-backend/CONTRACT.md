@@ -524,7 +524,8 @@ Rules the Node and TypeScript sides must preserve:
   came from: `border-fit` (propagated from measured border spread and edge
   localization), `heuristic-band` (a fixed band for a classical detector that
   has no held-out calibration) or `calibration` (a calibration file fitted on
-  held-out labelled data; none ships today).
+  the validation split of real labelled cards, never on the test split; none
+  ships today).
 - `overall.status` is `withheld` with `estimate: null` when fewer than two axes
   were measured or when centering, corners and edges are all withheld.
   `axesUsed` lists exactly the axes that fed `estimate`.

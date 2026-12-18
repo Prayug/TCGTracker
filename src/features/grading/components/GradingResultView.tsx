@@ -41,6 +41,9 @@ import { InspectCanvas } from './InspectCanvas';
 import { InspectionStepper } from './InspectionSteps';
 import { GradeOutcomeChart } from './GradeOutcomeChart';
 import { CenteringRuler } from './CenteringRuler';
+import { StraightenedPair } from './StraightenedPair';
+import { FindingsList } from './FindingsList';
+import { orderedClaims } from '../findings';
 
 interface GradingResultViewProps {
   result: GradingResult;
@@ -76,7 +79,7 @@ const LEVEL_CLASS: Record<ImpactLevel, string> = {
 const CONFIDENCE_COPY: Record<'low' | 'moderate' | 'high', string> = {
   high: 'From these photos',
   moderate: 'From these photos, moderate confidence',
-  low: 'Lower confidence: a retake would narrow it',
+  low: 'From these photos, lower confidence',
 };
 
 const REASONS: { id: DisputeReason; label: string }[] = [
@@ -114,6 +117,8 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
   const [reasonFor, setReasonFor] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [inQueue, setInQueue] = useState(false);
+  const [activeClaim, setActiveClaim] = useState<string | null>(null);
+  const claims = useMemo(() => orderedClaims(result), [result]);
 
   useEffect(() => {
     const next = rankedCategories(result);
@@ -126,6 +131,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
     setReasonFor(null);
     setAdvancedOpen(false);
     setInQueue(isInSubmissionQueue(result.id));
+    setActiveClaim(null);
   }, [result.id]);
 
   const decision = useMemo(
@@ -209,6 +215,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
       action: decision.recommendation,
       psaRangeLabel: decision.psaRangeLabel || 'PSA estimate',
       expectedUpside: decision.economics?.expectedUpside ?? null,
+      predicted: decision.psaRange,
     });
     setInQueue(true);
     onQueueChange?.();
@@ -253,6 +260,22 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
             wearMarks={wearMarks}
             showWearMarks={showWearMarks}
             onToggleWearMarks={() => setShowWearMarks((v) => !v)}
+          />
+          <FindingsList
+            result={result}
+            activeId={activeClaim}
+            onSelect={(claim) => {
+              setSide(claim.side === 'back' ? 'back' : 'front');
+              setActiveClaim(claim.id);
+            }}
+            className="mt-4"
+          />
+          <StraightenedPair
+            result={result}
+            side={side}
+            claims={claims}
+            activeId={activeClaim}
+            className="mt-4"
           />
           <CenteringRuler result={result} side={side} className="mt-4" />
         </div>

@@ -19,7 +19,7 @@ import {
   SimulatedPull,
   simulatedTotals,
 } from '../simulatedCollection';
-import type { CatalogPack, PackCatalog, PackRequestError } from '../types';
+import type { CatalogPack, PackCatalog, PackGame, PackRequestError } from '../types';
 
 /** How often to ask again while the server is still preparing its pool. */
 const WARMING_POLL_MS = 2000;
@@ -68,7 +68,9 @@ export const PackShop: React.FC<PackShopProps> = ({
     return cached ? { status: 'ready', catalog: cached } : { status: 'loading' };
   });
   const [reloadKey, setReloadKey] = useState(0);
-  const [selectedPackId, setSelectedPackId] = useState<string | null>(null);
+  // The pack is chosen for one game. Pack ids repeat across games, so a choice
+  // made under the other game never opens (or keeps open) this game's pack.
+  const [selected, setSelected] = useState<{ game: PackGame; packId: string } | null>(null);
   const [boostedPacks, setBoostedPacks] = useState<Record<string, boolean>>({});
   const savedPulls = useSimulatedPulls(collection, game);
 
@@ -116,12 +118,20 @@ export const PackShop: React.FC<PackShopProps> = ({
     void collection.refreshFromAccount(game);
   }, [collection, game]);
 
+  // A game switch closes the pack dialog (and so drops any rip in flight); it
+  // does not come back when the game is switched back.
+  useEffect(() => setSelected(null), [game]);
+
   // The history lives in this browser's storage and is cheap to read.
   const history = service.getHistory(game);
 
-  const catalog = state.status === 'ready' ? state.catalog : null;
+  // Until the effect above catches up with a game switch, the state can still
+  // hold the other game's catalog; it is never shown under this game's header.
+  const catalog = state.status === 'ready' && state.catalog.game === game ? state.catalog : null;
   const selectedPack: CatalogPack | null =
-    catalog?.packs.find((pack) => pack.id === selectedPackId) ?? null;
+    selected && selected.game === game
+      ? (catalog?.packs.find((pack) => pack.id === selected.packId) ?? null)
+      : null;
   const pool = catalog?.pool ?? null;
   const totals = simulatedTotals(savedPulls);
 
@@ -301,7 +311,7 @@ export const PackShop: React.FC<PackShopProps> = ({
                         type="button"
                         className="btn-primary mt-auto h-11 w-full justify-center"
                         disabled={!canOpen}
-                        onClick={() => setSelectedPackId(pack.id)}
+                        onClick={() => setSelected({ game, packId: pack.id })}
                       >
                         {boosted ? 'Open boosted pack' : 'Open pack'}
                       </button>
@@ -504,7 +514,7 @@ export const PackShop: React.FC<PackShopProps> = ({
         initialBoosted={selectedPack ? !!boostedPacks[selectedPack.id] : false}
         service={service}
         collection={collection}
-        onClose={() => setSelectedPackId(null)}
+        onClose={() => setSelected(null)}
       />
     </div>
   );

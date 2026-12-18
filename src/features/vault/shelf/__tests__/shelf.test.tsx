@@ -8,11 +8,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
-const { sendVaultMutations, fetchVaultLots } = vi.hoisted(() => ({
+const { sendVaultMutations, fetchVaultLots, fetchCardQuotes } = vi.hoisted(() => ({
   sendVaultMutations: vi.fn(),
   fetchVaultLots: vi.fn(),
+  fetchCardQuotes: vi.fn(),
 }));
 vi.mock('../../../../services/portfolioApiService', () => ({ sendVaultMutations, fetchVaultLots }));
+vi.mock('../../../card-research/quote', () => ({ fetchCardQuotes }));
 vi.mock('../../../../services/authService', () => ({ authService: { getUser: () => null } }));
 vi.mock('focus-trap-react', () => ({
   default: ({ children }: { children: ReactNode }) => children,
@@ -24,6 +26,7 @@ import { shelfSections } from '../shelfModel';
 import { VaultShelf } from '../VaultShelf';
 import { FirstUse } from '../FirstUse';
 import { exampleLots } from '../exampleLots';
+import { clearLotQuoteCache } from '../../lots/useLotQuotes';
 
 const evs = {
   id: 'swsh7',
@@ -83,6 +86,9 @@ describe('shelf sections', () => {
     localStorage.clear();
     sendVaultMutations.mockReset().mockRejectedValue(new Error('offline'));
     fetchVaultLots.mockReset().mockRejectedValue(new Error('offline'));
+    // Offline: every mark below is the price saved with the card.
+    fetchCardQuotes.mockReset().mockRejectedValue(new Error('offline'));
+    clearLotQuoteCache();
   });
 
   it('files the same print groups by set, era and language, newest first', () => {
@@ -158,5 +164,7 @@ describe('shelf sections', () => {
       Object.keys(localStorage).some((k) => (localStorage.getItem(k) ?? '').includes('example-'))
     ).toBe(false);
     expect(exampleLots('onepiece').every((l) => l.game === 'onepiece')).toBe(true);
+    // Nor did it ask the network for prices.
+    expect(fetchCardQuotes).not.toHaveBeenCalled();
   });
 });

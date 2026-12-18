@@ -56,10 +56,9 @@ export function CenteringRuler({
         </>
       ) : (
         <p className="mt-1 text-meta text-ink-secondary">
-          Not measured
-          {reading.reason
-            ? `: ${reading.reason}`
-            : '. The photo did not show both borders clearly enough.'}
+          {reading.status === 'withheld'
+            ? `Not measured${reading.reason ? `: ${reading.reason}` : '.'}`
+            : (reading.reason ?? 'No border measurement came with this estimate.')}
         </p>
       )}
     </section>

@@ -23,12 +23,24 @@ export interface MoneyFlowMember {
   setId: string | null;
   setName: string | null;
   finish: MoneyFlowFinish;
+  /**
+   * The raw finish the row prices, as the feed names it ("1st Edition Holofoil").
+   * Null for PSA 10 rows; absent from servers before it was added.
+   */
+  variant?: string | null;
   era: MoneyFlowEra;
   specials: MoneyFlowSpecial[];
   previousCents: number;
   currentCents: number;
   moveCents: number;
   changePercent: number;
+}
+
+/** Compared series the overview itself did not count, by reason (backend moneyFlowService.ts). */
+export interface MoneyFlowOverviewExclusions {
+  belowFloor: { raw: number; psa10: number };
+  slabFinishesMerged: number;
+  duplicates: number;
 }
 
 /**
@@ -40,6 +52,7 @@ export type MoneyFlowPayload = MoneyFlowResponse & {
   membersTotal?: number;
   /** Another game's series found on a Pokémon feed and left out of the read. */
   otherGameExcluded?: number;
+  overviewExcluded?: MoneyFlowOverviewExclusions;
 };
 
 /** State of the data behind the overview, as the server reports it. */
@@ -91,6 +104,14 @@ export interface MoneyFlowCache {
 
 const SAVED_PREFIX = 'tcg_money_flow_v1:';
 
+/**
+ * The saved copy keeps this many of the largest moves. A full read can list
+ * thousands of prints (about 250 bytes each) and three windows of that would
+ * crowd the device storage other features need. The read's own totals stay, so
+ * the page knows the saved list is partial and takes breadth from the summary.
+ */
+export const SAVED_MEMBER_LIMIT = 500;
+
 /** Inline images are dropped from the saved copy; the rows fall back to drawn plates. */
 function withoutInlineImages(data: MoneyFlowPayload): MoneyFlowPayload {
   const keep = (src: string | null) => (src && src.startsWith('data:') ? null : src);
@@ -111,8 +132,20 @@ function withoutInlineImages(data: MoneyFlowPayload): MoneyFlowPayload {
     imageSmall: keep(r.imageSmall),
     imageLarge: keep(r.imageLarge),
   });
+  const members = Array.isArray(data.members)
+    ? {
+        // The cap keeps the biggest contributors, in the server's fixed order.
+        members: [...data.members]
+          .sort(
+            (a, b) => Math.abs(b.moveCents) - Math.abs(a.moveCents) || a.key.localeCompare(b.key)
+          )
+          .slice(0, SAVED_MEMBER_LIMIT),
+        membersTotal: data.membersTotal ?? data.members.length,
+      }
+    : {};
   return {
     ...data,
+    ...members,
     eras: data.eras.map(exemplars),
     finishes: data.finishes.map(exemplars),
     eraFinishes: data.eraFinishes.map(exemplars),

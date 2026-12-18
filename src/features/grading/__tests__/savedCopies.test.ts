@@ -10,9 +10,7 @@ describe('one photographed copy, one vault lot', () => {
     markSavedToVault('r1');
     expect(isSavedToVault('r1')).toBe(true);
     expect(isSavedToVault('r2')).toBe(false);
-    expect(JSON.parse(localStorage.getItem('tcg_grade_saved_to_vault_v1') ?? '[]')).toEqual([
-      'r1',
-    ]);
+    expect(JSON.parse(localStorage.getItem('tcg_grade_saved_to_vault_v1') ?? '[]')).toEqual(['r1']);
   });
 
   it('ignores junk in storage and a missing id', () => {

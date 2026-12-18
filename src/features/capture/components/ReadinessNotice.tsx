@@ -33,7 +33,22 @@ export function ReadinessNotice({
   capabilities?: CapabilityLine[];
   className?: string;
 }) {
-  if (view.level === 'ready' || view.level === 'checking') return null;
+  if (view.level === 'checking') return null;
+  if (view.level === 'ready') {
+    // Everything this page needs works; the per-capability lines stay one tap away.
+    if (capabilities.length === 0) return null;
+    const limited = capabilities.filter((line) => line.state !== 'ready');
+    return (
+      <details className={`text-meta text-ink-muted ${className}`} data-readiness="ok">
+        <summary className="flex min-h-[44px] cursor-pointer select-none items-center hover:text-ink-secondary sm:min-h-0">
+          {limited.length === 0
+            ? 'Photo service ready'
+            : `Photo service ready · ${limited.map((line) => line.label.toLowerCase()).join(', ')} limited`}
+        </summary>
+        <CapabilityList lines={capabilities} />
+      </details>
+    );
+  }
   const unavailable = view.level === 'unavailable';
   const notes = view.fallbacks.filter((f): f is Exclude<FallbackId, 'manual-lookup'> => {
     return f !== 'manual-lookup';
@@ -57,42 +72,7 @@ export function ReadinessNotice({
         </ul>
       )}
 
-      {capabilities.length > 0 && (
-        <dl
-          className="mt-2.5 max-w-[64ch] divide-y divide-rule border-y border-rule text-[13px]"
-          aria-label="What works right now"
-        >
-          {capabilities.map((line, i) => (
-            <div
-              key={line.key}
-              data-capability={line.key}
-              data-state={line.state}
-              className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-1.5 sm:grid-cols-[13rem_4.5rem_minmax(0,1fr)]"
-            >
-              <dt className="text-ink-primary">{line.label}</dt>
-              <dd
-                className={`text-right sm:text-left ${
-                  line.state === 'ready'
-                    ? 'text-ink-secondary'
-                    : line.state === 'off'
-                      ? 'font-medium text-ink-primary'
-                      : 'text-ink-muted'
-                }`}
-              >
-                {STATE_WORD[line.state]}
-              </dd>
-              {/* On a phone a reason repeated from the line above is left out. */}
-              <dd
-                className={`col-span-2 text-meta text-ink-muted sm:col-span-1 ${
-                  i > 0 && capabilities[i - 1].detail === line.detail ? 'hidden sm:block' : ''
-                }`}
-              >
-                {line.detail}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      {capabilities.length > 0 && <CapabilityList lines={capabilities} />}
 
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         {view.fallbacks.includes('manual-lookup') && (
@@ -133,5 +113,45 @@ export function ReadinessNotice({
         </details>
       )}
     </section>
+  );
+}
+
+/** One line per capability: what it is, whether it works now, and why not. */
+function CapabilityList({ lines }: { lines: CapabilityLine[] }) {
+  return (
+    <dl
+      className="mt-2.5 max-w-[64ch] divide-y divide-rule border-y border-rule text-[13px]"
+      aria-label="What works right now"
+    >
+      {lines.map((line, i) => (
+        <div
+          key={line.key}
+          data-capability={line.key}
+          data-state={line.state}
+          className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-1.5 sm:grid-cols-[13rem_4.5rem_minmax(0,1fr)]"
+        >
+          <dt className="text-ink-primary">{line.label}</dt>
+          <dd
+            className={`text-right sm:text-left ${
+              line.state === 'ready'
+                ? 'text-ink-secondary'
+                : line.state === 'off'
+                  ? 'font-medium text-ink-primary'
+                  : 'text-ink-muted'
+            }`}
+          >
+            {STATE_WORD[line.state]}
+          </dd>
+          {/* On a phone a reason repeated from the line above is left out. */}
+          <dd
+            className={`col-span-2 text-meta text-ink-muted sm:col-span-1 ${
+              i > 0 && lines[i - 1].detail === line.detail ? 'hidden sm:block' : ''
+            }`}
+          >
+            {line.detail}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }

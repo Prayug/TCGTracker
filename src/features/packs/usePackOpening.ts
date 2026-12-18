@@ -68,7 +68,7 @@ export interface PackOpening {
 }
 
 const DEFAULTS = {
-  minRollMs: 1200,
+  minRollMs: 450,
   slowAfterMs: 2500,
   maxWarmingMs: 120_000,
 };

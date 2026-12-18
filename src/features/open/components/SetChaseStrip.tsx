@@ -3,19 +3,21 @@ import { Artwork } from '../../../components/exchange/Artwork';
 import { Price } from '../../../components/exchange/Price';
 import { OP_RARITY_LABELS, OP_RARITY_SHORT } from './opRarityStyles';
 import type { PullCard } from '../types';
+import { cn } from '../../../lib/utils';
 
 /**
  * The set's top pulls, filed as a numbered contact strip: the art whole at
  * its own proportions, the name, the rarity and the catalog market price
  * under each frame. It shows what a pack can hold before anything is opened.
  */
-export const SetChaseStrip: React.FC<{ cards: PullCard[]; setLabel: string }> = ({
-  cards,
-  setLabel,
-}) => {
+export const SetChaseStrip: React.FC<{
+  cards: PullCard[];
+  setLabel: string;
+  className?: string;
+}> = ({ cards, setLabel, className }) => {
   if (cards.length === 0) return null;
   return (
-    <figure className="space-y-2">
+    <figure className={cn('space-y-2', className)}>
       <ol
         className="grid grid-cols-5 gap-2 sm:gap-4"
         aria-label={`Top pulls in ${setLabel}, by catalog market price`}

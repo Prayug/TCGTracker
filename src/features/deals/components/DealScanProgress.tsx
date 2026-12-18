@@ -110,7 +110,11 @@ export function DealScanProgress({
           {view.searchPercent != null ? ` (${formatScanPercent(view.searchPercent)})` : ''}
         </p>
       ) : null}
-      <p className={cn('text-[12.5px]', paused ? 'text-warn' : 'text-ink-muted')}>{status}</p>
+      <p
+        className={cn('text-[12.5px]', paused ? 'font-medium text-ink-primary' : 'text-ink-muted')}
+      >
+        {status}
+      </p>
     </section>
   );
 }

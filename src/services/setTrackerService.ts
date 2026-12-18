@@ -55,6 +55,8 @@ export interface SetSlotQuote {
   observedDay: string | null;
   /** The receipt's line at rest: "$0.14 · Normal · Near Mint · Dec 18, 2026". */
   line: string;
+  /** The finish the quote is for, as the receipt names it ("Normal"). */
+  finishLabel?: string;
 }
 
 export interface SetTrackerCard extends PokemonCard {

@@ -130,7 +130,19 @@ function nameScore(q: SearchQuery, keys: string[], words: string[]): number {
 }
 
 export function scorePokemonEntry(q: SearchQuery, e: PokemonSearchEntry): SearchHit | null {
-  return withRelaxed(q, e, scorePokemonStrict);
+  return withRelaxed(q, e, scorePokemonOrCode);
+}
+
+/**
+ * The query as typed, else with its letter-prefixed word read as the printed
+ * number ("Pikachu TG05"). The second reading only answers for the print that
+ * carries that number, so a set id typed with a name ("pikachu sv2") keeps its
+ * set matches instead of being outranked by every namesake.
+ */
+function scorePokemonOrCode(q: SearchQuery, e: PokemonSearchEntry): SearchHit | null {
+  const typed = scorePokemonStrict(q, e);
+  if (typed || !q.coded || q.coded.number !== e.number) return typed;
+  return scorePokemonStrict(q.coded, e);
 }
 
 export function scoreOnePieceEntry(q: SearchQuery, e: OnePieceSearchEntry): SearchHit | null {

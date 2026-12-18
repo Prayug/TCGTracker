@@ -19,7 +19,7 @@ import {
   type RankBy,
   type Scope,
 } from '../lib/overview';
-import { SCOPE_COPY, artOf, finishText, type ImageIndex } from '../lib/rows';
+import { SCOPE_COPY, SCOPE_PRINTS, artOf, finishText, type ImageIndex } from '../lib/rows';
 import { cn } from '@/lib/utils';
 
 function Pct({ value, className }: { value: number | null; className?: string }) {
@@ -48,6 +48,7 @@ export function Lead({
   days,
   baselineDate,
   asOfDate,
+  elapsedDays,
   scope,
   images,
   scale,
@@ -59,14 +60,19 @@ export function Lead({
   days: number;
   baselineDate: string | null;
   asOfDate: string | null;
+  /** Actual days between the compared prices, which can differ from the window asked for. */
+  elapsedDays: number | null;
   scope: Scope;
   images: ImageIndex;
   scale: MoveScale;
   onTarget: (row: MoneyFlowMember) => void;
   targeted: ReadonlySet<string>;
 }) {
-  const span = baselineDate && asOfDate ? `${shortDay(baselineDate)} to ${shortDay(asOfDate)}` : '';
-  const who = scope === 'all' ? 'tracked prints' : `prints in ${SCOPE_COPY[scope].toLowerCase()}`;
+  const span =
+    baselineDate && asOfDate
+      ? `${shortDay(baselineDate)} to ${shortDay(asOfDate)}${elapsedDays != null ? ` (${elapsedDays} days)` : ''}`
+      : '';
+  const who = SCOPE_PRINTS[scope];
   return (
     <section
       aria-labelledby="lead-h"
@@ -268,8 +274,8 @@ export function RowActions({
           className="inline-flex min-h-[44px] items-center text-accent hover:underline disabled:text-ink-muted disabled:no-underline sm:min-h-0"
         >
           {done
-            ? `Target set at ${formatCents(row.previousCents)}`
-            : `Target ${formatCents(row.previousCents)}, the start price`}
+            ? `Target set at ${formatCents(row.previousCents, { exact: true })}`
+            : `Target ${formatCents(row.previousCents, { exact: true })}, the start price`}
         </button>
       ) : null}
     </div>
@@ -482,12 +488,12 @@ function TargetButton({
       disabled={done}
       aria-label={
         done
-          ? `Wishlist target set for ${row.name} at ${formatCents(row.previousCents)}`
-          : `Set a wishlist target for ${row.name} at ${formatCents(row.previousCents)}, its start-of-window price`
+          ? `Wishlist target set for ${row.name} at ${formatCents(row.previousCents, { exact: true })}`
+          : `Set a wishlist target for ${row.name} at ${formatCents(row.previousCents, { exact: true })}, its start-of-window price`
       }
       className="inline-flex min-h-[44px] items-center text-[12.5px] text-accent hover:underline disabled:text-ink-muted disabled:no-underline sm:min-h-0"
     >
-      {done ? 'Target set' : `Target ${formatCents(row.previousCents)}`}
+      {done ? 'Target set' : `Target ${formatCents(row.previousCents, { exact: true })}`}
     </button>
   );
 }
@@ -726,6 +732,11 @@ export function MeasureNote({
             start. A rise of $40 on one card and $2 on twenty cards both add $40 to a segment. That
             is a proxy for where prices are moving; it does not show how many copies sold or how
             much money changed hands, and the number of price quotes is not trading volume.
+          </p>
+          <p>
+            Large in dollars means a move of $25 or more; high percent means 10% or more either way.
+            A cheap card can double on a few dollars, and a small percent on an expensive card can
+            be real money, so the lists rank by either.
           </p>
           <p>
             Tracked: {exclusions.tracked.toLocaleString()} prints (raw at $

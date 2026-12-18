@@ -76,6 +76,11 @@ export interface PollerState {
   /** When the next request is scheduled, if one is. */
   nextAttemptAt: number | null;
   failures: number;
+  /**
+   * HTTP status of the last failed request, null when it got no answer at all
+   * (or the last request succeeded). Tells a server fault from a lost connection.
+   */
+  lastErrorStatus: number | null;
   /** Polling is on hold because the tab is hidden. */
   pausedHidden: boolean;
 }
@@ -113,6 +118,7 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
     loading: true,
     nextAttemptAt: null,
     failures: 0,
+    lastErrorStatus: null,
     pausedHidden: false,
   };
   let timer: unknown = null;
@@ -121,6 +127,11 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
   let generation = 0;
   /** A poll was due while the tab was hidden or the device was offline. */
   let owed = false;
+  /**
+   * When the owed poll falls due. Showing the tab again waits for it, so a
+   * backoff, a Retry-After or an eBay cooldown is never cut short by switching tabs.
+   */
+  let owedAt: number | null = null;
 
   const set = (patch: Partial<PollerState>) => {
     state = { ...state, ...patch };
@@ -135,18 +146,22 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
   const schedule = (delayMs: number) => {
     clear();
     if (!running) return;
+    const at = deps.now() + delayMs;
     if (!deps.isOnline()) {
       owed = true;
+      owedAt = at;
       set({ connection: 'offline', nextAttemptAt: null });
       return;
     }
     if (deps.isHidden()) {
       // Nothing is scheduled while nobody is looking. The poll happens when the tab is shown.
       owed = true;
+      owedAt = at;
       set({ nextAttemptAt: null, pausedHidden: true });
       return;
     }
-    const at = deps.now() + delayMs;
+    owed = false;
+    owedAt = null;
     set({ nextAttemptAt: at, pausedHidden: false });
     timer = deps.setTimer(() => {
       timer = null;
@@ -166,6 +181,7 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
     const abort = new AbortController();
     controller = abort;
     owed = false;
+    owedAt = null;
     set({ loading: visible || state.result == null, nextAttemptAt: null, pausedHidden: false });
     try {
       const result = await deps.load(refresh, abort.signal);
@@ -177,6 +193,7 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
         connection: 'online',
         loading: false,
         failures: 0,
+        lastErrorStatus: null,
       });
       schedule(nextPollDelay(result.meta, deps.now()));
     } catch (error) {
@@ -192,6 +209,7 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
         connection: deps.isOnline() ? 'reconnecting' : 'offline',
         loading: false,
         failures,
+        lastErrorStatus: described.status,
       });
       schedule(retryDelay(failures, described.retryAfterMs));
     }
@@ -231,26 +249,39 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
       if (!running) return;
       if (deps.isHidden()) {
         if (timer != null) {
+          owedAt = state.nextAttemptAt;
           clear();
           owed = true;
           set({ nextAttemptAt: null, pausedHidden: true });
         }
         return;
       }
-      if (owed && !controller) void request(false, false);
-      else if (state.pausedHidden) set({ pausedHidden: false });
+      if (owed && !controller && deps.isOnline()) {
+        // A poll that fell due while hidden runs now; one that is not due yet keeps its time.
+        const wait = owedAt != null ? owedAt - deps.now() : 0;
+        if (wait > 0) schedule(wait);
+        else void request(false, false);
+      } else if (state.pausedHidden) set({ pausedHidden: false });
     },
     onlineChanged() {
       if (!running) return;
       if (!deps.isOnline()) {
+        if (timer != null) owedAt = state.nextAttemptAt;
         clear();
         owed = true;
         set({ connection: 'offline', nextAttemptAt: null });
         return;
       }
-      if (state.connection === 'offline')
-        set({ connection: state.result ? 'online' : 'connecting' });
-      if (owed && !controller && !deps.isHidden()) void request(false, state.result == null);
+      // Whatever is on screen is from before the connection dropped: it is not
+      // current until the server answers, and a failing server is still failing.
+      if (state.connection === 'offline') {
+        set({ connection: state.failures > 0 ? 'reconnecting' : 'connecting' });
+      }
+      if (owed && !controller && !deps.isHidden()) {
+        const wait = state.failures > 0 && owedAt != null ? owedAt - deps.now() : 0;
+        if (wait > 0) schedule(wait);
+        else void request(false, state.result == null);
+      }
     },
     getState: () => state,
   };

@@ -43,6 +43,14 @@ export const SCOPE_COPY: Record<Scope, string> = {
   missing: 'Missing from my sets',
 };
 
+/** Each scope inside a sentence: "117 prints missing from your sets". */
+export const SCOPE_PRINTS: Record<Scope, string> = {
+  all: 'tracked prints',
+  holdings: 'prints in your collection',
+  wishlist: 'prints on your wishlist',
+  missing: 'prints missing from your sets',
+};
+
 /** The same choices in a word, for the phone control. */
 export const SCOPE_SHORT: Record<Scope, string> = {
   all: 'All',

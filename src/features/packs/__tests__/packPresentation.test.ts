@@ -108,19 +108,19 @@ describe('getPullTheme', () => {
     openedAt: '',
   } as unknown as PackPull;
 
-  it('uses foil accents for raw pulls', () => {
+  it('labels a raw pull as pulled', () => {
     expect(pullVisualKind({ pullKind: 'raw' })).toBe('raw');
     expect(getPullTheme({ ...base, pullKind: 'raw' }).hitLabel).toBe('Pulled');
   });
 
-  it('uses gold accents for PSA 10 slabs', () => {
+  it('labels a PSA 10 slab', () => {
     const theme = getPullTheme({ ...base, pullKind: 'slab', grader: 'PSA', grade: '10' });
     expect(theme.kind).toBe('psa');
     expect(theme.label).toBe('PSA 10');
     expect(theme.hitLabel).toBe('PSA 10');
   });
 
-  it('uses cyan accents for CGC slabs', () => {
+  it('tells a CGC slab apart', () => {
     expect(getPullTheme({ ...base, pullKind: 'slab', grader: 'CGC', grade: '10' }).kind).toBe(
       'cgc'
     );

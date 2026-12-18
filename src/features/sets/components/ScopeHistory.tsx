@@ -165,6 +165,7 @@ export function ScopeHistory({
               title={`${setName} price history, ${label}`}
               series={series}
               height={220}
+              gapDays={7}
             />
           ) : (
             <Unavailable title="Not enough price history to draw a line for this scope" compact>

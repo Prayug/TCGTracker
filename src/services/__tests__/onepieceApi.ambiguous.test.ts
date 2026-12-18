@@ -97,3 +97,26 @@ describe('onePieceApi.getCardById', () => {
     ]);
   });
 });
+
+describe('onePieceApi.searchCards', () => {
+  beforeEach(() => cacheService.clear());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('rejects when neither the server nor OPTCG answers, instead of finding nothing', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    const pending = onePieceApi.searchCards('Luffy OP05').catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    const error = await pending;
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/unavailable/);
+  });
+
+  it('still answers an empty list when the server says nothing matches', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(200, { data: [] })));
+    await expect(onePieceApi.searchCards('zzzz')).resolves.toEqual([]);
+  });
+});

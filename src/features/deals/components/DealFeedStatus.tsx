@@ -3,6 +3,13 @@ import { formatAge } from '../feedView';
 import type { FeedView } from '../feedView';
 import type { DealsMeta } from '../types';
 
+const AGE_IN_DETAIL = new Set<FeedView['state']>([
+  'offline',
+  'reconnecting',
+  'server_error',
+  'connecting',
+]);
+
 const REFRESH_DECLINED: Record<NonNullable<NonNullable<DealsMeta['refresh']>['reason']>, string> = {
   already_running: 'A scan is already running, so your refresh joined it.',
   cooldown: 'eBay has asked us to wait, so no new scan was started.',
@@ -38,14 +45,12 @@ export function DealFeedStatus({
         view.tone === 'warn' ? 'border-warn' : 'border-rule'
       )}
     >
-      <p className={cn('font-medium', view.tone === 'warn' ? 'text-warn' : 'text-ink-primary')}>
-        {view.title}
-      </p>
+      <p className="font-medium text-ink-primary">{view.title}</p>
       {view.detail ? <p className="text-ink-secondary">{view.detail}</p> : null}
       {view.showingAsOf != null ? (
         <p className="text-ink-muted">
-          {/* Offline and reconnecting already give the age in their detail line. */}
-          {view.state === 'offline' || view.state === 'reconnecting'
+          {/* These states already give the age in their detail line. */}
+          {AGE_IN_DETAIL.has(view.state)
             ? ''
             : `These deals are from ${formatAge(now - view.showingAsOf)}. `}
           Check a listing on eBay before relying on its price.

@@ -90,7 +90,11 @@ export interface PriceCheck {
 export interface PlanVerification {
   /** Every subtotal equals a fresh sum of the pockets. */
   subtotalsMatch: boolean;
-  mismatches: Array<{ field: keyof PlanSubtotals; stored: number | null; recomputed: number | null }>;
+  mismatches: Array<{
+    field: keyof PlanSubtotals;
+    stored: number | null;
+    recomputed: number | null;
+  }>;
   /** Every pocket's price re-resolves to the same cents and trace at the plan's day. */
   pricesHeld: boolean;
   priceMismatches: PriceCheck[];
@@ -137,7 +141,8 @@ async function checkPrices(
   filled.forEach((pocket, i) => {
     const quote = quotes[i]?.quote ?? null;
     const amount = quote && quote.status === 'resolved' ? quote.amount : null;
-    const resolved = amount && amount.currency === 'USD' && amount.scale === 2 ? amount.minor : null;
+    const resolved =
+      amount && amount.currency === 'USD' && amount.scale === 2 ? amount.minor : null;
     const resolvedTrace = quote?.traceRef ?? null;
     if (resolved !== pocket.priceCents || (pocket.traceRef ?? null) !== (resolvedTrace || null)) {
       out.push({
@@ -165,8 +170,10 @@ function structuralCheck(pockets: readonly PlannedPocket[], count: number): stri
       continue;
     }
     if (!p.cardId) return `Pocket ${i + 1} has no card`;
-    if (p.kind === 'owned' && (!p.lotId || p.costCents !== 0)) return `Pocket ${i + 1}: an owned copy costs nothing and names its lot`;
-    if (p.kind === 'planned' && p.costCents !== p.priceCents) return `Pocket ${i + 1}: a planned print costs its price`;
+    if (p.kind === 'owned' && (!p.lotId || p.costCents !== 0))
+      return `Pocket ${i + 1}: an owned copy costs nothing and names its lot`;
+    if (p.kind === 'planned' && p.costCents !== p.priceCents)
+      return `Pocket ${i + 1}: a planned print costs its price`;
     if (seenCards.has(p.cardId)) return `Pocket ${i + 1} repeats a card`;
     seenCards.add(p.cardId);
     if (p.lotId) {
@@ -190,9 +197,18 @@ export async function savePlan(
   if (problem) throw new PlanStoreError('invalid_plan', problem, null);
   const mismatches = verifySubtotals(plan.subtotals, pockets);
   if (mismatches.length) {
-    throw new PlanStoreError('subtotals_mismatch', 'The subtotals do not match the pockets', mismatches);
+    throw new PlanStoreError(
+      'subtotals_mismatch',
+      'The subtotals do not match the pockets',
+      mismatches
+    );
   }
-  const priceMismatches = await checkPrices(pockets, plan.constraints.game, plan.basis.cutoffDay, clock);
+  const priceMismatches = await checkPrices(
+    pockets,
+    plan.constraints.game,
+    plan.basis.cutoffDay,
+    clock
+  );
   if (priceMismatches.length) {
     throw new PlanStoreError(
       'price_changed',
@@ -290,10 +306,19 @@ export async function loadPlan(
   if (!row) return null;
   const plan = fromRow(row);
   const mismatches = verifySubtotals(plan.subtotals, plan.pockets);
-  const priceMismatches = await checkPrices(plan.pockets, plan.constraints.game, plan.basis.cutoffDay, clock);
+  const priceMismatches = await checkPrices(
+    plan.pockets,
+    plan.constraints.game,
+    plan.basis.cutoffDay,
+    clock
+  );
   const planned = plan.pockets.filter((p) => p.kind === 'planned' && p.cardId);
   const todayQuotes = await getCardQuotes(
-    planned.map((p) => ({ game: plan.constraints.game, cardId: p.cardId as string, purpose: 'market_mark' as const })),
+    planned.map((p) => ({
+      game: plan.constraints.game,
+      cardId: p.cardId as string,
+      purpose: 'market_mark' as const,
+    })),
     clock
   );
   let purchaseCents = 0;
@@ -328,7 +353,12 @@ export async function listPlans(db: Database, userId: number): Promise<SavedPlan
   return rows.map(fromRow);
 }
 
-export async function linkPlanToBinder(db: Database, userId: number, planId: number, binderId: number) {
+export async function linkPlanToBinder(
+  db: Database,
+  userId: number,
+  planId: number,
+  binderId: number
+) {
   await runDb(db, 'UPDATE binder_plans SET binder_id = ? WHERE id = ? AND user_id = ?', [
     binderId,
     planId,

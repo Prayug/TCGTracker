@@ -58,3 +58,21 @@ describe('a withheld surface reads as not measured', () => {
     expect(decision.confidenceReason).not.toMatch(/Surface findings may include/);
   });
 });
+
+describe('a range from the vision service', () => {
+  it('is kept as sent when the service withheld the surface, so history and the page agree', () => {
+    const base = {
+      score: null,
+      status: 'withheld' as const,
+      reason: 'Surface wear was not scored.',
+      uncertainty: null,
+      sources: [],
+      sides: { front: null, back: null },
+    };
+    const r = { ...result(base), psaRange: { low: 8, high: 10 } } as GradingResult;
+    const decision = buildGradeDecision(r, { identified: true });
+    expect(decision.psaRangeLabel).toBe('PSA 8–10');
+    expect(decision.surfaceUnknown).toBe(true);
+    expect(decision.confidenceReason).toMatch(/Surface not measured/);
+  });
+});

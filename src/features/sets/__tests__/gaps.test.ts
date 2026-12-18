@@ -14,6 +14,7 @@ import {
   gapGroupOf,
   rarestGaps,
 } from '../scope/gaps';
+import { slotDisplayName } from '../scope/setView';
 
 // Invented cards and prices. One card per rarity shape, two of them unpriced.
 const finishes = (id: string, primary: number | null, reverse?: number | null) => [
@@ -215,5 +216,17 @@ describe('budget plan', () => {
     expect(plan.spentCents).toBe(50 + 4000 + 9000);
     expect(plan.leftCents).toBe(1950);
     expect(plan.unpricedMissing).toBe(1);
+  });
+});
+
+describe('slot names in lists', () => {
+  const view = (name: string, tag: string | null) =>
+    ({ card: { name }, tag }) as unknown as Parameters<typeof slotDisplayName>[0];
+
+  it('says what sets a print apart once', () => {
+    expect(slotDisplayName(view('Gull', null))).toBe('Gull');
+    expect(slotDisplayName(view('Gull', 'Reverse holo'))).toBe('Gull (Reverse holo)');
+    expect(slotDisplayName(view('Ivankov (Parallel)', 'Parallel'))).toBe('Ivankov (Parallel)');
+    expect(slotDisplayName(view('Kuma (Parallel)', 'Parallel p1'))).toBe('Kuma (Parallel p1)');
   });
 });

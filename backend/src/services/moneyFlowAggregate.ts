@@ -38,6 +38,8 @@ export type TaggedMover = {
   exemplar: MoneyFlowExemplar;
   /** Raw feed identity (uid) or slab series key. Used to collapse duplicate series. */
   uniqueIdentifier?: string | null;
+  /** The raw finish as the price feed names it ("1st Edition Holofoil"); null for slabs. */
+  variant?: string | null;
 };
 
 /** Ranked tape length — analysis still uses the full universe. */
@@ -58,12 +60,27 @@ export interface MoneyFlowMember {
   setId: string | null;
   setName: string | null;
   finish: MoneyFlowFinish;
+  /**
+   * The raw finish this row prices ("Holofoil", "1st Edition Holofoil"), so two
+   * finishes of one card never read as the same print; null for PSA 10 rows.
+   */
+  variant: string | null;
   era: MoneyFlowEra;
   specials: MoneyFlowSpecial[];
   previousCents: number;
   currentCents: number;
   moveCents: number;
   changePercent: number;
+}
+
+/** Compared series the overview did not count, by reason (set by the service). */
+export interface MoneyFlowOverviewExclusions {
+  /** Compared series under the overview floor at either end of the window. */
+  belowFloor: { raw: number; psa10: number };
+  /** Extra PSA 10 series of a card already counted (one per card, the largest move kept). */
+  slabFinishesMerged: number;
+  /** Repeated series of one print, counted once. */
+  duplicates: number;
 }
 
 /** The overview plus the rows it was computed from. */
@@ -73,6 +90,7 @@ export type MoneyFlowOverview = MoneyFlowResponse & {
   membersTotal: number;
   /** Series from another game found on a Pokémon feed and left out (set by the service). */
   otherGameExcluded?: number;
+  overviewExcluded?: MoneyFlowOverviewExclusions;
 };
 
 function toMember(m: TaggedMover): MoneyFlowMember {
@@ -85,6 +103,7 @@ function toMember(m: TaggedMover): MoneyFlowMember {
     setId: m.exemplar.setId,
     setName: m.exemplar.setName,
     finish: m.finish,
+    variant: m.finish === 'raw' ? (m.variant?.trim() || null) : null,
     era: m.era,
     specials: m.specials,
     previousCents,
@@ -491,36 +510,47 @@ function buildMarketSummary(
   };
 }
 
+/**
+ * The page's breadth buckets (src/features/money-flow/lib/overview.ts), so the
+ * served counts can stand in for a member list that is capped. Unchanged prints
+ * have their own bucket instead of hiding in the smallest rise.
+ */
 const BREADTH_SPECS: Array<{
   key: string;
   label: string;
   minPct: number | null;
   maxPct: number | null;
 }> = [
-  { key: 'lt_n10', label: '<−10%', minPct: null, maxPct: -10 },
-  { key: 'n10_n5', label: '−10–5%', minPct: -10, maxPct: -5 },
-  { key: 'n5_0', label: '−5–0%', minPct: -5, maxPct: 0 },
-  { key: '0_5', label: '0–5%', minPct: 0, maxPct: 5 },
-  { key: '5_10', label: '5–10%', minPct: 5, maxPct: 10 },
-  { key: 'gt_10', label: '10%+', minPct: 10, maxPct: null },
+  { key: 'lt_n10', label: 'Down 10% or more', minPct: null, maxPct: -10 },
+  { key: 'n10_n5', label: 'Down 5 to 10%', minPct: -10, maxPct: -5 },
+  { key: 'n5_0', label: 'Down under 5%', minPct: -5, maxPct: 0 },
+  { key: 'flat', label: 'Unchanged', minPct: 0, maxPct: 0 },
+  { key: '0_5', label: 'Up under 5%', minPct: 0, maxPct: 5 },
+  { key: '5_10', label: 'Up 5 to 10%', minPct: 5, maxPct: 10 },
+  { key: 'gt_10', label: 'Up 10% or more', minPct: 10, maxPct: null },
 ];
 
+export function breadthBucketOf(pct: number): string {
+  if (pct === 0) return 'flat';
+  if (pct < 0) return pct <= -10 ? 'lt_n10' : pct <= -5 ? 'n10_n5' : 'n5_0';
+  return pct >= 10 ? 'gt_10' : pct >= 5 ? '5_10' : '0_5';
+}
+
 function buildBreadthBuckets(tagged: TaggedMover[]): MoneyFlowBreadthBucket[] {
-  const n = tagged.length || 1;
+  const counts = new Map<string, number>();
+  for (const m of tagged) {
+    const key = breadthBucketOf(m.changePercent);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
   return BREADTH_SPECS.map((spec) => {
-    const count = tagged.filter((m) => {
-      const v = m.changePercent;
-      const geMin = spec.minPct == null || v >= spec.minPct;
-      const ltMax = spec.maxPct == null || v < spec.maxPct;
-      return geMin && ltMax;
-    }).length;
+    const count = counts.get(spec.key) ?? 0;
     return {
       key: spec.key,
       label: spec.label,
       minPct: spec.minPct,
       maxPct: spec.maxPct,
       count,
-      sharePct: round2((count / n) * 100),
+      sharePct: tagged.length > 0 ? round2((count / tagged.length) * 100) : 0,
     };
   });
 }

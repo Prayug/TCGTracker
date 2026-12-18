@@ -21,7 +21,6 @@ import cv2
 import numpy as np
 
 from crop_spec import (
-    HALF_STEP_CLASSES,
     SCORE_MAX,
     SCORE_MIN,
     axis_crops,
@@ -149,9 +148,11 @@ def decode_output(out: np.ndarray) -> tuple[float, float | None]:
 
 
 def load_calibration(axis: str) -> dict[str, Any] | None:
-    """A calibration curve fitted on held-out data, or None.
+    """A calibration curve fitted on the validation split of real cards, or None.
 
-    Identity placeholders and curves that are not monotonic are ignored.
+    The test split is reserved for ml/eval_report.py, so a curve fitted on it (or
+    on an unnamed "held-out" set) is ignored, as are identity placeholders and
+    curves that are not monotonic.
     """
     for path in (MODELS_DIR / f"{axis}_calibration.json", MODELS_DIR / "calibration.json"):
         if not path.exists():
@@ -160,7 +161,7 @@ def load_calibration(axis: str) -> dict[str, Any] | None:
             data = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if data.get("status") != "fitted" or data.get("fittedOn") != "held-out":
+        if data.get("status") != "fitted" or data.get("fittedOn") != "validation":
             continue
         bins = data.get("bins") or []
         try:

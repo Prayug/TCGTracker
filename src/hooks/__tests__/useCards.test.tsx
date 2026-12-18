@@ -44,7 +44,7 @@ const facetsFor = (search: string) => ({
 });
 
 /** Answers like GET /api/cards/browse: "voltkit" has 150 matches, three of them over $150. */
-const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+const answerLikeBrowse = async (input: RequestInfo | URL) => {
   const params = new URL(String(input)).searchParams;
   const search = params.get('query') ?? '';
   const universe = search === 'voltkit' ? 150 : 40;
@@ -54,10 +54,12 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     status: 200,
     json: async () => ({ data: [], total, universe, facets: facetsFor(search) }),
   } as Response;
-});
+};
+const fetchMock = vi.fn(answerLikeBrowse);
 
 beforeEach(() => {
   fetchMock.mockClear();
+  fetchMock.mockImplementation(answerLikeBrowse);
   vi.stubGlobal('fetch', fetchMock);
   cacheService.clear();
   resetCatalogBrowseSession();
@@ -112,6 +114,73 @@ describe('useCatalogBrowse: a count belongs to the query it was counted for', ()
     expect(next[0]).toMatchObject({ total: null, universe: null, facets: null, isLoading: true });
     expect(next.filter((b) => b.universe === 150 || b.total === 150)).toEqual([]);
     expect(result.current.facets).toEqual(facetsFor('emberfox'));
+  });
+
+  it('never lists the last search, language or game while the next one loads', async () => {
+    const answers = new Map<string, () => void>();
+    const cardFor = (search: string) => ({
+      id: `fixture-${search}`,
+      name: search,
+      images: { small: '', large: '' },
+    });
+    // Each search answers only when the test releases it, so the slow window is observable.
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const params = new URL(String(input)).searchParams;
+      const search = params.get('query') ?? '';
+      const key = `${search}|${params.get('language')}|${params.get('price') ?? ''}`;
+      return new Promise<Response>((resolve) => {
+        answers.set(key, () =>
+          resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              data: [cardFor(search)],
+              total: 1,
+              universe: 1,
+              facets: facetsFor(search),
+            }),
+          } as Response)
+        );
+      });
+    });
+    const release = async (key: string) => {
+      await waitFor(() => expect(answers.has(key)).toBe(true));
+      answers.get(key)!();
+    };
+
+    const { result, rerender, seen } = track('pokemon', {
+      q: 'voltkit',
+    } as Partial<CatalogQuery>);
+    await release('voltkit|en|');
+    await waitFor(() => expect(result.current.cards.map((c) => c.id)).toEqual(['fixture-voltkit']));
+
+    // A new search: nothing from "voltkit" is listed from its first render until it answers.
+    rerender({ q: 'emberfox' });
+    await waitFor(() => expect(answers.has('emberfox|en|')).toBe(true));
+    const pending = seen.filter((s) => s.props.q === 'emberfox').map((s) => s.browse);
+    expect(pending.length).toBeGreaterThan(0);
+    expect(pending.flatMap((b) => b.cards)).toEqual([]);
+    // The superseded answer arriving late changes nothing.
+    answers.get('voltkit|en|')?.();
+    await release('emberfox|en|');
+    await waitFor(() =>
+      expect(result.current.cards.map((c) => c.id)).toEqual(['fixture-emberfox'])
+    );
+
+    // Another language of the same words is another search too.
+    rerender({ q: 'emberfox', lang: 'ja' } as Partial<CatalogQuery>);
+    await waitFor(() => expect(answers.has('emberfox|ja|')).toBe(true));
+    expect(result.current.cards).toEqual([]);
+    await release('emberfox|ja|');
+    await waitFor(() => expect(result.current.total).toBe(1));
+
+    // A filter on the same search may keep its cards up (dimmed) while it is counted.
+    rerender({ q: 'emberfox', lang: 'ja', price: '150-plus' } as Partial<CatalogQuery>);
+    await waitFor(() => expect(answers.has('emberfox|ja|150-plus')).toBe(true));
+    expect(result.current).toMatchObject({ total: null, isLoading: true });
+    expect(result.current.cards.map((c) => c.id)).toEqual(['fixture-emberfox']);
+    await release('emberfox|ja|150-plus');
+    await waitFor(() => expect(result.current.total).toBe(1));
   });
 
   it('asks for nothing and is not loading while the page is not showing results', () => {

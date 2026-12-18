@@ -20,6 +20,12 @@ export interface SimulatedPull {
   /** `${drawId}:${cardId}`: saving the same pull twice keeps one entry. */
   key: string;
   serverId?: number;
+  /**
+   * The account that saved it in this browser; absent for a guest (and for
+   * entries saved before accounts were told apart). One browser can be shared,
+   * so an entry is only ever shown to, or sent to, its own account.
+   */
+  owner?: string;
   game: PackGame;
   simulator: Simulator;
   drawId: string;
@@ -41,7 +47,7 @@ export interface SimulatedPull {
   openedAt: string;
 }
 
-export type SimulatedPullInput = Omit<SimulatedPull, 'key' | 'serverId'>;
+export type SimulatedPullInput = Omit<SimulatedPull, 'key' | 'serverId' | 'owner'>;
 
 export function simulatedPullKey(pull: Pick<SimulatedPull, 'drawId' | 'cardId'>): string {
   return `${pull.drawId}:${pull.cardId}`;
@@ -92,6 +98,11 @@ export interface SimulatedCollectionDeps {
   storage: () => Pick<Storage, 'getItem' | 'setItem'> | null;
   /** Returns a signed-in request function, or null for a guest. */
   account: () => ((path: string, init: RequestInit) => Promise<Response>) | null;
+  /**
+   * Who is signed in, as a stable id, or null for a guest. Defaults to one
+   * unnamed account whenever `account` returns a request function.
+   */
+  owner?: () => string | null;
 }
 
 function accountFetch(): SimulatedCollectionDeps['account'] {
@@ -121,6 +132,10 @@ const defaultDeps: SimulatedCollectionDeps = {
     }
   },
   account: accountFetch(),
+  owner: () => {
+    const user = authService.getUser();
+    return user ? `user:${user.id}` : null;
+  },
 };
 
 export class SimulatedCollection {
@@ -156,26 +171,39 @@ export class SimulatedCollection {
     return () => this.listeners.delete(listener);
   }
 
+  private currentOwner(): string | null {
+    if (this.deps.owner) return this.deps.owner();
+    return this.deps.account() ? 'account' : null;
+  }
+
+  /** Whether an entry belongs to whoever is using this browser now. */
+  private ownedBy(owner: string | null): (pull: SimulatedPull) => boolean {
+    return (pull) => (pull.owner ?? null) === owner;
+  }
+
   list(game: PackGame): SimulatedPull[] {
     return this.readAll()
+      .filter(this.ownedBy(this.currentOwner()))
       .filter((pull) => pull.game === game)
       .sort((a, b) => (a.openedAt < b.openedAt ? 1 : a.openedAt > b.openedAt ? -1 : 0));
   }
 
   has(key: string): boolean {
-    return this.readAll().some((pull) => pull.key === key);
+    const mine = this.ownedBy(this.currentOwner());
+    return this.readAll().some((pull) => mine(pull) && pull.key === key);
   }
 
   /** Add pulls; returns how many were new. Signed-in accounts also get a copy. */
   add(inputs: SimulatedPullInput[]): number {
+    const owner = this.currentOwner();
     const all = this.readAll();
-    const known = new Set(all.map((pull) => pull.key));
+    const known = new Set(all.filter(this.ownedBy(owner)).map((pull) => pull.key));
     const added: SimulatedPull[] = [];
     for (const input of inputs) {
       const key = simulatedPullKey(input);
       if (known.has(key)) continue;
       known.add(key);
-      added.push({ ...input, key });
+      added.push({ ...input, key, ...(owner ? { owner } : {}) });
     }
     if (added.length === 0) return 0;
     if (!this.writeAll([...added, ...all])) return 0;
@@ -184,10 +212,11 @@ export class SimulatedCollection {
   }
 
   remove(key: string): void {
+    const mine = this.ownedBy(this.currentOwner());
     const all = this.readAll();
-    const target = all.find((pull) => pull.key === key);
+    const target = all.find((pull) => mine(pull) && pull.key === key);
     if (!target) return;
-    this.writeAll(all.filter((pull) => pull.key !== key));
+    this.writeAll(all.filter((pull) => pull !== target));
     const request = this.deps.account();
     if (request && target.serverId != null) {
       void request(`/api/packs/simulated/${target.serverId}`, { method: 'DELETE' }).catch(
@@ -197,7 +226,8 @@ export class SimulatedCollection {
   }
 
   clear(game: PackGame): void {
-    this.writeAll(this.readAll().filter((pull) => pull.game !== game));
+    const mine = this.ownedBy(this.currentOwner());
+    this.writeAll(this.readAll().filter((pull) => !(mine(pull) && pull.game === game)));
     const request = this.deps.account();
     if (request) {
       void request(`/api/packs/simulated?game=${game}`, { method: 'DELETE' }).catch(
@@ -218,6 +248,7 @@ export class SimulatedCollection {
             const input: Partial<SimulatedPull> = { ...pull };
             delete input.key;
             delete input.serverId;
+            delete input.owner;
             return input;
           }),
         }),
@@ -230,33 +261,39 @@ export class SimulatedCollection {
 
   /**
    * For a signed-in account: merge the server's pulls into this browser and
-   * send it any the server is missing. A guest's collection stays local.
+   * send it any of this account's own pulls the server is missing. Pulls saved
+   * here by a guest or by another account are never sent to it.
    */
   async refreshFromAccount(game: PackGame): Promise<void> {
     const request = this.deps.account();
-    if (!request) return;
+    const owner = this.currentOwner();
+    if (!request || !owner) return;
     try {
       const response = await request(`/api/packs/simulated?game=${game}`, { method: 'GET' });
       if (!response.ok) return;
+      // Signed out or switched accounts while the request was out.
+      if (this.currentOwner() !== owner) return;
       const body = (await response.json()) as {
         pulls?: Array<SimulatedPullInput & { id: number }>;
       };
       const remote = body.pulls ?? [];
+      const mine = this.ownedBy(owner);
       const all = this.readAll();
-      const byKey = new Map(all.map((pull) => [pull.key, pull]));
+      const others = all.filter((pull) => !mine(pull));
+      const byKey = new Map(all.filter(mine).map((pull) => [pull.key, pull]));
       let changed = false;
       for (const { id, ...input } of remote) {
         const key = simulatedPullKey(input);
         const local = byKey.get(key);
         if (!local) {
-          byKey.set(key, { ...input, key, serverId: id });
+          byKey.set(key, { ...input, key, serverId: id, owner });
           changed = true;
         } else if (local.serverId !== id) {
           byKey.set(key, { ...local, serverId: id });
           changed = true;
         }
       }
-      if (changed) this.writeAll([...byKey.values()]);
+      if (changed) this.writeAll([...byKey.values(), ...others]);
       const remoteKeys = new Set(remote.map((pull) => simulatedPullKey(pull)));
       const missing = this.list(game).filter((pull) => !remoteKeys.has(pull.key));
       if (missing.length > 0) await this.pushToAccount(missing.slice(0, 500));

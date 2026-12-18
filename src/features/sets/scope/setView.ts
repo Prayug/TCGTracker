@@ -103,3 +103,20 @@ export function buildOnePieceSlotViews(cards: OnePieceCard[]): SetSlotViews {
 export function wishKey(slot: ScopeSlot): string {
   return slot.role === 'primary' ? slot.cardId : slot.slotId;
 }
+
+/**
+ * A slot's name for lists: the card name plus what sets the print apart,
+ * without saying it twice ("Kuma (Parallel)" with tag "Parallel p1" reads
+ * "Kuma (Parallel p1)", never "Kuma (Parallel) (Parallel p1)").
+ */
+export function slotDisplayName(view: Pick<SetSlotView, 'card' | 'tag'>): string {
+  const name = view.card.name;
+  const tag = view.tag;
+  if (!tag) return name;
+  const trailing = /\s*\(([^)]+)\)\s*$/.exec(name);
+  if (trailing && tag.toLowerCase().startsWith(trailing[1].toLowerCase())) {
+    return `${name.slice(0, trailing.index)} (${tag})`;
+  }
+  if (name.toLowerCase().includes(tag.toLowerCase())) return name;
+  return `${name} (${tag})`;
+}

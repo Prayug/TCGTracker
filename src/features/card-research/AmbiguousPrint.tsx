@@ -19,11 +19,13 @@ export function AmbiguousPrint({ candidates }: { candidates: AmbiguousCardQuote[
       {candidates.length > 0 ? (
         <ul className="mt-3 divide-y divide-rule border-y border-rule">
           {candidates.map((c) => {
-            const id = c.cardImageId ?? c.catalogId;
+            // The candidates share the image id that made this ambiguous, so only the catalog id
+            // names one printing: linking by image id would land back on this same choice.
+            const mark = c.setId ?? c.cardSetId ?? c.cardImageId ?? '';
             return (
               <li key={c.catalogId}>
                 <Link
-                  to={cardPath(id)}
+                  to={cardPath(c.catalogId)}
                   className="flex min-h-11 items-center justify-between gap-3 py-2 text-[14px] hover:bg-surface-hover"
                 >
                   <span className="min-w-0">
@@ -34,7 +36,7 @@ export function AmbiguousPrint({ candidates }: { candidates: AmbiguousCardQuote[
                       {[c.setName, c.cardSetId].filter(Boolean).join(' · ')}
                     </span>
                   </span>
-                  <span className="shrink-0 font-mono text-meta text-ink-secondary">{id}</span>
+                  <span className="shrink-0 font-mono text-meta text-ink-secondary">{mark}</span>
                 </Link>
               </li>
             );

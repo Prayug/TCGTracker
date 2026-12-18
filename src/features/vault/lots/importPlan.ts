@@ -215,6 +215,10 @@ export interface ImportPlan {
   copies: number;
   /** Rows matching a lot already in the vault (same lot id, or the same acquisition). */
   existing: number;
+  /** Sale rows for a lot already in the vault: not imported; the vault's record of that lot is kept. */
+  existingSales: number;
+  /** Of `existingSales`, those whose sale id the vault's lot does not record. */
+  existingSalesNotRecorded: number;
   /** Identical rows inside the file that were skipped. */
   repeated: number;
   /** Rows recording a confirmed $0.00 cost. */
@@ -259,6 +263,8 @@ function emptyPlan(headers: string[], fatal: string | null, dataRows = 0): Impor
     sales: [],
     copies: 0,
     existing: 0,
+    existingSales: 0,
+    existingSalesNotRecorded: 0,
     repeated: 0,
     zeroCostRows: 0,
     errors: [],
@@ -317,7 +323,8 @@ export function buildImportPlan(
   const repeatedRows = options.repeatedRows ?? 'skip';
   const zeroCost = options.zeroCost ?? 'known';
 
-  const existingIds = new Set(existing.map((l) => l.lotId));
+  const existingById = new Map(existing.map((l) => [l.lotId, l]));
+  const existingIds = new Set(existingById.keys());
   // A held lot matches a row listing the copies it holds now, or the copies it
   // was acquired with (held plus sold): a spreadsheet of purchases is not
   // re-added because some copies were sold in the app since.
@@ -503,7 +510,15 @@ export function buildImportPlan(
   // Sales add their copies back to the lot they came out of.
   const salesByLot = new Map<string, Array<{ line: number; sale: VaultLotSaleInput }>>();
   for (const s of saleRows) {
-    if (skippedLotIds.has(s.lotId)) continue; // part of a lot already in the vault
+    const inVault = existingById.get(s.lotId);
+    if (skippedLotIds.has(s.lotId) || (inVault && !lots.has(s.lotId))) {
+      // Part of a lot already in the vault: counted, and that lot is left as it is.
+      plan.existingSales += 1;
+      if (!inVault || !activeSales(inVault).some((x) => x.saleId === s.sale.saleId)) {
+        plan.existingSalesNotRecorded += 1;
+      }
+      continue;
+    }
     const pending = lots.get(s.lotId);
     if (!pending) {
       plan.errors.push({

@@ -51,8 +51,35 @@ function QuoteBasis({ quote, className }: { quote: ResultQuote; className?: stri
   );
 }
 
+/**
+ * The printed number, or for a One Piece parallel art the image id that tells it
+ * apart ("OP05-119_p2"): every art of a number shares the number and usually the name.
+ */
+function printCode(card: AnyCard): string {
+  const art = (card as { cardImageId?: string }).cardImageId;
+  return art && card.number && art !== card.number && art.startsWith(card.number)
+    ? art
+    : (card.number ?? '');
+}
+
 function subtitle(card: AnyCard): string {
-  return [card.set?.name, card.number ? `No. ${card.number}` : null].filter(Boolean).join(' · ');
+  const code = printCode(card);
+  return [card.set?.name, code ? `No. ${code}` : null].filter(Boolean).join(' · ');
+}
+
+/** Set and number on one line; a long set name gives way so the number is never cut. */
+function Subtitle({ card, className }: { card: AnyCard; className?: string }) {
+  const code = printCode(card);
+  return (
+    <span className={cn('flex min-w-0 text-meta text-ink-muted', className)} title={subtitle(card)}>
+      {card.set?.name ? <span className="truncate">{card.set.name}</span> : null}
+      {code ? (
+        <span className="shrink-0 whitespace-nowrap">
+          {card.set?.name ? '\u00a0· ' : ''}No. {code}
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 /**
@@ -94,11 +121,7 @@ export function CatalogTile({
         >
           {card.name}
         </p>
-        {dense ? null : (
-          <p className="truncate text-meta text-ink-muted" title={subtitle(card)}>
-            {subtitle(card)}
-          </p>
-        )}
+        {dense ? null : <Subtitle card={card} />}
         <div className="mt-1 flex items-start justify-between gap-2">
           {/* On a narrow tile the change wraps under the price instead of running under the actions. */}
           <div
@@ -186,24 +209,28 @@ function TableRow({
         <button
           type="button"
           onClick={() => onOpen(card)}
-          className="block max-w-[34vw] truncate text-left font-medium hover:underline sm:max-w-[18rem]"
+          className="block max-w-[30vw] truncate text-left font-medium hover:underline sm:max-w-[18rem]"
         >
           {card.name}
         </button>
-        <span className="block max-w-[34vw] truncate text-meta text-ink-muted md:hidden">
-          {subtitle(card)}
-        </span>
+        <Subtitle card={card} className="max-w-[30vw] sm:max-w-[18rem] md:hidden" />
       </td>
       <td className="hidden max-w-[14rem] truncate text-ink-secondary md:table-cell">
         {card.set?.name}
       </td>
-      <td className="num hidden text-ink-secondary lg:table-cell">{card.number || '—'}</td>
+      <td className="num hidden text-ink-secondary lg:table-cell">{printCode(card) || '—'}</td>
       <td className="hidden max-w-[10rem] truncate text-ink-secondary xl:table-cell">
         {card.rarity || '—'}
       </td>
       <td className="num" data-receipt={quote.traceRef ?? undefined}>
         <Price value={quote.price} size="sm" />
         <QuoteBasis quote={quote} className="max-w-[9rem] sm:max-w-none" />
+        {/* The 7-day column is hidden on a phone; its change stays with the price. */}
+        {d7 != null ? (
+          <span className="block sm:hidden">
+            <Delta pct={d7} />
+          </span>
+        ) : null}
       </td>
       <td className="num hidden sm:table-cell">
         <Delta pct={d7} />
@@ -211,8 +238,9 @@ function TableRow({
       <td className="num hidden lg:table-cell">
         <Delta pct={d30} />
       </td>
-      <td className="w-[4.5rem] text-right">
-        <span className="inline-flex">
+      <td className="w-11 text-right sm:w-[4.5rem]">
+        {/* Stacked on a phone, so both actions stay on screen instead of in a sideways scroll. */}
+        <span className="inline-flex flex-col sm:flex-row">
           <button
             type="button"
             onClick={toggleWish}

@@ -322,7 +322,7 @@ export function SellerCheck({
         </dl>
       ) : null}
       {graded ? (
-        <div className="border-t border-rule pt-3">
+        <div className="max-w-[44rem] border-t border-rule pt-3">
           <h3 className="text-[14px] font-medium text-ink-primary">
             Raw or graded, bought at this price
           </h3>

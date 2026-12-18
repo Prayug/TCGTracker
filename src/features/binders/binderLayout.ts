@@ -4,12 +4,11 @@ import type { AlbumLayout, Binder, BinderCard, BinderSlot, PocketKind } from './
 export const POCKETS_PER_PAGE = 9;
 
 /** `3x4` is the twelve-pocket page: three across, four down. */
-export const ALBUM_LAYOUTS: Record<AlbumLayout, { rows: number; cols: number; perPage: number }> =
-  {
-    '2x2': { rows: 2, cols: 2, perPage: 4 },
-    '3x3': { rows: 3, cols: 3, perPage: 9 },
-    '3x4': { rows: 4, cols: 3, perPage: 12 },
-  };
+export const ALBUM_LAYOUTS: Record<AlbumLayout, { rows: number; cols: number; perPage: number }> = {
+  '2x2': { rows: 2, cols: 2, perPage: 4 },
+  '3x3': { rows: 3, cols: 3, perPage: 9 },
+  '3x4': { rows: 4, cols: 3, perPage: 12 },
+};
 
 export const LAYOUT_LABELS: Record<AlbumLayout, string> = {
   '2x2': '4-pocket',
@@ -47,7 +46,9 @@ export function parseSnapshot(slot: BinderSlot | null | undefined): Partial<Bind
 
 /** Global pocket index of a slot. Old plans put every slot on page 1 with positions past the page size. */
 export function slotIndex(slot: BinderSlot, perPage: number): number {
-  return slot.index ?? (Math.max(1, slot.pageNumber) - 1) * perPage + Math.max(0, slot.slotPosition);
+  return (
+    slot.index ?? (Math.max(1, slot.pageNumber) - 1) * perPage + Math.max(0, slot.slotPosition)
+  );
 }
 
 export function pocketKind(slot: BinderSlot | null | undefined): PocketKind | 'empty' {
@@ -84,6 +85,20 @@ export function layoutPages(
 /** "Page 2, pocket 5" for a global index. */
 export function pocketPlace(index: number, perPage: number) {
   return { page: Math.floor(index / perPage) + 1, pocket: (index % perPage) + 1 };
+}
+
+/** Screen-reader and tooltip text for a pocket: where it is and what is in it. */
+export function pocketLabel(p: Pocket, perPage = 9): string {
+  const { page, pocket } = pocketPlace(p.index, perPage);
+  const where = `Page ${page}, pocket ${pocket}`;
+  const name = p.card?.cardName ?? p.card?.cardId ?? 'card';
+  const kind = pocketKind(p.slot);
+  const lock = p.slot?.locked ? ', locked' : '';
+  if (kind === 'empty') return `${where}: empty`;
+  if (kind === 'vacant') return `${where}: open since ${name} was sold${lock}`;
+  if (kind === 'owned')
+    return `${where}: ${name}, ${p.slot?.mirror ? 'mirror of a copy placed elsewhere' : 'your copy'}${lock}`;
+  return `${where}: ${name}, planned${lock}`;
 }
 
 /** Move focus within a page grid with arrow keys; returns the new position on the grid. */
@@ -125,7 +140,9 @@ export interface Placement {
   index: number;
 }
 
-export function arrangementOf(binder: Pick<Binder, 'slots' | 'slotsPerPage'> & { layout?: AlbumLayout }): Placed[] {
+export function arrangementOf(
+  binder: Pick<Binder, 'slots' | 'slotsPerPage'> & { layout?: AlbumLayout }
+): Placed[] {
   const perPage = dimsOf(binder).perPage;
   return binder.slots.map((s) => ({
     id: s.id,

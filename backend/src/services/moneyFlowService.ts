@@ -22,6 +22,7 @@ import { isOnePieceCatalogId } from './onePieceCatalogId';
 import {
   buildMoneyFlowFromTagged,
   type MoneyFlowOverview,
+  type MoneyFlowOverviewExclusions,
   type TaggedMover,
 } from './moneyFlowAggregate';
 import { fillMoneyFlowPayloadImages } from './moneyFlowImages';
@@ -44,12 +45,17 @@ import {
   type MoversSummary,
 } from './moverSummaryService';
 
-export type { MoneyFlowMember, MoneyFlowOverview, TaggedMover } from './moneyFlowAggregate';
+export type {
+  MoneyFlowMember,
+  MoneyFlowOverview,
+  MoneyFlowOverviewExclusions,
+  TaggedMover,
+} from './moneyFlowAggregate';
 export { buildMoneyFlowFromTagged } from './moneyFlowAggregate';
 
-// flow-3: the payload lists its member rows and sets other games' slabs aside;
-// older stored payloads are rebuilt.
-const FLOW_VERSION = `flow-3/${MOVER_ALGO_VERSION}`;
+// flow-4: member rows name their raw finish and the payload counts what the
+// overview itself left out; older stored payloads are rebuilt.
+const FLOW_VERSION = `flow-4/${MOVER_ALGO_VERSION}`;
 const FIRST_WAIT_MS = 2500;
 const REFRESH_RETRY_MS = 60 * 1000;
 
@@ -120,6 +126,7 @@ function toTagged(member: MoverMember, finish: MoneyFlowFinish): TaggedMover {
     finish,
     specials,
     uniqueIdentifier: member.key,
+    variant: finish === 'raw' ? (member.meta.subTypeName ?? null) : null,
     exemplar: {
       productName,
       changePercent: member.changePercent,
@@ -158,6 +165,27 @@ export function splitOtherGame(members: MoverMember[]): { kept: MoverMember[]; d
   return { kept, dropped: members.length - kept.length };
 }
 
+/**
+ * What the overview itself left out of the compared series, counted exactly:
+ * a series the mover summary compared but the overview does not list is under
+ * the overview floor at either end (members are taken at that floor).
+ */
+export function overviewExclusions(
+  raw: { summary: Pick<MoversSummary, 'counts'>; members: MoverMember[] | null },
+  slab: { summary: Pick<MoversSummary, 'counts'>; members: MoverMember[] | null },
+  slabKept: number,
+  slabCollapsed: number,
+  universe: { tagged: number; counted: number }
+): MoneyFlowOverviewExclusions {
+  const below = (side: typeof raw) =>
+    Math.max(0, side.summary.counts.denominator - (side.members?.length ?? 0));
+  return {
+    belowFloor: { raw: below(raw), psa10: below(slab) },
+    slabFinishesMerged: Math.max(0, slabKept - slabCollapsed),
+    duplicates: Math.max(0, universe.tagged - universe.counted),
+  };
+}
+
 async function buildFlow(windowDays: MoneyFlowWindowDays, deps: MoneyFlowDeps): Promise<FlowEntry> {
   const started = performance.now();
   const seq = marketInvalidationSeq();
@@ -185,7 +213,8 @@ async function buildFlow(windowDays: MoneyFlowWindowDays, deps: MoneyFlowDeps): 
   const rawSplit = splitOtherGame(raw.members ?? []);
   const slabSplit = splitOtherGame(slab.members ?? []);
   const rawTagged = rawSplit.kept.map((m) => toTagged(m, 'raw'));
-  const slabTagged = collapseSlabMembers(slabSplit.kept).map((m) => toTagged(m, 'psa10'));
+  const slabCollapsed = collapseSlabMembers(slabSplit.kept);
+  const slabTagged = slabCollapsed.map((m) => toTagged(m, 'psa10'));
   const beforeFilter = rawTagged.length + slabTagged.length;
   const tagged = [...rawTagged, ...slabTagged].filter((m) =>
     isMoneyFlowRelevantPrint({
@@ -198,15 +227,20 @@ async function buildFlow(windowDays: MoneyFlowWindowDays, deps: MoneyFlowDeps): 
   const filteredOutCount = Math.max(0, beforeFilter - tagged.length);
 
   const asOfDate = raw.summary.asOfDate || slab.summary.asOfDate;
+  const built = buildMoneyFlowFromTagged(
+    windowDays,
+    tagged,
+    asOfDate,
+    filteredOutCount,
+    deps.now().toISOString()
+  );
   const flow: MoneyFlowOverview = {
-    ...buildMoneyFlowFromTagged(
-      windowDays,
-      tagged,
-      asOfDate,
-      filteredOutCount,
-      deps.now().toISOString()
-    ),
+    ...built,
     otherGameExcluded: rawSplit.dropped + slabSplit.dropped,
+    overviewExcluded: overviewExclusions(raw, slab, slabSplit.kept.length, slabCollapsed.length, {
+      tagged: tagged.length,
+      counted: built.membersTotal,
+    }),
   };
   await fillMoneyFlowPayloadImages(flow);
 

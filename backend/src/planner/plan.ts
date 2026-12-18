@@ -108,7 +108,10 @@ function reasonFor(option: PlanOption, constraints: PlanConstraints): string {
 export function planPage(input: PlanPageInput): PlanResult {
   const { constraints, basis } = input;
   const mode = input.mode ?? 'best';
-  const pockets: Array<PlannedPocket | null> = Array.from({ length: constraints.pockets }, () => null);
+  const pockets: Array<PlannedPocket | null> = Array.from(
+    { length: constraints.pockets },
+    () => null
+  );
   const pinnedById = new Map(input.pinned.map((c) => [c.cardId, c]));
   const usedLots = new Map<string, number>();
   const takenCharacters = new Set<string>();
@@ -156,11 +159,11 @@ export function planPage(input: PlanPageInput): PlanResult {
   );
 
   const openPockets = pockets.map((p, i) => (p ? -1 : i)).filter((i) => i >= 0);
-  const budgetLeft =
-    constraints.budgetCents == null ? null : constraints.budgetCents - lockedCost;
+  const budgetLeft = constraints.budgetCents == null ? null : constraints.budgetCents - lockedCost;
   const costScale = budgetLeft != null && budgetLeft > 0 ? budgetLeft : 5000;
   const pool = buildPool(candidates, constraints, {
-    costWeight: mode === 'cheaper' ? 4 : 0.6,
+    // With a budget, spend it on better-fitting cards; without one, lean cheaper.
+    costWeight: mode === 'cheaper' ? 4 : budgetLeft != null ? 0.3 : 0.6,
     costScale,
     pinnedCardIds,
   });

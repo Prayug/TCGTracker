@@ -20,6 +20,10 @@ export const MONEY_FLOW_COMPUTING_LIMIT_MS = 180_000;
 /** After this long without an answer the page offers its fallback instead of a bare skeleton. */
 export const MONEY_FLOW_SLOW_MS = 5_000;
 
+/** While the server rebuilds behind the overview on screen, ask again this often, this many times. */
+export const MONEY_FLOW_REFRESH_POLL_MS = 5_000;
+export const MONEY_FLOW_REFRESH_POLLS = 12;
+
 export interface MoneyFlowState {
   /** The game and window this state answers. Never another query's data. */
   key: string;
@@ -104,6 +108,7 @@ export function useMoneyFlow(
     const controller = new AbortController();
     let alive = true;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    let refreshPolls = 0;
     const startedAt = nowRef.current();
     const saved = cacheRef.current?.read(key) ?? null;
 
@@ -165,6 +170,13 @@ export function useMoneyFlow(
             failure,
             error: failure ? moneyFlowFailureCopy(failure) : null,
           }));
+          // The server is building a newer read behind this one: pick it up when it lands.
+          if (result.data && result.market?.refresh.inProgress) {
+            if (refreshPolls < MONEY_FLOW_REFRESH_POLLS) {
+              refreshPolls += 1;
+              pollTimer = setTimeout(run, MONEY_FLOW_REFRESH_POLL_MS);
+            }
+          }
         })
         .catch(() => {
           // Only an abort rejects, and an aborted request has nothing to report.

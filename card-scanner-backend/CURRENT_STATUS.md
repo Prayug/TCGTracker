@@ -32,7 +32,7 @@ experimental and do not change any score.
 Each number below comes from generated images or a synthetic catalogue. None of
 it is evidence about real cards.
 
-**Tests.** `python -m pytest tests`: 221 passed, 0 skipped (Python 3.13,
+**Tests.** `python -m pytest tests`: 222 passed, 0 skipped (Python 3.13,
 OpenCV 5.1, NumPy 2.5, onnxruntime 1.32). `grading-dataset`: 41 passed.
 
 **Centering geometry**, generated card with a 3.0 mm left and 5.0 mm right
@@ -136,7 +136,8 @@ What changed in the code:
   that lets linked images cross splits.
 - Training, evaluation and runtime share one crop and tensor definition
   (`crop_spec.py`). A regression output reports no confidence; the fixed 0.75
-  is gone. Calibration files are ignored unless fitted on held-out data.
+  is gone. Calibration files are ignored unless fitted on the validation
+  split (`fittedOn: "validation"`); the test split is kept for the report.
 - A model changes a score only with `SCANNER_ONNX_MODE=active` and a recorded
   real held-out evaluation for that exact model file (`models/model_card.json`).
 - A rebuild of the manifest keeps the splits of the previous one

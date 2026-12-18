@@ -64,6 +64,24 @@ function fmtDate(t: number): string {
 }
 
 /**
+ * What a screen reader hears about the series: the count, the dates and the
+ * spread. A flat series holds at one price; it does not range from a price to
+ * the same price.
+ */
+function observationSummary(
+  count: number,
+  firstT: number,
+  lastT: number,
+  low: number,
+  high: number
+): string {
+  if (count === 1) return `One observation, on ${fmtDate(firstT)}, at ${formatCurrency(low)}`;
+  const span = `${count} observations from ${fmtDate(firstT)} to ${fmtDate(lastT)}`;
+  if (low === high) return `${span}, holding at ${formatCurrency(low)}`;
+  return `${span}, ranging ${formatCurrency(low)} to ${formatCurrency(high)}`;
+}
+
+/**
  * Honest price chart. Observations are drawn as a step line (a price holds
  * until the next observation; nothing is interpolated between trades), with
  * a dot per observation. Gaps longer than `gapDays` break the line and are
@@ -138,6 +156,11 @@ export function StepPriceChart({
   const tMax = Math.max(...all.map((p) => p.t), ...fixedT);
   const vMinRaw = Math.min(...all.map((p) => p.v), ...fixedV);
   const vMaxRaw = Math.max(...all.map((p) => p.v), ...fixedV);
+  // The summary speaks of the observations only, never of a fixed axis bound.
+  const seenTMin = Math.min(...all.map((p) => p.t));
+  const seenTMax = Math.max(...all.map((p) => p.t));
+  const seenVMin = Math.min(...all.map((p) => p.v));
+  const seenVMax = Math.max(...all.map((p) => p.v));
   const pad = (vMaxRaw - vMinRaw) * 0.12 || vMaxRaw * 0.08 || 1;
   const vMin = Math.max(0, vMinRaw - pad);
   const vMax = vMaxRaw + pad;
@@ -236,8 +259,7 @@ export function StepPriceChart({
   return (
     <figure className={cn('w-full', className)} aria-labelledby={`${id}-cap`}>
       <figcaption id={`${id}-cap`} className="sr-only">
-        {title}. {timeline.length} observations from {fmtDate(tMin)} to {fmtDate(tMax)}, ranging{' '}
-        {formatCurrency(vMinRaw)} to {formatCurrency(vMaxRaw)} ({unitLabel}).
+        {`${title}. ${observationSummary(timeline.length, seenTMin, seenTMax, seenVMin, seenVMax)} (${unitLabel}).`}
       </figcaption>
       <div className="relative" ref={wrapRef}>
         <svg

@@ -43,6 +43,42 @@ export function bidCeilingCents(
   return bid > 0 ? bid : null;
 }
 
+export interface UnderMarket {
+  /** Market price less the delivered cost; negative when the listing costs more. */
+  cents: number;
+  /** That gap as a share of the market price, to one decimal. */
+  percent: number;
+  /** The delivered cost it was measured from (the current bid's, for an auction). */
+  deliveredCents: number;
+}
+
+/**
+ * How far the delivered cost sits under the market price. Measured from the
+ * higher delivered figure (unstated shipping at its allowance) with tax when
+ * the reader gave a rate, so it agrees with the delivered total shown beside
+ * it; for an auction it is measured at the current bid. A deal saved by an
+ * older build has no cents breakdown and keeps the server's figures.
+ */
+export function underMarket(
+  deal: Pick<Deal, 'money' | 'marketValue' | 'discountAmount' | 'discountPercent' | 'allInCost'>
+): UnderMarket {
+  const marketCents = cost.toCentsOrNull(deal.marketValue);
+  if (!deal.money || marketCents == null || marketCents <= 0) {
+    return {
+      cents: Math.round(deal.discountAmount * 100),
+      percent: deal.discountPercent,
+      deliveredCents: Math.round(deal.allInCost * 100),
+    };
+  }
+  const deliveredCents = deal.money.deliveredHighCents;
+  const cents = marketCents - deliveredCents;
+  return {
+    cents,
+    percent: cost.divRound(cents * 1_000, marketCents, 'half-up') / 10,
+    deliveredCents,
+  };
+}
+
 export function formatCents(cents: number): string {
   const sign = cents < 0 ? '-' : '';
   const abs = Math.abs(Math.round(cents));

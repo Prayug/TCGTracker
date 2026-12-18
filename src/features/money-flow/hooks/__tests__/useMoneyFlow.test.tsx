@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MoneyFlowWindowDays } from '@tcgtracker/shared';
-import { MONEY_FLOW_SLOW_MS, useMoneyFlow } from '../useMoneyFlow';
+import { MONEY_FLOW_REFRESH_POLL_MS, MONEY_FLOW_SLOW_MS, useMoneyFlow } from '../useMoneyFlow';
 import type {
   MoneyFlowCache,
   MoneyFlowQuery,
@@ -218,5 +218,37 @@ describe('useMoneyFlow', () => {
     expect(result.current.data).toBeNull();
     expect(result.current.saved?.data.date).toBe('2026-12-17');
     expect(result.current.error).toMatch(/too long/);
+  });
+
+  it('keeps the dated overview while the server rebuilds, then swaps in the new read', async () => {
+    const { calls, fetcher } = deferredFetcher();
+    const { result } = renderHook(() => useMoneyFlow(30, 'pokemon', { fetcher, cache: null }));
+    const rebuilding = {
+      ...ready(30, '2026-12-17'),
+      market: {
+        status: 'healthy',
+        bases: { raw: null, psa10: null },
+        dataVersion: 'old',
+        computedAt: '2026-12-17T22:00:00.000Z',
+        computeMs: 400,
+        refresh: { inProgress: true, retryAfterMs: null },
+      },
+    } as MoneyFlowResult;
+    await act(async () => calls[0].resolve(rebuilding));
+    expect(result.current.data?.date).toBe('2026-12-17');
+    expect(calls).toHaveLength(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(MONEY_FLOW_REFRESH_POLL_MS);
+    });
+    expect(calls).toHaveLength(2);
+    expect(result.current.data?.date).toBe('2026-12-17');
+    await act(async () => calls[1].resolve(ready(30, '2026-12-18')));
+    expect(result.current.data?.date).toBe('2026-12-18');
+
+    await act(async () => {
+      vi.advanceTimersByTime(MONEY_FLOW_REFRESH_POLL_MS * 3);
+    });
+    expect(calls).toHaveLength(2);
   });
 });

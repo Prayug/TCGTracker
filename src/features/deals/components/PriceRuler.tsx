@@ -40,7 +40,7 @@ export function PriceRuler({
             style={{ left: `${askPct}%` }}
             initial={{ width: reduce ? `${marketPct - askPct}%` : 0 }}
             animate={{ width: `${marketPct - askPct}%` }}
-            transition={{ duration: 0.7, ease: [0.2, 0.8, 0.2, 1] }}
+            transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
           />
         ) : null}
         {/* Market tick */}
@@ -59,7 +59,7 @@ export function PriceRuler({
           className="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface-base bg-ink-primary shadow"
           initial={{ left: reduce ? `${askPct}%` : `${marketPct}%` }}
           animate={{ left: `${askPct}%` }}
-          transition={{ duration: 0.7, ease: [0.2, 0.8, 0.2, 1] }}
+          transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
         />
         <span
           className="absolute top-4 -translate-x-1/2 whitespace-nowrap font-mono text-[10.5px] text-ink-secondary"

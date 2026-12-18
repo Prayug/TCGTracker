@@ -46,6 +46,28 @@ describe('planner prompt reader', () => {
     });
   });
 
+  it('reads a One Piece crew from the catalog sub-types, short or in full', () => {
+    const vocab = { ...VOCAB, crews: ['Straw Hat Crew', 'Whitebeard Pirates', 'Navy'] };
+    const short = parsePrompt('A one piece page of straw hats in red, under $60', vocab);
+    expect(short.constraints).toMatchObject({
+      game: 'onepiece',
+      crews: ['Straw Hat Crew'],
+      palette: ['red'],
+      budgetCents: 6000,
+    });
+    expect(short.items).toContainEqual({
+      field: 'crews',
+      phrase: 'straw hats',
+      value: 'Straw Hat Crew',
+      label: 'Straw Hat Crew',
+    });
+    expect(short.ignored).toEqual([]);
+    const full = parsePrompt('Whitebeard Pirates and Luffy, one piece', vocab);
+    expect(full.constraints.crews).toEqual(['Whitebeard Pirates']);
+    expect(full.constraints.characters).toEqual(['Monkey.D.Luffy']);
+    expect(parsePrompt('Pokémon straw hat page', vocab).constraints.crews).toEqual([]);
+  });
+
   it('reads Japanese prints, sets, bans, order and the missing-price policy', () => {
     const out = parsePrompt(
       'Japanese Evolving Skies water types, no Charizard, in number order, include unpriced cards',

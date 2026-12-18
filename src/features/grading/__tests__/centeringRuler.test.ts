@@ -51,7 +51,12 @@ describe('centering ruler readings', () => {
         {
           sides: {
             front,
-            back: { score: null, status: 'withheld', reason: 'Back border not found.', uncertainty: null },
+            back: {
+              score: null,
+              status: 'withheld',
+              reason: 'Back border not found.',
+              uncertainty: null,
+            },
           },
         } as Partial<AxisOutcome>,
         'back.jpg'
@@ -74,7 +79,10 @@ describe('centering ruler readings', () => {
   it('does not invent a reading from a score alone', () => {
     const readings = centeringReadings(
       withCentering({
-        sides: { front: { score: 9, status: 'measured', reason: null, uncertainty: null }, back: null },
+        sides: {
+          front: { score: 9, status: 'measured', reason: null, uncertainty: null },
+          back: null,
+        },
       } as Partial<AxisOutcome>)
     );
     expect(readings[0].status).toBe('missing');

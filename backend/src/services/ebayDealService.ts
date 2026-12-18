@@ -2598,16 +2598,10 @@ function idleResult(
 }
 
 export async function getDeals(query: DealQuery, userId?: number): Promise<DealsResult> {
-  try {
-    return await getDealsUnsafe(query, userId);
-  } catch (error) {
-    logger.error('getDeals failed', { error: (error as Error).message });
-    return idleResult(query, 'upstream_unavailable', {
-      ebayConfigured: isEbayBrowseConfigured(),
-      error: 'unavailable',
-      candidateStrategy: 'get_deals_error',
-    });
-  }
+  // A fault here is not eBay being down, and an empty answer would replace the
+  // deals a reader has on screen with zero listings. The route answers 500 and
+  // the page keeps what it has, saying it could not load.
+  return getDealsUnsafe(query, userId);
 }
 
 async function getDealsUnsafe(query: DealQuery, userId?: number): Promise<DealsResult> {

@@ -13,7 +13,7 @@ import {
   flowRows,
   inScope,
   isPartial,
-  moveScaleOf,
+  MOVE_SCALE,
   moveSizeOf,
   overviewNotice,
   rankMoves,
@@ -259,16 +259,17 @@ describe('segment contribution', () => {
 
 describe('dollar-large versus percent-large', () => {
   it('separates an economically large move from a high percent on a cheap card', () => {
-    const scale = moveScaleOf(ROWS);
-    expect(scale.largeCents).toBe(40165);
-    expect(moveSizeOf(ROWS[0], scale)).toBe('both');
-    expect(moveSizeOf(ROWS[4], scale)).toBe('percent');
-    expect(moveSizeOf(ROWS[3], { largeCents: 20000, highPct: 10 })).toBe('dollars');
-    expect(moveSizeOf(ROWS[2], scale)).toBe('small');
+    expect(moveSizeOf(ROWS[0], MOVE_SCALE)).toBe('both'); // +$401.65, +37.2%
+    expect(moveSizeOf(ROWS[4], MOVE_SCALE)).toBe('percent'); // -$2.00, -16.7%
+    expect(moveSizeOf(ROWS[3], MOVE_SCALE)).toBe('dollars'); // -$236.01, -3.7%
+    expect(moveSizeOf(ROWS[2], MOVE_SCALE)).toBe('small'); // +$1.70, +3.7%
   });
 
-  it('never calls a move under $10 large in dollars', () => {
-    expect(moveScaleOf([row('a', 100, 150)]).largeCents).toBe(1000);
+  it('draws the dollar line at exactly $25 and the percent line at exactly 10%', () => {
+    expect(moveSizeOf(row('a', 10000, 12499), MOVE_SCALE)).toBe('percent');
+    expect(moveSizeOf(row('b', 100000, 102500), MOVE_SCALE)).toBe('dollars');
+    expect(moveSizeOf(row('c', 1000, 1100), MOVE_SCALE)).toBe('percent');
+    expect(moveSizeOf(row('d', 1000, 1099), MOVE_SCALE)).toBe('small');
   });
 
   it('ranks the same rows differently by dollars and by percent', () => {

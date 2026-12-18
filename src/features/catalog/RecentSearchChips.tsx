@@ -20,7 +20,7 @@ export function RecentSearchChips({
           key={q}
           type="button"
           onClick={() => onSearch(q)}
-          className="h-8 max-w-[16rem] truncate rounded-full border border-border-default px-3 text-[13px] text-ink-secondary transition-colors hover:border-accent hover:text-ink-primary"
+          className="h-8 max-w-[16rem] truncate rounded-full border border-border-default px-3 text-[13px] text-ink-secondary transition-colors hover:border-accent hover:text-ink-primary [@media(pointer:coarse)]:h-11"
         >
           {q}
         </button>
@@ -32,7 +32,7 @@ export function RecentSearchChips({
           setRecent([]);
         }}
         aria-label="Clear recent searches"
-        className="h-8 px-1 text-[12px] text-ink-muted underline-offset-2 hover:text-ink-primary hover:underline"
+        className="h-8 px-1 text-[12px] text-ink-muted underline-offset-2 hover:text-ink-primary hover:underline [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:px-3"
       >
         Clear
       </button>

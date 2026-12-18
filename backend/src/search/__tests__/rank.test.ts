@@ -28,6 +28,9 @@ const POKEMON = [
   ['fx2-1', 'Hoothoot Ohio', null, 'fx2', 'Fixture Two', '1', 'en'],
   ['fx3-8', 'Flabébé', null, 'fx3', 'Fixture Three', '8', 'en'],
   ['base1-6', 'Mr. Mime', null, 'base1', 'Base', '6', 'en'],
+  ['fxtg-TG05', 'Pikachu', null, 'fxtg', 'Fixture Trainer Gallery', 'TG05', 'en'],
+  ['fxp-SWSH085', 'Mew', null, 'fxp', 'Fixture Black Star Promos', 'SWSH085', 'en'],
+  ['sv2-50', 'Pikachu', null, 'sv2', 'Fixture Evolved', '50', 'en'],
   ['sv2a-006', 'リザードンex', 'Charizard ex', 'sv2a', 'Pokemon Card 151', '006', 'ja'],
   ['sv2a-201', 'リザードンex', 'Charizard ex', 'sv2a', 'Pokemon Card 151', '201', 'ja'],
   ['sv2a-205', 'ミュウex', 'Mew ex', 'sv2a', 'Pokemon Card 151', '205', 'ja'],
@@ -210,6 +213,26 @@ describe('Pokemon ranking', () => {
   it('keeps words split between name and set only when nothing matched a name', () => {
     expect(ids(searchPokemon('charizard base'))).toEqual(['base1-4']);
     expect(ids(searchPokemon('evolving skies')).length).toBe(6);
+  });
+
+  it('reads a letter-prefixed printed number without a slash: gallery and promo codes', () => {
+    expect(searchPokemon('Pikachu TG05')).toEqual([
+      expect.objectContaining({ id: 'fxtg-TG05', identity: true }),
+    ]);
+    expect(ids(searchPokemon('pikachu tg5'))).toEqual(['fxtg-TG05']);
+    expect(searchPokemon('Mew SWSH085')[0]).toMatchObject({ id: 'fxp-SWSH085', identity: true });
+    // A code alone names a number, not one print, like a bare number.
+    expect(searchPokemon('SWSH085')).toEqual([
+      expect.objectContaining({ id: 'fxp-SWSH085', identity: false }),
+    ]);
+    expect(searchPokemon('Pikachu TG05 holo')[0]).toMatchObject({ id: 'fxtg-TG05' });
+  });
+
+  it('still reads a set id typed with a name as the set, not as a number', () => {
+    // Hard negative: "sv2" is a set here; the other Pikachu must not outrank or replace it.
+    expect(ids(searchPokemon('pikachu sv2'))).toEqual(['sv2-50']);
+    expect(ids(searchPokemon('Charizard base1'))).toEqual(['base1-4']);
+    expect(parseSearchQuery('Umbreon 215').coded).toBeNull();
   });
 });
 

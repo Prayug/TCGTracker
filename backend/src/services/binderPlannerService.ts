@@ -39,7 +39,9 @@ export const planRequestSchema = z.object({
   alternates: z.number().int().min(0).max(2).optional(),
   /** Guest vault lots (signed-in owners are read from the server vault instead). */
   owned: z
-    .array(z.object({ lotId: idString, cardId: idString, quantity: z.number().int().min(1).max(9999) }))
+    .array(
+      z.object({ lotId: idString, cardId: idString, quantity: z.number().int().min(1).max(9999) })
+    )
     .max(2000)
     .optional(),
   /** Older clients sent a dollar budget. */
@@ -108,13 +110,19 @@ async function filterRelaxations(
   const tries: Array<[Partial<PlanConstraints>, string]> = [];
   if (constraints.palette.length) tries.push([{ palette: [] }, 'Drop the palette']);
   if (constraints.types.length) tries.push([{ types: [] }, 'Allow every type']);
+  if (constraints.crews.length) tries.push([{ crews: [] }, 'Allow every crew']);
   if (constraints.sets.length) tries.push([{ sets: [] }, 'Allow every set']);
   if (constraints.language) tries.push([{ language: null }, 'Allow both languages']);
-  if (constraints.ownership === 'owned_only') tries.push([{ ownership: 'owned_first' }, 'Allow buying cards']);
+  if (constraints.ownership === 'owned_only')
+    tries.push([{ ownership: 'owned_first' }, 'Allow buying cards']);
   for (const [patch, label] of tries) {
     const rows = await loadCatalogRows(db, { ...constraints, ...patch }, []);
     if (rows.length >= need) {
-      out.push({ kind: 'filter', label: `${label} (${rows.length} catalog cards would qualify)`, patch });
+      out.push({
+        kind: 'filter',
+        label: `${label} (${rows.length} catalog cards would qualify)`,
+        patch,
+      });
     }
   }
   return out;
@@ -135,7 +143,12 @@ export async function planBinderPage(
     (p) => p < constraints.pockets && !constraints.pins.some((pin) => pin.pocket === p)
   );
 
-  const owned = await loadOwnedCopies(db, userId, constraints.game, userId ? undefined : request.owned);
+  const owned = await loadOwnedCopies(
+    db,
+    userId,
+    constraints.game,
+    userId ? undefined : request.owned
+  );
   const ownedIds = Array.from(owned.keys());
   const pinIds = constraints.pins.map((p) => p.cardId);
   const [rows, pinnedRows] = await Promise.all([
@@ -151,7 +164,11 @@ export async function planBinderPage(
   const base = { constraints, candidates, pinned, basis, openLocks, avoid: request.avoid };
   let best = planPage({ ...base, mode: 'best' });
   if (!best.explanation.feasible && best.explanation.binding === 'pool') {
-    const relax = await filterRelaxations(db, constraints, best.explanation.emptyPockets.length + best.subtotals.filled);
+    const relax = await filterRelaxations(
+      db,
+      constraints,
+      best.explanation.emptyPockets.length + best.subtotals.filled
+    );
     if (relax.length) best = planPage({ ...base, mode: 'best', filterRelaxations: relax });
   }
 
@@ -174,7 +191,11 @@ export async function planBinderPage(
   const seen = new Set([signature(plan)]);
   const byPrice = plan.pockets
     .filter((p) => p.kind === 'planned' && !p.locked && p.cardId)
-    .sort((a, b) => (b.priceCents ?? 0) - (a.priceCents ?? 0) || ((a.cardId as string) < (b.cardId as string) ? -1 : 1))
+    .sort(
+      (a, b) =>
+        (b.priceCents ?? 0) - (a.priceCents ?? 0) ||
+        ((a.cardId as string) < (b.cardId as string) ? -1 : 1)
+    )
     .map((p) => p.cardId as string);
   for (const cardId of byPrice) {
     if (alternates.length >= (request.alternates ?? 0)) break;

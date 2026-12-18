@@ -28,6 +28,13 @@ export interface SearchQuery {
   /** Finish, edition and rarity words ("holo", "1st edition", "secret", "set"). */
   descriptors: string[];
   /**
+   * The query with a letter-prefixed word read as the printed number, tried when
+   * the query as typed matches nothing: "Pikachu TG05", "Mew SWSH085". Such a
+   * word can also be a set id ("sv2", "base1"), so it stays a word first. Null
+   * when the query has a number already or no such word.
+   */
+  coded: SearchQuery | null;
+  /**
    * The query without its descriptor words, tried when the full query matches
    * nothing: "charizard base set" still finds Base Charizard. Null when the
    * query has no descriptors or nothing would be left.
@@ -79,8 +86,28 @@ const OP_SET = new RegExp(`^${OP_PREFIX}-?(\\d{1,2})$`);
 const FRACTION = /^([a-z]{0,3}\d{1,4}[a-z]?)\/([a-z]{0,3}\d{1,4})$/;
 const BARE_NUMBER = /^(\d{1,4}[a-z]?)$/;
 
+/** A printed number with a letter prefix: TG05, GG35, SWSH085, SV107, SM162. */
+const PREFIXED_NUMBER = /^[a-z]{1,4}\d{1,4}$/;
+
 const opSetCode = (prefix: string, digits: string): string =>
   `${prefix.toUpperCase()}${digits.padStart(2, '0')}`;
+
+/** The same query with its one letter-prefixed word taken as the printed number. */
+function codedFor(query: SearchQuery): SearchQuery | null {
+  if (query.number != null) return null;
+  const codes = query.words.filter((w) => PREFIXED_NUMBER.test(w));
+  if (codes.length !== 1) return null;
+  const words = query.words.filter((w) => w !== codes[0]);
+  return {
+    ...query,
+    words,
+    nameKey: searchKey(words.join(' ')),
+    number: numberKey(codes[0]),
+    looseNumber: false,
+    coded: null,
+    relaxed: null,
+  };
+}
 
 export function parseSearchQuery(input: string | null | undefined): SearchQuery {
   const raw = String(input ?? '').trim();
@@ -95,6 +122,7 @@ export function parseSearchQuery(input: string | null | undefined): SearchQuery 
     opImageId: null,
     opSet: null,
     descriptors: [],
+    coded: null,
     relaxed: null,
   };
 
@@ -127,13 +155,17 @@ export function parseSearchQuery(input: string | null | undefined): SearchQuery 
   const asksSomething = plain.length > 0 || query.number != null || query.opSet != null;
   if (plain.length < query.words.length && asksSomething) {
     query.descriptors = query.words.filter((w) => DESCRIPTORS.has(w));
-    query.relaxed = {
+    const relaxed: SearchQuery = {
       ...query,
       words: plain,
       nameKey: searchKey(plain.join(' ')),
       descriptors: [],
+      coded: null,
       relaxed: null,
     };
+    relaxed.coded = codedFor(relaxed);
+    query.relaxed = relaxed;
   }
+  query.coded = codedFor(query);
   return query;
 }

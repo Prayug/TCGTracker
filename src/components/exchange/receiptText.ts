@@ -21,7 +21,16 @@ const SHORT_CONDITION: Record<string, string> = {
  */
 export function receiptRestLine(
   receipt: Receipt,
-  opts: { amount?: boolean; short?: boolean } = {}
+  opts: {
+    amount?: boolean;
+    short?: boolean;
+    /**
+     * The finish as the page names it ("Unlimited Holofoil" beside a 1st
+     * Edition sibling). Used only when the figure prices that very finish, so
+     * a substituted figure is never relabelled.
+     */
+    finishLabel?: string;
+  } = {}
 ): string {
   const { line } = receipt;
   const short = opts.short ?? true;
@@ -31,10 +40,13 @@ export function receiptRestLine(
   // so the line always says which print the figure prices.
   const edition =
     receipt.print && receipt.print.edition !== 'unlimited' ? receipt.print.editionLabel : null;
+  const samePrint = !!receipt.print && line.finish === receipt.print.finishLabel;
   const finish =
-    edition && line.finish && !line.finish.toLowerCase().includes(edition.toLowerCase())
-      ? `${edition} ${line.finish}`
-      : line.finish;
+    opts.finishLabel && samePrint
+      ? opts.finishLabel
+      : edition && line.finish && !line.finish.toLowerCase().includes(edition.toLowerCase())
+        ? `${edition} ${line.finish}`
+        : line.finish;
   const parts = [finish, condition];
   if (date) parts.push(line.stale ? `${date}, old` : date);
   else parts.push('no date');

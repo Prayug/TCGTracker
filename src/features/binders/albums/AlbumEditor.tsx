@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   Check,
@@ -19,6 +20,7 @@ import { useIsMobileViewport } from '../../../hooks/useMotionPreferences';
 import { formatCurrency } from '../../../utils/cardDisplay';
 import { cn } from '@/lib/utils';
 import { vaultClient, VAULT_UPDATED_EVENT } from '../../vault/sync';
+import { cardWishlistService } from '../../../services/cardWishlistService';
 import type { VaultLot } from '@tcgtracker/shared';
 import type { AlbumLayout, Binder, ReflowPlan } from '../types';
 import {
@@ -31,10 +33,11 @@ import {
   plannedCost,
   pocketCard,
   pocketKind,
+  pocketLabel,
   pocketPlace,
 } from '../binderLayout';
 import { BINDER_COVERS, coverFor, setCover } from '../binderCovers';
-import { BinderPages, PocketFace, pocketLabel } from '../components/BinderPages';
+import { BinderPages, PocketFace } from '../components/BinderPages';
 import { AlbumApiError, binderService } from '../services/binderService';
 import { useAlbumEditor, type SaveState } from './useAlbumEditor';
 
@@ -54,8 +57,7 @@ function SaveIndicator({ save, onDismiss }: { save: SaveState; onDismiss: () => 
     return (
       <p className="inline-flex items-center gap-1 text-[12.5px] text-ink-secondary" role="status">
         <Check className="h-3.5 w-3.5 text-gain" aria-hidden />
-        Saved{' '}
-        {save.at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+        Saved {save.at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
       </p>
     );
   }
@@ -64,7 +66,9 @@ function SaveIndicator({ save, onDismiss }: { save: SaveState; onDismiss: () => 
       role="alert"
       className={cn(
         'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-[13px]',
-        save.status === 'conflict' ? 'border-border-strong bg-surface-raised' : 'border-loss/40 bg-surface-raised'
+        save.status === 'conflict'
+          ? 'border-border-strong bg-surface-raised'
+          : 'border-loss/40 bg-surface-raised'
       )}
     >
       <span className={save.status === 'error' ? 'text-loss' : 'text-ink-primary'}>
@@ -173,20 +177,37 @@ function FillDialog({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ message: string; lotId?: string } | null>(null);
 
+  const [syncing, setSyncing] = useState(false);
   useEffect(() => {
     if (!pocket) return;
-    const load = () => setLots(vaultClient.getLots(binder.game === 'onepiece' ? 'onepiece' : 'pokemon'));
+    let live = true;
+    const load = () =>
+      setLots(vaultClient.getLots(binder.game === 'onepiece' ? 'onepiece' : 'pokemon'));
     load();
     setProblem(null);
+    // Pull first so copies added on another device (or not yet synced here) are listed.
+    setSyncing(true);
+    vaultClient
+      .sync()
+      .catch(() => undefined)
+      .finally(() => {
+        if (!live) return;
+        setSyncing(false);
+        load();
+      });
     window.addEventListener(VAULT_UPDATED_EVENT, load);
-    return () => window.removeEventListener(VAULT_UPDATED_EVENT, load);
+    return () => {
+      live = false;
+      window.removeEventListener(VAULT_UPDATED_EVENT, load);
+    };
   }, [pocket, binder.game]);
 
   const wanted = pocket?.card?.cardId;
   const placedHere = useMemo(() => {
     const m = new Map<string, number>();
     for (const s of binder.slots) {
-      if (s.kind === 'owned' && !s.mirror && s.vaultLotId) m.set(s.vaultLotId, (m.get(s.vaultLotId) ?? 0) + 1);
+      if (s.kind === 'owned' && !s.mirror && s.vaultLotId)
+        m.set(s.vaultLotId, (m.get(s.vaultLotId) ?? 0) + 1);
     }
     return m;
   }, [binder.slots]);
@@ -210,7 +231,9 @@ function FillDialog({
       onClose();
     } catch (err) {
       if (err instanceof AlbumApiError && err.code === 'copy_in_use') {
-        const at = (err.body.placedAt as { binderName: string; page: number; pocket: number }[] | undefined)?.[0];
+        const at = (
+          err.body.placedAt as { binderName: string; page: number; pocket: number }[] | undefined
+        )?.[0];
         setProblem({
           message: at
             ? `${err.message} It is in ${at.binderName}, page ${at.page}, pocket ${at.pocket}.`
@@ -232,14 +255,22 @@ function FillDialog({
 
   const place = pocket ? pocketPlace(pocket.index, dimsOf(binder).perPage) : null;
   return (
-    <Modal isOpen={pocket != null} onClose={onClose} size="medium" ariaLabel="Fill a pocket with a copy you own">
+    <Modal
+      isOpen={pocket != null}
+      onClose={onClose}
+      size="medium"
+      ariaLabel="Fill a pocket with a copy you own"
+    >
       <h2 className="font-display text-[24px] leading-tight">Put a copy you own here</h2>
       <p className="mt-1 text-[13px] text-ink-muted">
-        Page {place?.page}, pocket {place?.pocket}. Each physical copy sits in one pocket; a mirror shows a
-        copy that already sits elsewhere and is not counted twice.
+        Page {place?.page}, pocket {place?.pocket}. Each physical copy sits in one pocket; a mirror
+        shows a copy that already sits elsewhere and is not counted twice.
       </p>
       {problem ? (
-        <div role="alert" className="mt-3 rounded-md border border-border-strong bg-surface-raised p-3 text-[13px]">
+        <div
+          role="alert"
+          className="mt-3 rounded-md border border-border-strong bg-surface-raised p-3 text-[13px]"
+        >
           <p>{problem.message}</p>
           {problem.lotId ? (
             <button
@@ -267,10 +298,12 @@ function FillDialog({
         onChange={(e) => setQ(e.target.value)}
       />
       {list.length === 0 ? (
-        <p className="mt-4 text-[13px] text-ink-muted">
-          {lots.length
-            ? 'No copies match.'
-            : `No ${binder.game === 'onepiece' ? 'One Piece' : 'Pokémon'} copies in your vault yet. Add a purchase in the vault and it can go straight into this pocket.`}
+        <p className="mt-4 text-[13px] text-ink-muted" role="status">
+          {syncing && !lots.length
+            ? 'Checking your vault…'
+            : lots.length
+              ? 'No copies match.'
+              : `No ${binder.game === 'onepiece' ? 'One Piece' : 'Pokémon'} copies in your vault yet. Add a purchase in the vault and it can go straight into this pocket.`}
         </p>
       ) : (
         <ul className="mt-4 grid max-h-[50vh] grid-cols-3 gap-3 overflow-y-auto sm:grid-cols-4">
@@ -285,7 +318,9 @@ function FillDialog({
                   onClick={() => void fill(lot)}
                 >
                   <CardArt card={lotCard(lot)} />
-                  <span className="mt-1 block truncate font-display text-[13.5px]">{lot.cardName}</span>
+                  <span className="mt-1 block truncate font-display text-[13.5px]">
+                    {lot.cardName}
+                  </span>
                   <span className="block truncate text-[11.5px] text-ink-muted">
                     {lot.quantity} {lot.quantity === 1 ? 'copy' : 'copies'} · {lot.condition}
                     {here ? ` · ${here} here` : ''}
@@ -326,7 +361,9 @@ function MoveToDialog({
     }
   }, [pockets, dims.perPage]);
   const to = (page - 1) * dims.perPage + (pocket - 1);
-  const target = layoutPages(binder).flat().find((p) => p.index === to);
+  const target = layoutPages(binder)
+    .flat()
+    .find((p) => p.index === to);
   const many = pockets.length > 1;
   return (
     <Modal isOpen={pockets.length > 0} onClose={onClose} size="small" ariaLabel="Move to a pocket">
@@ -349,7 +386,9 @@ function MoveToDialog({
               min={1}
               max={pageCount + 1}
               value={page}
-              onChange={(e) => setPage(Math.max(1, Math.min(pageCount + 1, Number(e.target.value) || 1)))}
+              onChange={(e) =>
+                setPage(Math.max(1, Math.min(pageCount + 1, Number(e.target.value) || 1)))
+              }
             />
           </label>
           <label className="block text-[13px]">
@@ -360,7 +399,9 @@ function MoveToDialog({
               min={1}
               max={dims.perPage}
               value={pocket}
-              onChange={(e) => setPocket(Math.max(1, Math.min(dims.perPage, Number(e.target.value) || 1)))}
+              onChange={(e) =>
+                setPocket(Math.max(1, Math.min(dims.perPage, Number(e.target.value) || 1)))
+              }
             />
           </label>
         </div>
@@ -372,19 +413,15 @@ function MoveToDialog({
         {!many && target?.slot ? (
           <fieldset className="segmented" aria-label="When the pocket is taken">
             {(['swap', 'insert'] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                aria-pressed={mode === m}
-                onClick={() => setMode(m)}
-              >
+              <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}>
                 {m === 'swap' ? 'Swap the two' : 'Insert and shift the rest'}
               </button>
             ))}
           </fieldset>
         ) : many ? (
           <p className="text-[12.5px] text-ink-muted">
-            The cards go in reading order from this pocket; cards already there shift forward, locked pockets stay.
+            The cards go in reading order from this pocket; cards already there shift forward,
+            locked pockets stay.
           </p>
         ) : null}
         <div className="flex justify-end gap-2">
@@ -472,11 +509,14 @@ function LayoutDialog({
         {layout ? `${LAYOUT_LABELS[from]} to ${LAYOUT_LABELS[layout]} pages` : ''}
       </h2>
       {error ? <p className="mt-2 text-[13px] text-loss">{error}</p> : null}
-      {!plan && !error ? <p className="mt-2 text-[13px] text-ink-muted">Working out where every card goes…</p> : null}
+      {!plan && !error ? (
+        <p className="mt-2 text-[13px] text-ink-muted">Working out where every card goes…</p>
+      ) : null}
       {plan && preview ? (
         <>
           <p className="mt-2 max-w-[60ch] text-[13.5px] text-ink-secondary">
-            Every card stays, in the same reading order. {layoutPages(binder).length} pages become {plan.pages}.{' '}
+            Every card stays, in the same reading order. {layoutPages(binder).length} pages become{' '}
+            {plan.pages}.{' '}
             {plan.shifted
               ? `${plan.shifted} card${plan.shifted === 1 ? '' : 's'} step forward to make room for locked pockets.`
               : 'Nothing has to step aside.'}
@@ -484,8 +524,8 @@ function LayoutDialog({
           {plan.conflicts.length ? (
             <fieldset className="mt-3 rounded-md border border-border-strong p-3 text-[13px]">
               <legend className="px-1 font-medium">
-                {plan.conflicts.length} locked pocket{plan.conflicts.length === 1 ? ' has' : 's have'} no matching
-                spot
+                {plan.conflicts.length} locked pocket
+                {plan.conflicts.length === 1 ? ' has' : 's have'} no matching spot
               </legend>
               <p className="text-ink-secondary">
                 {plan.conflicts
@@ -514,16 +554,23 @@ function LayoutDialog({
           ) : null}
           <div className="mt-4 grid max-h-[46vh] grid-cols-3 gap-3 overflow-y-auto sm:grid-cols-4 lg:grid-cols-6">
             {layoutPages(preview).map((page, i) => (
-              <figure key={i} className="rounded-md border border-border-subtle bg-surface-raised p-1.5">
+              <figure
+                key={i}
+                className="rounded-md border border-border-subtle bg-surface-raised p-1.5"
+              >
                 <div
                   className="grid gap-[3px]"
-                  style={{ gridTemplateColumns: `repeat(${ALBUM_LAYOUTS[layout!].cols}, minmax(0, 1fr))` }}
+                  style={{
+                    gridTemplateColumns: `repeat(${ALBUM_LAYOUTS[layout!].cols}, minmax(0, 1fr))`,
+                  }}
                 >
                   {page.map((p) => (
                     <PocketFace key={p.index} pocket={p} small />
                   ))}
                 </div>
-                <figcaption className="mt-1 font-mono text-[10.5px] text-ink-muted">Page {i + 1}</figcaption>
+                <figcaption className="mt-1 font-mono text-[10.5px] text-ink-muted">
+                  Page {i + 1}
+                </figcaption>
               </figure>
             ))}
           </div>
@@ -533,7 +580,12 @@ function LayoutDialog({
         <button type="button" className="btn-ghost" onClick={onClose}>
           Keep {LAYOUT_LABELS[from]}
         </button>
-        <button type="button" className="btn-primary" disabled={!plan || busy} onClick={() => void apply()}>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={!plan || busy}
+          onClick={() => void apply()}
+        >
           Change layout
         </button>
       </div>
@@ -579,7 +631,12 @@ function PocketDialog({
             : 'Your copy, from the vault.'
           : `Planned${pocket.slot?.marketPriceCents ? ` at ${formatCurrency(pocket.slot.marketPriceCents / 100)} when it was planned` : ', no price on file'}.`;
   return (
-    <Modal isOpen onClose={onClose} size="small" ariaLabel={`Page ${place.page}, pocket ${place.pocket}`}>
+    <Modal
+      isOpen
+      onClose={onClose}
+      size="small"
+      ariaLabel={`Page ${place.page}, pocket ${place.pocket}`}
+    >
       <div className="flex gap-4">
         <div className="w-24 shrink-0">
           <PocketFace pocket={pocket} />
@@ -589,7 +646,9 @@ function PocketDialog({
             Page {place.page}, pocket {place.pocket}
           </p>
           <h2 className="font-display text-[22px] leading-tight">
-            {kind === 'empty' ? 'Empty pocket' : (pocket.card?.cardName ?? pocket.card?.cardId ?? 'Card')}
+            {kind === 'empty'
+              ? 'Empty pocket'
+              : (pocket.card?.cardName ?? pocket.card?.cardId ?? 'Card')}
           </h2>
           <p className="mt-1 text-[13px] text-ink-secondary">{describe}</p>
         </div>
@@ -601,7 +660,12 @@ function PocketDialog({
           </button>
         ) : null}
         {pocket.slot && kind !== 'vacant' ? (
-          <button type="button" className="btn-secondary justify-center" onClick={act(onMoveTo)} disabled={pocket.slot.locked}>
+          <button
+            type="button"
+            className="btn-secondary justify-center"
+            onClick={act(onMoveTo)}
+            disabled={pocket.slot.locked}
+          >
             Move to…
           </button>
         ) : null}
@@ -627,7 +691,9 @@ function PocketDialog({
             onClick={act(onRemove)}
             disabled={pocket.slot.locked}
           >
-            {kind === 'owned' && !pocket.slot.mirror ? 'Take the copy out (it stays in your vault)' : 'Empty this pocket'}
+            {kind === 'owned' && !pocket.slot.mirror
+              ? 'Take the copy out (it stays in your vault)'
+              : 'Empty this pocket'}
           </button>
         ) : null}
       </div>
@@ -646,13 +712,18 @@ function Checklist({ binder }: { binder: Binder }) {
       <style>{`@media print {
         body * { visibility: hidden !important; }
         #album-checklist, #album-checklist * { visibility: visible !important; }
-        #album-checklist { position: absolute; inset: 0 auto auto 0; width: 100%; padding: 12mm; background: #fff; }
+        #album-checklist { position: absolute; top: 0; left: 0; right: 0; box-sizing: border-box; padding: 0; background: white; }
+        @page { margin: 12mm; }
         #album-checklist tr { break-inside: avoid; }
       }`}</style>
       <h1 className="font-display text-[22pt]">{binder.name}</h1>
       <p className="text-[10pt]">
         {LAYOUT_LABELS[layoutOf(binder)]} pages · {rows.length} pockets in use · printed{' '}
-        {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+        {new Date().toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        })}
       </p>
       <table className="mt-4 w-full border-collapse text-[10pt]">
         <thead>
@@ -697,6 +768,47 @@ function Checklist({ binder }: { binder: Binder }) {
   );
 }
 
+/** Send the prints this album still waits for to the wishlist, remembering the album they came from. */
+function WantPlanned({ binder }: { binder: Binder }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  const planned = layoutPages(binder)
+    .flat()
+    .filter((p) => pocketKind(p.slot) === 'planned' && p.card?.cardId);
+  if (!planned.length) return null;
+  const add = () => {
+    const game = binder.game === 'onepiece' ? 'onepiece' : 'pokemon';
+    let added = 0;
+    for (const p of planned) {
+      const id = p.card!.cardId!;
+      const already = cardWishlistService.isWishlisted(id, game);
+      cardWishlistService.add(
+        pocketCard(p) as unknown as Parameters<typeof cardWishlistService.add>[0],
+        { game, origin: { kind: 'binder', id: String(binder.id), label: binder.name } }
+      );
+      if (!already) added++;
+    }
+    window.dispatchEvent(new CustomEvent('tcg:wishlist-updated'));
+    const kept = planned.length - added;
+    setMsg(
+      added
+        ? `Added ${added} to your wishlist${kept ? `; ${kept} ${kept === 1 ? 'was' : 'were'} already there` : ''}.`
+        : 'Every planned print is already on your wishlist.'
+    );
+  };
+  return (
+    <div className="mt-2">
+      <button type="button" className="btn-secondary" onClick={add}>
+        Add planned prints to wishlist
+      </button>
+      {msg ? (
+        <p className="mt-1 text-[12px] text-ink-muted" role="status">
+          {msg}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** The private read-only preview link: on, copy, off. */
 function ShareControl({ binder, onChanged }: { binder: Binder; onChanged: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
@@ -733,7 +845,13 @@ function ShareControl({ binder, onChanged }: { binder: Binder; onChanged: () => 
       </p>
       {url ? (
         <div className="mt-2 space-y-2">
-          <input className="input font-mono text-[12px]" readOnly value={url} aria-label="Preview link" onFocus={(e) => e.currentTarget.select()} />
+          <input
+            className="input font-mono text-[12px]"
+            readOnly
+            value={url}
+            aria-label="Preview link"
+            onFocus={(e) => e.currentTarget.select()}
+          />
           <div className="flex gap-2">
             <button
               type="button"
@@ -842,7 +960,10 @@ export function AlbumEditor({
     setCover(binder.id, id);
     setCoverId(id);
     try {
-      editor.replace(await binderService.updateAlbum(binder.id, { cover: { kind: 'swatch', id } }), 'Cover');
+      editor.replace(
+        await binderService.updateAlbum(binder.id, { cover: { kind: 'swatch', id } }),
+        'Cover'
+      );
     } catch {
       /* the swatch is still kept in this browser */
     }
@@ -850,7 +971,10 @@ export function AlbumEditor({
 
   const chooseArt = async (cardId: string) => {
     try {
-      editor.replace(await binderService.updateAlbum(binder.id, { cover: { kind: 'art', cardId } }), 'Cover');
+      editor.replace(
+        await binderService.updateAlbum(binder.id, { cover: { kind: 'art', cardId } }),
+        'Cover'
+      );
     } catch (e) {
       editor.setSave({ status: 'error', message: (e as Error).message });
     }
@@ -890,7 +1014,7 @@ export function AlbumEditor({
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-y border-rule py-2.5 print:hidden">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-rule pb-2.5 print:hidden">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -1017,7 +1141,10 @@ export function AlbumEditor({
             <p className="text-[13px] font-medium">In this album</p>
             <dl className="mt-1.5 grid grid-cols-[1fr_auto] gap-y-1 font-mono tabular-nums">
               <dt className="font-sans text-gold">Copies you own</dt>
-              <dd>{counts?.owned ?? binder.slots.filter((s) => s.kind === 'owned' && !s.mirror).length}</dd>
+              <dd>
+                {counts?.owned ??
+                  binder.slots.filter((s) => s.kind === 'owned' && !s.mirror).length}
+              </dd>
               <dt className="font-sans text-ink-secondary">Planned prints</dt>
               <dd>{counts?.planned ?? plannedCount}</dd>
               {counts?.mirrors ? (
@@ -1033,7 +1160,10 @@ export function AlbumEditor({
                 </>
               ) : null}
               <dt className="font-sans text-ink-muted">Empty pockets</dt>
-              <dd>{counts?.empty ?? Math.max(0, layoutPages(binder).length * dims.perPage - binder.slots.length)}</dd>
+              <dd>
+                {counts?.empty ??
+                  Math.max(0, layoutPages(binder).length * dims.perPage - binder.slots.length)}
+              </dd>
             </dl>
           </div>
           <div className="border-t border-rule pt-2.5">
@@ -1046,6 +1176,7 @@ export function AlbumEditor({
                 ? `Prices saved when each print was planned${cost.priced < plannedCount ? `; ${plannedCount - cost.priced} had no price and are not in the total` : ''}. Today’s market may differ.`
                 : 'Nothing planned is left to buy.'}
             </p>
+            <WantPlanned binder={binder} />
           </div>
           <div className="border-t border-rule pt-2.5">
             <p className="text-[13px] font-medium">Cover</p>
@@ -1061,7 +1192,9 @@ export function AlbumEditor({
                   onClick={() => void chooseSwatch(c.id)}
                   className={cn(
                     'h-9 w-9 rounded-full ring-offset-2 ring-offset-[var(--surface-base)] transition-transform active:scale-90',
-                    binder.cover?.kind !== 'art' && coverId === c.id && 'ring-2 ring-[var(--ink-primary)]'
+                    binder.cover?.kind !== 'art' &&
+                      coverId === c.id &&
+                      'ring-2 ring-[var(--ink-primary)]'
                   )}
                   style={{ background: c.bg }}
                 />
@@ -1069,8 +1202,14 @@ export function AlbumEditor({
             </div>
             {artChoices.length ? (
               <>
-                <p className="mt-3 text-[12px] text-ink-muted">Or the art of a card in this album</p>
-                <div className="mt-1.5 grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Cover art">
+                <p className="mt-3 text-[12px] text-ink-muted">
+                  Or the art of a card in this album
+                </p>
+                <div
+                  className="mt-1.5 grid grid-cols-4 gap-1.5"
+                  role="radiogroup"
+                  aria-label="Cover art"
+                >
                   {artChoices.map((s) => {
                     const p = allPockets.find((x) => x.slot?.id === s.id);
                     if (!p) return null;
@@ -1083,7 +1222,10 @@ export function AlbumEditor({
                         aria-checked={on}
                         aria-label={`Use ${p.card?.cardName ?? s.cardId} as the cover`}
                         onClick={() => void chooseArt(s.cardId)}
-                        className={cn('rounded-[6%] p-0.5', on && 'ring-2 ring-[var(--ink-primary)]')}
+                        className={cn(
+                          'rounded-[6%] p-0.5',
+                          on && 'ring-2 ring-[var(--ink-primary)]'
+                        )}
                       >
                         <CardArt card={pocketCard(p)} flat />
                       </button>
@@ -1097,7 +1239,7 @@ export function AlbumEditor({
         </aside>
       </div>
 
-      <Checklist binder={binder} />
+      {createPortal(<Checklist binder={binder} />, document.body)}
 
       <PocketDialog
         binder={binder}
@@ -1141,9 +1283,7 @@ export function AlbumEditor({
         title={zoom?.card?.cardName ?? 'Card'}
       >
         {zoom ? (
-          <p className="text-[13.5px] text-white/70">
-            {pocketLabel(zoom, dims.perPage)}
-          </p>
+          <p className="text-[13.5px] text-white/70">{pocketLabel(zoom, dims.perPage)}</p>
         ) : null}
       </CardSpotlight>
     </div>

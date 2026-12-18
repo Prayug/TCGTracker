@@ -14,6 +14,7 @@ import {
   type PrintGroup,
 } from '../lots/lotModel';
 import { useVaultLots } from '../lots/useVaultLots';
+import { useLotQuotes, waitingCopies } from '../lots/useLotQuotes';
 import { shelfSections, type ShelfGrouping, type ShelfPrivacy } from './shelfModel';
 
 const GROUPINGS: { id: ShelfGrouping; label: string }[] = [
@@ -127,7 +128,10 @@ export function VaultShelf({
   const [privacy, setPrivacy] = useState<ShelfPrivacy>({ values: false, details: false });
   const [openKey, setOpenKey] = useState<string | null>(null);
 
-  const groups = useMemo(() => groupLotsByPrint(lots), [lots]);
+  // The ledger's marks: the example preview asks the network for nothing.
+  const quotes = useLotQuotes(lots, { enabled: !example });
+  const { quoteFor } = quotes;
+  const groups = useMemo(() => groupLotsByPrint(lots, quoteFor), [lots, quoteFor]);
   const sections = useMemo(() => shelfSections(groups, grouping), [groups, grouping]);
   const copies = sections.reduce((n, s) => n + s.copies, 0);
   const quoted = sections.reduce((n, s) => n + s.quotedCopies, 0);
@@ -135,6 +139,9 @@ export function VaultShelf({
     (sum, s) => (s.valueCents === null ? sum : (sum ?? 0) + s.valueCents),
     null
   );
+  const waiting = waitingCopies(lots, quotes);
+  const loadingQuotes = quotes.status === 'loading' && waiting > 0;
+  const failedQuotes = quotes.status === 'failed' && waiting > 0;
 
   if (sections.length === 0) return null;
 
@@ -143,13 +150,41 @@ export function VaultShelf({
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div>
           <p className="font-mono text-[26px] leading-none tabular-nums text-ink-primary">
-            {privacy.values ? 'Value hidden' : value === null ? 'No quotes yet' : money(value)}
+            {privacy.values
+              ? 'Value hidden'
+              : value !== null
+                ? money(value)
+                : loadingQuotes
+                  ? 'Looking up prices'
+                  : failedQuotes
+                    ? 'Prices unavailable'
+                    : 'No quotes yet'}
           </p>
           <p className="mt-1 text-[12.5px] text-ink-muted">
             {privacy.values
               ? `${count(copies, 'copy', 'copies')} on the shelf`
-              : `Market value of ${quoted} of ${copies} copies with a quote; the rest are not counted.`}
+              : loadingQuotes
+                ? quoted > 0
+                  ? `Market value of ${quoted} of ${count(copies, 'copy', 'copies')} so far; looking up today’s price for ${waiting} more.`
+                  : `Looking up today’s price for ${waiting} of ${count(copies, 'copy', 'copies')}.`
+                : quoted === copies
+                  ? `Market value of all ${count(copies, 'copy', 'copies')}.`
+                  : quoted === 0
+                    ? `None of the ${count(copies, 'copy', 'copies')} has a quote; none is counted as $0.`
+                    : `Market value of ${quoted} of ${count(copies, 'copy', 'copies')} with a quote; the rest are not counted.`}
           </p>
+          {!privacy.values && failedQuotes ? (
+            <p role="status" className="mt-1 text-[12.5px] text-ink-secondary">
+              Today’s prices could not be loaded for {count(waiting, 'copy', 'copies')}.{' '}
+              <button
+                type="button"
+                className="min-h-[44px] text-accent hover:underline"
+                onClick={quotes.retry}
+              >
+                Try again
+              </button>
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div
@@ -203,13 +238,19 @@ export function VaultShelf({
               era={section.era}
               released={section.released}
             >
-              <span className="font-mono text-[12.5px] tabular-nums text-ink-secondary">
-                {privacy.details
-                  ? count(section.prints.length, 'print')
-                  : `${count(section.prints.length, 'print')} · ${count(section.copies, 'copy', 'copies')}`}
-                {privacy.values || section.valueCents === null
-                  ? null
-                  : ` · ${money(section.valueCents)}`}
+              {/* Two short lines on a phone, so the set name keeps its width. */}
+              <span className="flex flex-col items-end font-mono text-[12.5px] tabular-nums text-ink-secondary sm:flex-row sm:gap-1">
+                <span>
+                  {privacy.details
+                    ? count(section.prints.length, 'print')
+                    : `${count(section.prints.length, 'print')} · ${count(section.copies, 'copy', 'copies')}`}
+                </span>
+                {privacy.values || section.valueCents === null ? null : (
+                  <span>
+                    <span className="hidden sm:inline">· </span>
+                    {money(section.valueCents)}
+                  </span>
+                )}
               </span>
             </SpineBand>
             <ul className="mt-3 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8">
@@ -252,9 +293,11 @@ export function VaultShelf({
                         >
                           {privacy.values
                             ? ''
-                            : group.valueCents === null
-                              ? 'No quote'
-                              : money(group.valueCents)}
+                            : group.valueCents !== null
+                              ? money(group.valueCents)
+                              : loadingQuotes && quotes.isWaiting(group.key)
+                                ? 'Looking up'
+                                : 'No quote'}
                         </span>
                       </span>
                     </button>

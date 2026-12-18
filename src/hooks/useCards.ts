@@ -239,8 +239,9 @@ export function useCatalogBrowse(
     setServer((prev) => ({
       key: serverKey,
       universeKey,
-      // The previous cards stay up while the next set loads; their counts do not.
-      cards: prev.cards,
+      // A new filter or sort of the same search keeps its cards up (dimmed) while the next
+      // set loads; their counts do not. A new search, language or game never shows the last one's.
+      cards: prev.universeKey === universeKey ? prev.cards : [],
       total: null,
       universe: prev.universeKey === universeKey ? prev.universe : null,
       facets: prev.universeKey === universeKey ? prev.facets : null,
@@ -409,7 +410,8 @@ export function useCatalogBrowse(
     const sameSearch = server.universeKey === universeKey;
     const total = current && server.status === 'ready' ? server.total : null;
     return {
-      cards: mode === 'results' ? server.cards : [],
+      // Until the effect catches up with a new search, the cards held are the last search's.
+      cards: mode === 'results' && sameSearch ? server.cards : [],
       total,
       universe: sameSearch ? server.universe : null,
       facets: sameSearch ? server.facets : null,

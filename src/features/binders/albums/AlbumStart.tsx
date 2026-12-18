@@ -44,7 +44,9 @@ export function LayoutPicker({
             key={l}
             className={cn(
               'flex min-h-11 cursor-pointer flex-col items-center gap-1.5 rounded-md border p-2 text-[12.5px] focus-within:outline focus-within:outline-2 focus-within:outline-accent',
-              on ? 'border-ink-primary bg-surface-selected' : 'border-border-subtle hover:border-border-strong'
+              on
+                ? 'border-ink-primary bg-surface-selected'
+                : 'border-border-subtle hover:border-border-strong'
             )}
           >
             <input
@@ -61,7 +63,10 @@ export function LayoutPicker({
               aria-hidden
             >
               {Array.from({ length: dims.perPage }).map((_, i) => (
-                <span key={i} className="block aspect-[63/88] rounded-[2px] bg-[var(--rule-strong)]" />
+                <span
+                  key={i}
+                  className="block aspect-[63/88] rounded-[2px] bg-[var(--rule-strong)]"
+                />
               ))}
             </span>
             <span>{LAYOUT_LABELS[l]}</span>
@@ -81,12 +86,18 @@ export function OpenAlbumPreview({ layout }: { layout: AlbumLayout }) {
   return (
     <div
       aria-hidden
-      className={cn('binder-shell mx-auto w-full rounded-[22px] p-3', narrow ? 'max-w-[30rem]' : 'max-w-[40rem]')}
+      className={cn(
+        'binder-shell mx-auto w-full rounded-[22px] p-3',
+        narrow ? 'max-w-[30rem]' : 'max-w-[40rem]'
+      )}
       style={{ background: BINDER_COVERS[1].bg }}
     >
       <div className="relative grid grid-cols-2">
         {[0, 1].map((side) => (
-          <div key={side} className={cn('binder-page p-4', side === 0 ? 'rounded-l-xl' : 'rounded-r-xl')}>
+          <div
+            key={side}
+            className={cn('binder-page p-4', side === 0 ? 'rounded-l-xl' : 'rounded-r-xl')}
+          >
             <SleevePage layout={layout} />
           </div>
         ))}
@@ -223,8 +234,8 @@ export function GuestAlbums({
           Lay out an album before you fill it
         </h2>
         <p className="mt-2 max-w-[52ch] text-[14px] text-ink-secondary">
-          Choose the pages you actually use. Each pocket holds one copy you own, a print you plan to buy, or stays
-          open after a sale, so the album never counts a card twice.
+          Choose the pages you actually use. Each pocket holds one copy you own, a print you plan to
+          buy, or stays open after a sale, so the album never counts a card twice.
         </p>
         <div className="mt-4 max-w-sm">
           <LayoutPicker value={layout} onChange={setLayout} name="guest-layout" />
@@ -243,8 +254,8 @@ export function GuestAlbums({
           </button>
         </div>
         <p className="mt-3 text-[12.5px] text-ink-muted">
-          Albums are kept in your account so they follow you between devices. Planning a page works without
-          signing in.
+          Albums are kept in your account so they follow you between devices. Planning a page works
+          without signing in.
         </p>
       </div>
     </section>

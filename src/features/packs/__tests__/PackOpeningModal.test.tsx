@@ -433,3 +433,60 @@ describe('saving a simulated pull', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Simulated pulls stay out of your vault');
   });
 });
+
+describe('the reveal', () => {
+  it('gives reduced motion the result the moment the draw arrives, with no reveal', async () => {
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          matches: query.includes('prefers-reduced-motion'),
+          media: query,
+          onchange: null,
+          addListener: () => undefined,
+          removeListener: () => undefined,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+          dispatchEvent: () => false,
+        }) as MediaQueryList
+    );
+    const { service } = renderModal();
+    rip();
+    await act(async () => {
+      service.requests[0].resolve(resolvedPull(service.requests[0].draw));
+    });
+    await advance(0);
+    expect(screen.getByRole('button', { name: 'Open another' })).toBeInTheDocument();
+    expect(screen.queryByTestId('pack-reveal-2d')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pack-scene')).not.toBeInTheDocument();
+    media.mockRestore();
+  });
+
+  it('shows the card whole without WebGL, its price beneath the art, and announces it', async () => {
+    const { service } = renderModal();
+    rip();
+    await act(async () => {
+      service.requests[0].resolve(resolvedPull(service.requests[0].draw, 3125));
+    });
+    await advance(1200);
+    const figure = screen.getByTestId('pack-reveal-2d');
+    const art = figure.querySelector('.card-art');
+    expect(art).not.toBeNull();
+    expect(art?.textContent ?? '').not.toContain('$31.25');
+    expect(figure.querySelector('figcaption')?.textContent).toContain('$31.25');
+    expect(figure.querySelector('figcaption')?.textContent).toContain('▲ +$6.25');
+    expect(screen.getByRole('status').textContent).toBe('You pulled');
+    const skip = screen.getByRole('button', { name: 'Skip' });
+    expect(skip.className).toContain('h-11');
+    fireEvent.click(skip);
+    expect(screen.getByRole('button', { name: 'Open another' })).toBeInTheDocument();
+  });
+
+  it('waits on a still, sealed pack: nothing loops while the draw is pending', () => {
+    renderModal();
+    rip();
+    const sealed = screen.getByTestId('sealed-pack');
+    expect(sealed.className).not.toMatch(/animate-|gradient/);
+    expect(screen.getByRole('button', { name: 'Skip animation' }).className).toContain('h-11');
+    expect(screen.getByRole('button', { name: 'Cancel' }).className).toContain('h-11');
+  });
+});

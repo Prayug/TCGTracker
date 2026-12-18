@@ -130,6 +130,17 @@ describe('receipt text', () => {
     expect(receiptRestLine(r)).toBe('1st Edition Holofoil · NM · Dec 18');
   });
 
+  it('uses the page name for the finish only when the figure prices that finish', () => {
+    const r = clone();
+    expect(receiptRestLine(r, { finishLabel: 'Unlimited Holofoil' })).toBe(
+      'Unlimited Holofoil · NM · Dec 18'
+    );
+    r.line.finish = 'Reverse Holofoil';
+    expect(receiptRestLine(r, { finishLabel: 'Unlimited Holofoil' })).toBe(
+      'Reverse Holofoil · NM · Dec 18'
+    );
+  });
+
   it('marks an old reading, keeps a grade as written and never invents a date or price', () => {
     const r = clone();
     r.line.stale = true;

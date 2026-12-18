@@ -23,6 +23,7 @@ export type SaveState =
   | { status: 'conflict'; message: string; retry?: () => void };
 
 const CHANNEL = 'tcg-albums';
+const NOTHING_TO_MOVE = 'Nothing to move.';
 
 /** Tell other tabs an album changed, so they reload it before their next edit. */
 function broadcast(binder: Binder) {
@@ -36,21 +37,19 @@ function broadcast(binder: Binder) {
   }
 }
 
-const arrangeIntent =
-  (compute: (b: Binder) => MoveResult, label: string) =>
-  (b: Binder) => {
-    const before = arrangementOf(b);
-    const r = compute(b);
-    if (!r.ok) return r.reason;
-    if (r.placements.length === 0) return 'Nothing to move.';
-    const step: AlbumStep = {
-      kind: 'arrange',
-      label,
-      forward: r.placements,
-      backward: inversePlacements(before, r.placements),
-    };
-    return { send: (v: number) => binderService.arrange(b.id, v, r.placements), step };
+const arrangeIntent = (compute: (b: Binder) => MoveResult, label: string) => (b: Binder) => {
+  const before = arrangementOf(b);
+  const r = compute(b);
+  if (!r.ok) return r.reason;
+  if (r.placements.length === 0) return NOTHING_TO_MOVE;
+  const step: AlbumStep = {
+    kind: 'arrange',
+    label,
+    forward: r.placements,
+    backward: inversePlacements(before, r.placements),
   };
+  return { send: (v: number) => binderService.arrange(b.id, v, r.placements), step };
+};
 
 const sendStep = (b: Binder, step: AlbumStep) => (v: number) =>
   step.kind === 'arrange'
@@ -100,7 +99,8 @@ export function useAlbumEditor(initial: Binder, onChanged?: (binder: Binder) => 
         onChangedRef.current?.(latest);
         setSave({
           status: 'conflict',
-          message: 'This album was changed in another tab or device. You are looking at the latest version.',
+          message:
+            'This album was changed in another tab or device. You are looking at the latest version.',
         });
       }
     } catch {
@@ -133,19 +133,29 @@ export function useAlbumEditor(initial: Binder, onChanged?: (binder: Binder) => 
   const run = useCallback(
     async (
       label: string,
-      intent: (b: Binder) => { send: (version: number) => Promise<Binder>; step?: AlbumStep } | string,
+      intent: (
+        b: Binder
+      ) => { send: (version: number) => Promise<Binder>; step?: AlbumStep } | string,
       historyAfter?: (h: AlbumHistory, step?: AlbumStep) => AlbumHistory
     ): Promise<string | null> => {
       const current = binderRef.current;
       const planned = intent(current);
-      if (typeof planned === 'string') return planned;
+      if (typeof planned === 'string') {
+        // Refused before saving (a locked pocket, an empty one): say why, change nothing.
+        if (planned !== NOTHING_TO_MOVE) setSave({ status: 'error', message: planned });
+        return planned;
+      }
       inFlight.current = true;
       setSave({ status: 'saving', label });
       try {
         const next = await planned.send(current.version ?? 1);
         accept(next);
         setHistory((h) =>
-          historyAfter ? historyAfter(h, planned.step) : planned.step ? recordStep(h, planned.step) : h
+          historyAfter
+            ? historyAfter(h, planned.step)
+            : planned.step
+              ? recordStep(h, planned.step)
+              : h
         );
         setSave({ status: 'saved', at: new Date(), label });
         return null;
@@ -184,11 +194,14 @@ export function useAlbumEditor(initial: Binder, onChanged?: (binder: Binder) => 
     (slotId: number, to: number, mode: 'swap' | 'insert') =>
       run(
         mode === 'insert' ? 'Insert' : 'Move',
-        arrangeIntent((b) => {
-          const from = arrangementOf(b).find((p) => p.id === slotId);
-          if (!from) return { ok: false, reason: 'That card is no longer in this album.' };
-          return movePocket(arrangementOf(b), from.index, to, mode);
-        }, mode === 'insert' ? 'Insert' : 'Move')
+        arrangeIntent(
+          (b) => {
+            const from = arrangementOf(b).find((p) => p.id === slotId);
+            if (!from) return { ok: false, reason: 'That card is no longer in this album.' };
+            return movePocket(arrangementOf(b), from.index, to, mode);
+          },
+          mode === 'insert' ? 'Insert' : 'Move'
+        )
       ),
     [run]
   );
@@ -197,7 +210,10 @@ export function useAlbumEditor(initial: Binder, onChanged?: (binder: Binder) => 
     (slotIds: number[], to: number) =>
       run(
         `Move ${slotIds.length} cards`,
-        arrangeIntent((b) => moveMany(arrangementOf(b), slotIds, to), `Move ${slotIds.length} cards`)
+        arrangeIntent(
+          (b) => moveMany(arrangementOf(b), slotIds, to),
+          `Move ${slotIds.length} cards`
+        )
       ),
     [run]
   );
@@ -220,13 +236,21 @@ export function useAlbumEditor(initial: Binder, onChanged?: (binder: Binder) => 
   const undo = useCallback(() => {
     const u = undoStep(history);
     if (!u) return Promise.resolve(null);
-    return run(`Undo ${u.send.label.toLowerCase()}`, (b) => ({ send: sendStep(b, u.send) }), () => u.next);
+    return run(
+      `Undo ${u.send.label.toLowerCase()}`,
+      (b) => ({ send: sendStep(b, u.send) }),
+      () => u.next
+    );
   }, [history, run]);
 
   const redo = useCallback(() => {
     const r = redoStep(history);
     if (!r) return Promise.resolve(null);
-    return run(`Redo ${r.send.label.toLowerCase()}`, (b) => ({ send: sendStep(b, r.send) }), () => r.next);
+    return run(
+      `Redo ${r.send.label.toLowerCase()}`,
+      (b) => ({ send: sendStep(b, r.send) }),
+      () => r.next
+    );
   }, [history, run]);
 
   /** Apply a server answer from elsewhere (fill, layout, cover) as the latest album. */

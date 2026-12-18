@@ -7,15 +7,14 @@ import { parseMoney } from '../../../components/exchange/rangeMath';
 import { centsToDollars, type ScopeSummary, type SlotStatus } from '../scope/setScope';
 import { budgetPlan, completionPercent, completionPerDollar, rarestGaps } from '../scope/gaps';
 import { moneyText, wishlistTargetsPath } from '../scope/handoff';
-import { wishKey, type SetSlotView } from '../scope/setView';
+import { slotDisplayName, wishKey, type SetSlotView } from '../scope/setView';
 
 const RAREST_ROWS = 4;
 const NAMED_PER_GAP = 3;
 const VALUE_ROWS = 5;
 
 function printName(view: SetSlotView | undefined): string {
-  if (!view) return '';
-  return view.tag ? `${view.card.name} (${view.tag})` : view.card.name;
+  return view ? slotDisplayName(view) : '';
 }
 
 function Cost({ cents, unpriced }: { cents: number; unpriced: number }) {

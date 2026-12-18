@@ -212,9 +212,18 @@ export function useDeals() {
         receivedAt: poll?.receivedAt ?? null,
         fromDevice,
         nextAttemptAt: poll?.nextAttemptAt ?? null,
+        lastErrorStatus: poll?.lastErrorStatus ?? null,
         now,
       }),
-    [result, connection, poll?.receivedAt, poll?.nextAttemptAt, fromDevice, now]
+    [
+      result,
+      connection,
+      poll?.receivedAt,
+      poll?.nextAttemptAt,
+      poll?.lastErrorStatus,
+      fromDevice,
+      now,
+    ]
   );
 
   // Countdowns and progress tick each second; a settled feed only needs its age kept current.

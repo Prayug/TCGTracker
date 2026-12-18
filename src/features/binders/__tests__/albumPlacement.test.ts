@@ -35,19 +35,26 @@ const placed = (...rows: [number, number, boolean?][]): Placed[] =>
   rows.map(([id, index, locked]) => ({ id, index, locked: Boolean(locked) }));
 
 describe('layout maths at every size', () => {
-  it.each(Object.entries(ALBUM_LAYOUTS) as [AlbumLayout, { rows: number; cols: number; perPage: number }][])(
-    '%s cuts pages of rows x cols and keeps every slot',
-    (layout, dims) => {
-      const slots = [slot(1, 0), slot(2, dims.perPage - 1), slot(3, dims.perPage), slot(4, 3 * dims.perPage + 1)];
-      const pages = layoutPages({ pages: 1, slotsPerPage: dims.perPage, layout, slots });
-      expect(pages).toHaveLength(4);
-      expect(pages.every((p) => p.length === dims.perPage)).toBe(true);
-      expect(pages[0][dims.perPage - 1].slot?.id).toBe(2);
-      expect(pages[1][0].slot?.id).toBe(3);
-      expect(pages[3][1].slot?.id).toBe(4);
-      expect(pages.flat().filter((p) => p.slot)).toHaveLength(4);
-    }
-  );
+  it.each(
+    Object.entries(ALBUM_LAYOUTS) as [
+      AlbumLayout,
+      { rows: number; cols: number; perPage: number },
+    ][]
+  )('%s cuts pages of rows x cols and keeps every slot', (layout, dims) => {
+    const slots = [
+      slot(1, 0),
+      slot(2, dims.perPage - 1),
+      slot(3, dims.perPage),
+      slot(4, 3 * dims.perPage + 1),
+    ];
+    const pages = layoutPages({ pages: 1, slotsPerPage: dims.perPage, layout, slots });
+    expect(pages).toHaveLength(4);
+    expect(pages.every((p) => p.length === dims.perPage)).toBe(true);
+    expect(pages[0][dims.perPage - 1].slot?.id).toBe(2);
+    expect(pages[1][0].slot?.id).toBe(3);
+    expect(pages[3][1].slot?.id).toBe(4);
+    expect(pages.flat().filter((p) => p.slot)).toHaveLength(4);
+  });
 
   it('reads a binder without a layout field from its page size', () => {
     const pages = layoutPages({ pages: 1, slotsPerPage: 12, slots: [slot(1, 11)] });
@@ -73,7 +80,10 @@ describe('placement', () => {
         { slotId: 2, index: 0 },
       ],
     });
-    expect(movePocket(a, 0, 7, 'swap')).toEqual({ ok: true, placements: [{ slotId: 1, index: 7 }] });
+    expect(movePocket(a, 0, 7, 'swap')).toEqual({
+      ok: true,
+      placements: [{ slotId: 1, index: 7 }],
+    });
   });
 
   it('inserts and shifts the run up to the first gap, stepping over locked pockets', () => {
@@ -94,7 +104,10 @@ describe('placement', () => {
     const a = placed([1, 0, true], [2, 1]);
     expect(movePocket(a, 0, 3, 'swap')).toMatchObject({ ok: false });
     expect(movePocket(a, 1, 0, 'insert')).toMatchObject({ ok: false });
-    expect(movePocket(a, 5, 0, 'swap')).toMatchObject({ ok: false, reason: 'That pocket is empty.' });
+    expect(movePocket(a, 5, 0, 'swap')).toMatchObject({
+      ok: false,
+      reason: 'That pocket is empty.',
+    });
   });
 
   it('moves a multi-selection as a block in reading order', () => {
@@ -138,7 +151,12 @@ describe('undo and redo', () => {
     const r1 = redoStep(u2.next)!;
     expect(r1.send).toMatchObject({ kind: 'arrange', forward: move.placements });
     // A new change clears the redo stack.
-    const branched = recordStep(r1.next, { kind: 'lock', label: 'Lock', slotIds: [2], locked: true });
+    const branched = recordStep(r1.next, {
+      kind: 'lock',
+      label: 'Lock',
+      slotIds: [2],
+      locked: true,
+    });
     expect(branched.future).toEqual([]);
   });
 });

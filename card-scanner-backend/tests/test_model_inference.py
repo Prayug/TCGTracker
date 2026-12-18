@@ -245,8 +245,10 @@ def test_a_model_turns_active_only_with_a_real_evaluation_of_this_exact_file(mod
 
 
 def test_calibration_is_used_only_when_fitted_on_held_out_data(models_dir):
+    # Fitted on the validation split only: a curve fitted on the test split
+    # would be scored by eval_report on the very cards it was fitted to.
     path = models_dir / "calibration.json"
-    fitted = {"status": "fitted", "fittedOn": "held-out",
+    fitted = {"status": "fitted", "fittedOn": "validation",
               "bins": [{"x": 1.0, "y": 1.0}, {"x": 5.0, "y": 4.0}, {"x": 10.0, "y": 9.5}]}
 
     assert model_inference.load_calibration("corners") is None  # no file
@@ -257,6 +259,8 @@ def test_calibration_is_used_only_when_fitted_on_held_out_data(models_dir):
     for broken in (
         {**fitted, "status": "unfitted"},
         {**fitted, "fittedOn": "training"},
+        {**fitted, "fittedOn": "test"},
+        {**fitted, "fittedOn": "held-out"},  # which held-out split is not said
         {**fitted, "bins": [{"x": 1.0, "y": 1.0}]},
         {**fitted, "bins": [{"x": 1.0, "y": 5.0}, {"x": 5.0, "y": 4.0}, {"x": 10.0, "y": 9.0}]},  # not monotonic
         {**fitted, "bins": [{"x": 1.0, "y": 0.0}, {"x": 10.0, "y": 12.0}]},  # leaves the scale
@@ -273,6 +277,9 @@ def test_calibration_is_used_only_when_fitted_on_held_out_data(models_dir):
 def test_shipped_calibration_and_model_card_claim_nothing():
     calibration = json.loads((BACKEND / "models" / "calibration.json").read_text(encoding="utf-8"))
     assert calibration["status"] == "unfitted" and calibration["bins"] == []
+    # The withdrawn MAE on crops that overlap training must not ship anywhere,
+    # not even with a disclaimer beside it.
+    assert set(calibration) == {"status", "fittedOn", "reason", "bins"}
     card = json.loads((BACKEND / "models" / "model_card.json").read_text(encoding="utf-8"))["models"]
     for name in (*AXES, "segmentation"):
         assert card[name]["heldOutEvaluation"] is None

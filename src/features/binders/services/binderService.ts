@@ -78,7 +78,12 @@ async function albumRequest<T>(path: string, options?: RequestInit): Promise<T> 
         : res.status === 401
           ? 'Sign in to keep albums.'
           : `The album service answered ${res.status}.`;
-    throw new AlbumApiError(res.status, typeof body.code === 'string' ? body.code : 'error', message, body);
+    throw new AlbumApiError(
+      res.status,
+      typeof body.code === 'string' ? body.code : 'error',
+      message,
+      body
+    );
   }
   return body as T;
 }

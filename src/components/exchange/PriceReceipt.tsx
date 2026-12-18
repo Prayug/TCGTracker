@@ -157,6 +157,7 @@ export function PriceReceipt({
   defaultOpen = false,
   onOpenChange,
   excludedLimit = 4,
+  finishLabel,
   className,
 }: {
   /** The shared-contract receipt (`HeadlineQuote.receipt`, `/api/quotes`). */
@@ -173,6 +174,8 @@ export function PriceReceipt({
   onOpenChange?: (open: boolean) => void;
   /** Left-out readings listed before "Show all". */
   excludedLimit?: number;
+  /** The finish as the page names it; see receiptRestLine. */
+  finishLabel?: string;
   className?: string;
 }) {
   const id = useId();
@@ -180,7 +183,9 @@ export function PriceReceipt({
   const [allExcluded, setAllExcluded] = useState(false);
   const open = controlled ?? own;
   if (!receipt && !fallback) return null;
-  const line = receipt ? receiptRestLine(receipt, { amount: showAmount }) : (fallback?.line ?? '');
+  const line = receipt
+    ? receiptRestLine(receipt, { amount: showAmount, finishLabel })
+    : (fallback?.line ?? '');
   const toggle = () => {
     setOwn(!open);
     onOpenChange?.(!open);

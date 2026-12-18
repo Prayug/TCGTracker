@@ -133,7 +133,8 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
 
   const opening = usePackOpening({
     service,
-    game,
+    // The odds on screen are the catalog's, so the draw is for the catalog's game.
+    game: catalog?.game ?? game,
     animate: !reducedMotion,
     autoRevealMs: use3D ? undefined : 1500,
   });
@@ -327,6 +328,7 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
         {phase.name === 'rolling' && (
           <div className="flex h-full flex-col items-center justify-center gap-6 pb-2">
             <SealedPack
+              opening
               name={pack.name}
               priceCents={pack.priceCents}
               cardsPerPack={pack.cardsPerPack}

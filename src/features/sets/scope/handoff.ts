@@ -3,11 +3,12 @@ import {
   centsToDollars,
   describeScopeSlots,
   scopeLabel,
+  totalsOf,
   type ScopeSummary,
   type ScopeTotals,
   type SlotStatus,
 } from './setScope';
-import type { SetSlotView } from './setView';
+import { slotDisplayName, type SetSlotView } from './setView';
 
 /** The card to save for a slot: the catalog card in that slot's finish, at that slot's price. */
 export function slotCard(view: SetSlotView): PokemonCard {
@@ -74,8 +75,25 @@ export interface BinderDraft {
 }
 
 /**
+ * The note a binder of part of a scope carries: "Master set, what $50.00
+ * buys, cheapest first: 12 pockets · 0 owned · 12 missing · $49.10 to buy ·
+ * 12 of 12 priced". Counts and cost are that part's own, by the scope's rules.
+ */
+export function partHandoffNote(summary: ScopeSummary, part: string, totals: ScopeTotals): string {
+  const head = `${scopeLabel(summary.scope)}, ${part}: ${totals.required} ${totals.required === 1 ? 'pocket' : 'pockets'} · ${totals.owned} owned · ${totals.missing} missing`;
+  if (totals.missing === 0) return head;
+  const cost =
+    totals.missingPricedCount === 0
+      ? 'no price for any of them'
+      : `${totals.missingUnpricedCount > 0 ? 'at least ' : ''}${moneyText(totals.missingCostCents)} to buy`;
+  return `${head} · ${cost} · ${totals.missingPricedCount} of ${totals.missing} priced`;
+}
+
+/**
  * A binder with one pocket per slot of the scope, in the order given. A
  * reverse holo or parallel gets its own pocket next to its numbered card.
+ * With `part` (a budget plan, a rarest gap) the binder holds only those
+ * slots, and its name, note and budget describe that part, not the scope.
  */
 export function binderDraftForScope(input: {
   setName: string;
@@ -83,20 +101,23 @@ export function binderDraftForScope(input: {
   summary: ScopeSummary;
   statuses: SlotStatus[];
   viewBySlot: ReadonlyMap<string, SetSlotView>;
+  part?: string;
 }): BinderDraft {
-  const { setName, game, summary, statuses, viewBySlot } = input;
+  const { setName, game, summary, statuses, viewBySlot, part } = input;
   const slots: BinderDraft['slots'] = [];
   for (const status of statuses) {
     const view = viewBySlot.get(status.slot.slotId);
     if (!view) continue;
-    const { card, slot, tag } = view;
+    const { card, slot, variantKey } = view;
     slots.push({
       pageNumber: 1,
       slotPosition: slots.length,
       cardId: slot.cardId,
       cardSnapshot: JSON.stringify({
         cardId: slot.cardId,
-        cardName: tag ? `${card.name} (${tag})` : card.name,
+        cardName: slotDisplayName(view),
+        // The exact print: a pocket for a reverse holo is not the card's standard pocket.
+        finish: variantKey,
         setId: card.set?.id ?? '',
         setName: card.set?.name ?? setName,
         cardNumber: card.number ?? '',
@@ -111,11 +132,12 @@ export function binderDraftForScope(input: {
       ...(slot.priceCents != null ? { marketPriceCents: slot.priceCents } : {}),
     });
   }
+  const totals: ScopeTotals = part ? totalsOf(statuses) : summary;
   return {
-    name: `${setName}: ${scopeLabel(summary.scope).toLowerCase()}`,
+    name: part ? `${setName}: ${part}` : `${setName}: ${scopeLabel(summary.scope).toLowerCase()}`,
     game,
-    themeDescription: scopeHandoffNote(summary),
-    ...(summary.missingCostCents > 0 ? { budgetCents: summary.missingCostCents } : {}),
+    themeDescription: part ? partHandoffNote(summary, part, totals) : scopeHandoffNote(summary),
+    ...(totals.missingCostCents > 0 ? { budgetCents: totals.missingCostCents } : {}),
     slots,
   };
 }

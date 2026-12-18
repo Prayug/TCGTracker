@@ -9,7 +9,12 @@ jest.mock('../setCodeService', () => ({
 
 import { pricingMigrations } from '../../db/migrationModules/pricing';
 import { getCardQuotes, summarize } from '../../pricing/quoteService';
-import { computeSetSummary, fetchSetCatalogRows, rowToSetCardDto } from '../setTrackerService';
+import {
+  computeSetSummary,
+  defineCardSlots,
+  fetchSetCatalogRows,
+  rowToSetCardDto,
+} from '../setTrackerService';
 import { MASTER_SCOPE, NUMBERED_SCOPE } from '../setScope';
 
 /**
@@ -198,6 +203,8 @@ describe('set checklist prices from the shared quote resolver', () => {
     expect(coach.marketPrice).toBeNull();
     expect(coach.reverseMarketPrice).toBeNull();
     expect(coach.hasPriceData).toBe(false);
+    // The catalog lists no finish for it; the quote names the default finish it looked for.
+    expect(coach.finishes?.[0].quote?.finishLabel).toBe('Normal');
     expect(coach.finishes?.map((f) => [f.price, f.quote?.status])).toEqual([
       [null, 'unknown'],
       [null, 'unknown'],
@@ -223,5 +230,26 @@ describe('set checklist prices from the shared quote resolver', () => {
     expect(lamp.marketPrice).toBe(2.5);
     expect(lamp.priceSource).toBe('tcgplayer_catalog');
     expect(lamp.finishes?.[0].quote?.feed).toBe('catalog_json');
+  });
+});
+
+describe('one print, one slot', () => {
+  it('reads "holofoil" and "unlimitedHolofoil" as one print, as the quote resolver does', () => {
+    const slots = defineCardSlots(
+      {
+        cardId: 'old-4',
+        rarity: 'Rare Holo',
+        tcgplayerPrices: JSON.stringify({
+          unlimitedHolofoil: { market: 480 },
+          holofoil: { market: 486 },
+          '1stEditionHolofoil': { market: 6804 },
+        }),
+      },
+      false
+    );
+    expect(slots.map((s) => `${s.role}:${s.finish}:${s.catalogKey}`)).toEqual([
+      'primary:holofoil:holofoil',
+      'finish:1steditionholofoil:1stEditionHolofoil',
+    ]);
   });
 });

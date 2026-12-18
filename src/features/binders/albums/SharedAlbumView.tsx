@@ -1,49 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ErrorState, LoadingTiles } from '../../../components/exchange/States';
-import type { Binder, SharedAlbum } from '../types';
+import type { SharedAlbum } from '../types';
+import { sharedAsBinder } from './sharedAlbum';
 import { LAYOUT_LABELS, layoutPages } from '../binderLayout';
 import { PocketFace } from '../components/BinderPages';
 import { binderService } from '../services/binderService';
-
-/** A shared album as a read-only binder: the same pocket shapes, nothing to edit. */
-export function sharedAsBinder(album: SharedAlbum): Binder {
-  const perPage = album.rows * album.cols;
-  return {
-    id: 0,
-    userId: 0,
-    name: album.name,
-    game: album.game,
-    pages: album.pages,
-    slotsPerPage: perPage,
-    layout: album.layout,
-    themeDescription: album.themeDescription,
-    budgetCents: null,
-    constraintsJson: null,
-    totalCostCents: null,
-    createdAt: '',
-    updatedAt: '',
-    slots: album.pockets.map((p, i) => ({
-      id: i + 1,
-      binderId: 0,
-      pageNumber: Math.floor(p.index / perPage) + 1,
-      slotPosition: p.index % perPage,
-      index: p.index,
-      kind: p.kind,
-      cardId: p.cardId,
-      cardSnapshot: JSON.stringify({
-        cardId: p.cardId,
-        cardName: p.cardName ?? undefined,
-        cardNumber: p.cardNumber ?? undefined,
-        setName: p.setName ?? undefined,
-        imageSmall: p.imageSmall,
-        imageLarge: p.imageLarge,
-      }),
-      marketPriceCents: null,
-      notes: null,
-      createdAt: '',
-    })),
-  };
-}
 
 /** The private read-only preview behind a share link. Works signed out; shows no prices or account data. */
 export function SharedAlbumView({ token }: { token: string }) {
@@ -74,12 +35,14 @@ export function SharedAlbumView({ token }: { token: string }) {
 
   const binder = sharedAsBinder(album);
   const pages = layoutPages(binder);
-  const owned = album.pockets.filter((p) => p.kind === 'owned').length;
+  const owned = album.pockets.filter((p) => p.kind === 'owned' && !p.mirror).length;
   return (
     <div className="space-y-6">
       <header>
         <p className="text-[12.5px] text-ink-muted">Shared album, read-only</p>
-        <h1 className="font-display text-[clamp(1.8rem,3.2vw,2.6rem)] leading-tight">{album.name}</h1>
+        <h1 className="font-display text-[clamp(1.8rem,3.2vw,2.6rem)] leading-tight">
+          {album.name}
+        </h1>
         <p className="mt-1 text-[13px] text-ink-secondary">
           {LAYOUT_LABELS[album.layout]} pages · {pages.length} pages · {owned} cards in hand
           {album.themeDescription ? ` · ${album.themeDescription}` : ''}

@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { money } from '../../../components/exchange/rangeMath';
 import { GradingResult, NOT_A_CERTIFICATION } from '../../../types/grading';
 import type { DefectDispute, GemHurdle, GradeMarket } from '../gradingDecision';
@@ -190,11 +190,16 @@ function OutcomeRowView({
         : 'text-loss';
   return (
     <tr
-      className={`border-t border-rule align-top ${row.inEstimate ? 'bg-surface-selected' : ''}`}
+      className="border-t border-rule align-top"
       data-grade={row.grade}
       data-in-estimate={row.inEstimate || undefined}
     >
-      <th scope="row" className="py-2 pr-2 text-left font-normal sm:pl-1">
+      <th
+        scope="row"
+        className={`py-2 pr-2 text-left font-normal ${
+          row.inEstimate ? 'border-l-2 border-l-ink-primary pl-1.5' : 'pl-[calc(0.375rem+2px)]'
+        }`}
+      >
         <span
           className={`block whitespace-nowrap font-mono text-[13.5px] ${
             row.inEstimate ? 'font-medium text-ink-primary' : 'text-ink-secondary'
@@ -203,7 +208,9 @@ function OutcomeRowView({
           {row.label}
         </span>
         {row.inEstimate ? (
-          <span className="block text-[11.5px] leading-tight text-ink-muted">Photo estimate</span>
+          <span className="block text-[11.5px] leading-tight text-ink-secondary">
+            Photo estimate
+          </span>
         ) : null}
       </th>
       <td className="py-2 pr-2">
@@ -216,7 +223,7 @@ function OutcomeRowView({
           invalid={row.priceInvalid}
           onChange={onPrice}
         />
-        <span className="mt-0.5 block text-[11.5px] leading-tight text-ink-muted">
+        <span className="mt-0.5 block text-[11.5px] leading-tight text-ink-secondary">
           {row.priceInvalid
             ? 'Not a price'
             : row.priceSource === 'comps'
@@ -248,7 +255,7 @@ function OutcomeRowView({
           ) : null}
         </span>
         {row.netFromHereCents != null ? (
-          <span className="mt-1 hidden text-[11.5px] text-ink-muted sm:block">
+          <span className="mt-1 hidden text-[11.5px] text-ink-secondary sm:block">
             Keep {money(row.netFromHereCents)}
           </span>
         ) : null}

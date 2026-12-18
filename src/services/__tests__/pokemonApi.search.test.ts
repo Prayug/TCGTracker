@@ -42,6 +42,18 @@ describe('pokemonApi.searchCards', () => {
     expect(new URL(String(fetchMock.mock.calls[2][0])).pathname).toBe('/api/cards/pokemon');
   });
 
+  it('searches Japanese cards for Japanese script, half-width kana included', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => json(200, { data: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const pokemonApi = await api();
+    await pokemonApi.searchCards('ﾘｻﾞｰﾄﾞﾝ', undefined, 8);
+    await pokemonApi.searchCards('ぶらっきー', undefined, 8);
+    const languages = fetchMock.mock.calls.map(([input]) =>
+      new URL(String(input)).searchParams.get('language')
+    );
+    expect(languages).toEqual(['ja', 'ja']);
+  });
+
   it('keeps set-scoped and all-language searches on the older search', async () => {
     const fetchMock = vi.fn().mockImplementation(async () => json(200, { data: [] }));
     vi.stubGlobal('fetch', fetchMock);

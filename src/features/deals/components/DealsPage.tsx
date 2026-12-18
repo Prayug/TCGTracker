@@ -144,6 +144,25 @@ export function DealsPage() {
     });
   };
 
+  const onTabKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    // Arrow keys move between tabs (roving focus); Home and End jump to the ends.
+    const at = TABS.findIndex((item) => item.id === tab);
+    const next =
+      event.key === 'ArrowRight'
+        ? (at + 1) % TABS.length
+        : event.key === 'ArrowLeft'
+          ? (at - 1 + TABS.length) % TABS.length
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? TABS.length - 1
+              : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    setActiveTab(TABS[next].id);
+    document.getElementById(`deals-tab-${TABS[next].id}`)?.focus();
+  };
+
   const refreshLabel = waitingForEbay
     ? `eBay ${formatWait(retryAt - now)}`
     : scanning
@@ -210,12 +229,16 @@ export function DealsPage() {
       />
 
       {result && scanning ? (
-        <DealScanProgress
-          meta={result.meta}
-          dealsFound={visibleDeals.length}
-          compact={visibleDeals.length > 0}
-          now={now}
-        />
+        // On a phone with deals on screen, the button label carries the progress and the
+        // status line says what is running, so the first deal stays in the first screen.
+        <div className={visibleDeals.length > 0 ? 'hidden sm:block' : undefined}>
+          <DealScanProgress
+            meta={result.meta}
+            dealsFound={visibleDeals.length}
+            compact={visibleDeals.length > 0}
+            now={now}
+          />
+        </div>
       ) : null}
 
       <div
@@ -228,9 +251,13 @@ export function DealsPage() {
           return (
             <button
               key={item.id}
+              id={`deals-tab-${item.id}`}
               type="button"
               role="tab"
               aria-selected={tab === item.id}
+              aria-controls="deals-panel"
+              tabIndex={tab === item.id ? 0 : -1}
+              onKeyDown={onTabKey}
               onClick={() => setActiveTab(item.id)}
               className={cn(
                 '-mb-px h-11 border-b-2 px-3 text-[13.5px] font-medium transition-colors motion-reduce:transition-none sm:h-10',
@@ -300,33 +327,36 @@ export function DealsPage() {
         </details>
       ) : null}
 
-      {tab === 'saved' ? (
-        <SavedDeals
-          saved={saved}
-          loading={savedLoading}
-          failed={savedFailed}
-          signedIn={isAuthenticated}
-          known={known}
-          onSignIn={() => openAuthModal('login')}
-          onRetry={reloadSaved}
-          onRemove={(listingId) => void removeSaved(listingId).catch(() => reloadSaved())}
-        />
-      ) : (
-        <DealFeed
-          deals={visibleDeals}
-          emptyView={result ? emptyView : null}
-          tab={tab}
-          savedIds={savedIds}
-          onOpen={(deal) => {
-            setVerdictNote(null);
-            setSelected(deal);
-          }}
-          onSave={(deal) => void toggleSave(deal)}
-          onDismiss={(deal) => void handleDismiss(deal)}
-          onOpenCard={handleOpenCard}
-          onEmptyAction={handleEmptyAction}
-        />
-      )}
+      <div id="deals-panel" role="tabpanel" aria-labelledby={`deals-tab-${tab}`}>
+        <h2 className="sr-only">{TABS.find((item) => item.id === tab)?.label} listings</h2>
+        {tab === 'saved' ? (
+          <SavedDeals
+            saved={saved}
+            loading={savedLoading}
+            failed={savedFailed}
+            signedIn={isAuthenticated}
+            known={known}
+            onSignIn={() => openAuthModal('login')}
+            onRetry={reloadSaved}
+            onRemove={(listingId) => void removeSaved(listingId).catch(() => reloadSaved())}
+          />
+        ) : (
+          <DealFeed
+            deals={visibleDeals}
+            emptyView={result ? emptyView : null}
+            tab={tab}
+            savedIds={savedIds}
+            onOpen={(deal) => {
+              setVerdictNote(null);
+              setSelected(deal);
+            }}
+            onSave={(deal) => void toggleSave(deal)}
+            onDismiss={(deal) => void handleDismiss(deal)}
+            onOpenCard={handleOpenCard}
+            onEmptyAction={handleEmptyAction}
+          />
+        )}
+      </div>
 
       <details
         className="border-t border-rule pt-3"

@@ -36,16 +36,24 @@ const acquiredOrder = (a: VaultLot, b: VaultLot) =>
 const RAW_NEAR_MINT = new Set(['raw', 'near-mint']);
 
 /**
- * The quote a lot is marked at: the exact finish the lot records, read from
- * its catalog snapshot through the shared quote reader. `null` when the
- * snapshot carries no price for that finish: unknown, never $0. Like the
- * server's marks, a slab is never marked at the raw price and a played copy
- * never at the Near Mint price; the snapshot holds neither, so they are
- * unquoted here.
+ * Whether a raw Near Mint market price may mark this lot. Like the server's
+ * marks, a slab is never marked at the raw price and a played copy never at
+ * the Near Mint price; the client has neither figure, so those stay unquoted.
+ */
+export function markableLot(lot: Pick<VaultLot, 'deletedAt' | 'grade' | 'condition'>): boolean {
+  return lot.deletedAt === null && lot.grade === null && RAW_NEAR_MINT.has(lot.condition);
+}
+
+/**
+ * The quote a lot's catalog snapshot gives it: the exact finish the lot
+ * records, read through the shared quote reader. `null` when the snapshot
+ * carries no price for that finish: unknown, never $0. Slabs and played
+ * copies are unquoted (see `markableLot`). Live quotes come first; see
+ * `quoteReader` in ./serverQuotes.
  */
 export function lotQuote(lot: VaultLot): VaultQuote | null {
   if (!lot.card || typeof lot.card !== 'object') return null;
-  if (lot.grade !== null || !RAW_NEAR_MINT.has(lot.condition)) return null;
+  if (!markableLot(lot)) return null;
   try {
     const q = getCardQuote(lot.card as unknown as AnyCard, lot.variant);
     if (q.cents === null || q.cents <= 0) return null;
@@ -193,10 +201,17 @@ export function finishName(variant: string | null): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-/** Totals for the ledger header: the shared summary, so unknown cost is never valued at market. */
-export function ledgerStats(lots: readonly VaultLot[]): VaultStats {
+/**
+ * Totals for the ledger header: the shared summary, so unknown cost is never
+ * valued at market. Pass the same `quoteFor` the rows, shelf and insurance
+ * inventory use so every figure agrees.
+ */
+export function ledgerStats(
+  lots: readonly VaultLot[],
+  quoteFor: (lot: VaultLot) => VaultQuote | null = lotQuote
+): VaultStats {
   return summarizeVaultLots(
     lots.filter((l) => l.deletedAt === null),
-    lotQuote
+    quoteFor
   );
 }

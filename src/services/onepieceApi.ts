@@ -236,7 +236,8 @@ class OnePieceApiService {
         return filtered;
       } catch (fallbackErr) {
         console.error('One Piece search fallback failed:', fallbackErr);
-        return [];
+        // Neither source answered: that is a failed search, not a search that found nothing.
+        throw new Error('One Piece search is unavailable', { cause: fallbackErr });
       }
     }
   }

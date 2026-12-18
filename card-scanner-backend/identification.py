@@ -280,6 +280,16 @@ def identify(
             "reason": "Nothing on the card could be read. Type the name or the number printed on the card.",
             "candidates": [],
         }
+    if not number and not name_norm and not status.get("withImageSignature"):
+        return {
+            **base,
+            "status": "unknown",
+            "reason": (
+                "No text was read from the photo, and this index has no artwork to compare it with. "
+                "Type the name or the number printed on the card."
+            ),
+            "candidates": [],
+        }
 
     # Cheap retrieval: number hits, name-token hits and image-signature hits.
     pool: dict[str, Any] = {}

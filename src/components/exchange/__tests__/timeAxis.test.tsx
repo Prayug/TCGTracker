@@ -125,3 +125,40 @@ describe('StepPriceChart fixed domain', () => {
     expect(top).toBeGreaterThanOrEqual(400);
   });
 });
+
+describe('StepPriceChart summary for screen readers', () => {
+  const caption = (points: Array<{ date: string; price: number }>, domain?: object) =>
+    render(
+      <StepPriceChart
+        title="Market"
+        domain={domain}
+        series={[{ key: 'a', label: 'A', color: 'currentColor', points }]}
+      />
+    ).container.querySelector('figcaption')?.textContent;
+
+  it('says a flat series holds at one price instead of ranging to itself', () => {
+    const text = caption([
+      { date: '2026-12-01', price: 0.27 },
+      { date: '2026-12-08', price: 0.27 },
+    ]);
+    expect(text).toContain('2 observations from Dec 1, 2026 to Dec 8, 2026, holding at $0.27');
+    expect(text).not.toContain('ranging');
+  });
+
+  it('speaks of the observations, not of a fixed axis around them', () => {
+    const text = caption(
+      [
+        { date: '2026-12-10', price: 120 },
+        { date: '2026-12-12', price: 130 },
+      ],
+      { from: '2026-10-19', to: '2026-12-18', min: 100, max: 160 }
+    );
+    expect(text).toContain('from Dec 10, 2026 to Dec 12, 2026, ranging $120.00 to $130.00');
+  });
+
+  it('names a single observation as one', () => {
+    expect(caption([{ date: '2026-12-01', price: 5 }])).toContain(
+      'One observation, on Dec 1, 2026, at $5.00'
+    );
+  });
+});

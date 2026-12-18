@@ -159,8 +159,13 @@ export function CardResearchPage() {
     setParams(next, { replace: true, preventScrollReset: true, state: location.state });
   };
 
+  // Any in-app page before this one (search, a set, Home) is one step back, where scroll memory
+  // puts the reader on the row they left; prints, finishes and anchors replace this entry, so it
+  // stays one step. Only a page opened directly falls back to the catalog.
+  const canStepBack =
+    Boolean(routeState.from) || ((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0;
   const goBack = () => {
-    if (routeState.from) navigate(-1);
+    if (canStepBack) navigate(-1);
     else navigate('/browse');
   };
   const backLabel = routeState.from?.pathname.startsWith('/vault')
@@ -169,7 +174,7 @@ export function CardResearchPage() {
       ? 'Home'
       : routeState.from?.pathname.startsWith('/sets')
         ? 'Set'
-        : routeState.from
+        : canStepBack
           ? 'Back'
           : 'Catalog';
 
@@ -518,7 +523,11 @@ export function CardResearchPage() {
         <section aria-label="Market and actions" className="mt-4 min-w-0 lg:mt-0">
           <div className="hidden lg:block">{priceBlock(true)}</div>
           {quote.receipt && !r.quoteAmbiguous ? (
-            <PriceReceipt receipt={quote.receipt} className="mt-2" />
+            <PriceReceipt
+              receipt={quote.receipt}
+              finishLabel={finishName ?? undefined}
+              className="mt-2"
+            />
           ) : !r.quoteAmbiguous && !(r.quoteLoading && !quote.receipt) && quote.value != null ? (
             <Basis
               className="mt-2"
@@ -699,13 +708,14 @@ export function CardResearchPage() {
                   Estimate your copy’s grade from photos
                 </Link>
               </SectionHeading>
-              <div className="mt-5 grid gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]">
+              {/* Population sits beside the calculator only when its outcome table still fits. */}
+              <div className="mt-5 grid gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]">
                 <GradingCalculator
                   key={`${card.id}-${r.finish}-${rawForGrading ?? 0}-${r.gradedRows.length}`}
                   rawPrice={rawForGrading}
                   gradedRows={r.gradedRows}
                 />
-                <div>
+                <div className="max-w-[28rem] 2xl:max-w-none">
                   <h3 className="text-h3">Population</h3>
                   {r.populationLoading ? (
                     <div className="skeleton mt-2 h-24 rounded" />

@@ -153,6 +153,59 @@ describe('a deal shows the listing beside the print it matched', () => {
     ).toBeInTheDocument();
   });
 
+  it('measures the saving from the delivered total shown beside it, tax included', () => {
+    // $80 + $4.99 shipping + 8.25% tax on both = $92.00 delivered, against $120 market.
+    const taxed: DealMoney = {
+      ...money,
+      taxRatePpm: 82_500,
+      taxCents: 701,
+      deliveredCents: 9_200,
+      deliveredLowCents: 9_200,
+      deliveredHighCents: 9_200,
+      uncertainty: [],
+      netAfterResaleCents: 670,
+    };
+    const props = { saved: false, onOpen: noop, onSave: noop, onDismiss: noop, onOpenCard: noop };
+    const { unmount } = render(<DealCard deal={deal({ money: taxed })} {...props} />);
+    expect(screen.getByText('$92.00')).toBeInTheDocument();
+    expect(screen.getByText(/\$28\.00 \(23\.3%\) under the market estimate/)).toBeInTheDocument();
+    expect(screen.queryByText(/\$35\.01/)).toBeNull();
+    unmount();
+    render(
+      <DealDetail
+        deal={deal({ money: taxed })}
+        onClose={noop}
+        onVerdict={noop}
+        verdictNote={null}
+      />
+    );
+    expect(screen.getByText(/\$28\.00 \(23\.3%\) under/)).toBeInTheDocument();
+    expect(screen.queryByText(/\$35\.01/)).toBeNull();
+  });
+
+  it('an auction in its last hours shows its saving at the current bid, never as an ask', () => {
+    render(
+      <DealCard
+        deal={deal({
+          listingType: 'auction',
+          endDate: new Date(Date.now() + 1 * 3_600_000).toISOString(),
+          hoursRemaining: 1,
+          maxBid: 78.9,
+          desiredAuctionMargin: 15,
+          money: { ...money, priceIsFinal: false, netAfterResaleCents: null },
+        })}
+        saved={false}
+        onOpen={noop}
+        onSave={noop}
+        onDismiss={noop}
+        onOpenCard={noop}
+      />
+    );
+    expect(screen.getByText('Current bid')).toBeInTheDocument();
+    expect(screen.getByText(/under the market estimate at the current bid/)).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /^Bid \$84\.99 against/ })).toBeInTheDocument();
+  });
+
   it('sets the best deal large and keeps the review queue a plain list', () => {
     const deals = [deal(), deal({ listingId: 'v1|201|0', cardName: 'Umbreon V' })];
     const props = {

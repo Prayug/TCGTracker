@@ -125,6 +125,8 @@ export interface SlotQuoteBasis {
   observedDay: string | null;
   /** The receipt's line at rest, e.g. "$0.14 · Normal · Near Mint · Dec 18, 2026". */
   line: string;
+  /** The finish the quote is for, as the receipt names it ("Normal"). */
+  finishLabel: string;
   unknownReason: pricing.ResolvedQuote['unknownReason'];
 }
 
@@ -625,9 +627,21 @@ export const defineCardSlots = (
   hasReverseMapping: boolean
 ): CatalogSlotDef[] => {
   const catalogKeyByFinish = new Map<string, string>();
+  // Two spellings of one print ("holofoil" and "unlimitedHolofoil") are one
+  // slot, as they are one quote; the plainer spelling names it.
+  const finishByPrint = new Map<string, string>();
   for (const key of Object.keys(parsePrices(card.tcgplayerPrices) ?? {})) {
     const finish = normalizeFinishKey(key);
-    if (finish && !catalogKeyByFinish.has(finish)) catalogKeyByFinish.set(finish, key);
+    if (!finish || catalogKeyByFinish.has(finish)) continue;
+    const parsed = pricing.parseVariantKey(key);
+    const print = `${parsed.edition}|${parsed.finish}`;
+    const held = finishByPrint.get(print);
+    if (held !== undefined) {
+      if (finish.length >= held.length) continue;
+      catalogKeyByFinish.delete(held);
+    }
+    finishByPrint.set(print, finish);
+    catalogKeyByFinish.set(finish, key);
   }
 
   const finishes = [...catalogKeyByFinish.keys()];
@@ -696,6 +710,7 @@ const slotFromQuote = (
     freshness: summary.freshness,
     observedDay: summary.observedDay,
     line: summary.line.text,
+    finishLabel: summary.line.finish,
     unknownReason: summary.unknownReason,
   };
   if (summary.price == null || !(summary.price > 0)) return { ...def, ...UNKNOWN_QUOTE, quote };
@@ -1309,7 +1324,8 @@ const loadSetSlotObservations = async (
   range: ValueHistoryRange,
   now: Date
 ): Promise<{ rows: SetCatalogRow[]; observations: SlotObservation[] }> => {
-  const rows = await fetchSetCatalogRows(setId);
+  // Today's slot prices come from the same quotes as the checklist, read at the history's own clock.
+  const rows = await fetchSetCatalogRows(setId, { clock: { now: () => now } });
   if (rows.length === 0) return { rows, observations: [] };
 
   const where = await resolveSetMappingWhere(setId, rows[0].setName);

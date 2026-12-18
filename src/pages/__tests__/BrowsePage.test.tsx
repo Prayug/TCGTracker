@@ -388,7 +388,7 @@ describe('Filters before any search (wide screen)', () => {
     await u.click(screen.getByRole('button', { name: /Remove filter: Fixture Two/ }));
     await waitFor(() => expect(where.search).toBe('?panel=filters&price=150-plus'));
 
-    await u.click(within(rail()).getByRole('button', { name: /Clear 1 filter/ }));
+    await u.click(await within(rail()).findByRole('button', { name: /Clear 1 filter/ }));
     await waitFor(() => expect(where.search).toBe('?panel=filters'));
     expect(within(rail()).getByRole('radio', { name: 'Any, including unpriced' })).toBeChecked();
     expect(screen.getByTestId('showcase')).toBeInTheDocument();

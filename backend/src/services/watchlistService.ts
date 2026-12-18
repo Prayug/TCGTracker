@@ -31,7 +31,54 @@ export interface WatchlistSyncItem {
   card?: unknown;
   addedAt?: string;
   initialPrice?: number;
+  /** Exact price key of a wanted print (wishlist only). */
+  finish?: string | null;
+  condition?: string | null;
+  targetCents?: number | null;
+  targetCurrency?: string;
+  priceWhenAdded?: unknown;
+  origin?: unknown;
+  alert?: unknown;
+  acquired?: unknown;
 }
+
+/**
+ * The card_id a row is stored under. A wishlist want that names a finish is
+ * keyed `<cardId>::<finish>` so two finishes of one card can both be wanted
+ * under the table's one-row-per-card unique key; every other row keeps the
+ * plain card id, so rows written before this read exactly as they did.
+ */
+export function watchlistRowKey(
+  item: Pick<WatchlistSyncItem, 'id' | 'cardId' | 'listType' | 'finish' | 'acquired'>
+): string {
+  if (item.listType !== 'wishlist') return item.cardId;
+  const finish = typeof item.finish === 'string' ? item.finish.trim() : '';
+  const base = finish ? `${item.cardId}::${finish}` : item.cardId;
+  // An acquired want is history: keyed by its own id so a new want for the
+  // same print can sit beside it.
+  return item.acquired ? `${base}@${item.id}` : base;
+}
+
+/** The card and finish a stored row is for (see `watchlistRowKey`). */
+export function parseWatchlistRowKey(key: string): { cardId: string; finish: string | null } {
+  const plain = key.includes('@') ? key.slice(0, key.indexOf('@')) : key;
+  const at = plain.indexOf('::');
+  return at === -1
+    ? { cardId: plain, finish: null }
+    : { cardId: plain.slice(0, at), finish: plain.slice(at + 2) };
+}
+
+const UPSERT_SQL = `INSERT INTO user_watchlists
+   (user_id, card_id, card_name, game, list_type, priority, target_price, notes, card_data, client_id)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT(user_id, card_id, list_type, game) DO UPDATE SET
+   card_name = excluded.card_name,
+   priority = excluded.priority,
+   target_price = excluded.target_price,
+   notes = excluded.notes,
+   card_data = excluded.card_data,
+   client_id = excluded.client_id,
+   updated_at = CURRENT_TIMESTAMP`;
 
 export class WatchlistService {
   constructor(private db: Database) {}
@@ -103,24 +150,20 @@ export class WatchlistService {
         );
       }
       for (const item of items) {
-        await runDb(
-          this.db,
-          `INSERT INTO user_watchlists
-             (user_id, card_id, card_name, game, list_type, priority, target_price, notes, card_data, client_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            userId,
-            item.cardId,
-            item.cardName,
-            item.game || 'pokemon',
-            item.listType,
-            item.priority ?? null,
-            item.targetPrice ?? item.initialPrice ?? null,
-            item.notes ?? null,
-            item.card ? JSON.stringify(item) : null,
-            item.id,
-          ]
-        );
+        // Upsert, not insert: a payload naming one print twice keeps the last
+        // entry instead of failing the whole sync on the unique key.
+        await runDb(this.db, UPSERT_SQL, [
+          userId,
+          watchlistRowKey(item),
+          item.cardName,
+          item.game || 'pokemon',
+          item.listType,
+          item.priority ?? null,
+          item.targetPrice ?? item.initialPrice ?? null,
+          item.notes ?? null,
+          item.card ? JSON.stringify(item) : null,
+          item.id,
+        ]);
       }
       await runDb(this.db, 'COMMIT');
     } catch (error) {
@@ -131,37 +174,23 @@ export class WatchlistService {
   }
 
   async upsert(userId: number, item: WatchlistSyncItem): Promise<WatchlistEntry> {
-    await runDb(
-      this.db,
-      `INSERT INTO user_watchlists
-         (user_id, card_id, card_name, game, list_type, priority, target_price, notes, card_data, client_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(user_id, card_id, list_type, game) DO UPDATE SET
-         card_name = excluded.card_name,
-         priority = excluded.priority,
-         target_price = excluded.target_price,
-         notes = excluded.notes,
-         card_data = excluded.card_data,
-         client_id = excluded.client_id,
-         updated_at = CURRENT_TIMESTAMP`,
-      [
-        userId,
-        item.cardId,
-        item.cardName,
-        item.game || 'pokemon',
-        item.listType,
-        item.priority ?? null,
-        item.targetPrice ?? item.initialPrice ?? null,
-        item.notes ?? null,
-        item.card ? JSON.stringify(item) : null,
-        item.id,
-      ]
-    );
+    await runDb(this.db, UPSERT_SQL, [
+      userId,
+      watchlistRowKey(item),
+      item.cardName,
+      item.game || 'pokemon',
+      item.listType,
+      item.priority ?? null,
+      item.targetPrice ?? item.initialPrice ?? null,
+      item.notes ?? null,
+      item.card ? JSON.stringify(item) : null,
+      item.id,
+    ]);
     const row = await getDbRow<WatchlistEntry>(
       this.db,
       `SELECT * FROM user_watchlists
        WHERE user_id = ? AND card_id = ? AND list_type = ? AND game = ?`,
-      [userId, item.cardId, item.listType, item.game || 'pokemon']
+      [userId, watchlistRowKey(item), item.listType, item.game || 'pokemon']
     );
     if (!row) throw new Error('Failed to upsert watchlist item');
     return row;

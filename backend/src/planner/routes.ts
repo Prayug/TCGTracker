@@ -202,7 +202,10 @@ export function createPlannerRouter(
       for (const pocket of pockets) {
         if (pocket.kind !== 'owned' || !pocket.lotId) continue;
         try {
-          await binderService.fillPocket(userId, binder.id, { index: pocket.pocket, lotId: pocket.lotId });
+          await binderService.fillPocket(userId, binder.id, {
+            index: pocket.pocket,
+            lotId: pocket.lotId,
+          });
         } catch (err) {
           placementIssues.push({
             pocket: pocket.pocket,
@@ -251,7 +254,10 @@ export function createPlannerRouter(
         // Constraints saved by the old planner do not fit the schema: read the theme instead.
         result = await planBinderPage(getDb(), req.user!.id, request, clock);
       }
-      res.json({ binder: await binderService.getBinderWithSlots(binderId, req.user!.id), plan: result.plan });
+      res.json({
+        binder: await binderService.getBinderWithSlots(binderId, req.user!.id),
+        plan: result.plan,
+      });
     })
   );
 

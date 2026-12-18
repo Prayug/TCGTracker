@@ -23,6 +23,7 @@ import { BulkOpenModal } from './BulkOpenModal';
 import { PullsCollection } from './PullsCollection';
 import { PullCardView } from './PullCardView';
 import { SetChaseStrip } from './SetChaseStrip';
+import { SpineBand } from '../../../components/exchange/PrintStrip';
 import { formatCurrency } from '../../../utils/cardDisplay';
 import { fanCardsForPack } from '../services/packOdds';
 
@@ -339,9 +340,16 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
           </div>
 
           {/* What to open */}
-          <section aria-labelledby="open-title" className="space-y-4 border-y border-rule py-5">
+          <section aria-labelledby="open-title" className="space-y-4 pb-5">
+            {selectedSet ? (
+              <SpineBand
+                code={selectedSet.code}
+                name={selectedSet.name}
+                game="One Piece Card Game"
+              />
+            ) : null}
             <div>
-              <h2 id="open-title" className="text-h2">
+              <h2 id="open-title" className={selectedSet ? 'sr-only' : 'text-h2'}>
                 {selectedSet ? `${selectedSet.code} · ${selectedSet.name}` : 'Pick a set to begin'}
               </h2>
               <p className="max-w-[72ch] text-[13px] text-ink-muted">
@@ -350,12 +358,6 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
                 them as a best guess, not official odds.
               </p>
             </div>
-            {oddsState.status === 'ready' && selectedSet ? (
-              <SetChaseStrip
-                cards={oddsState.chase}
-                setLabel={`${selectedSet.code} ${selectedSet.name}`}
-              />
-            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -412,6 +414,14 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
                 </button>
               </span>
             </div>
+
+            {oddsState.status === 'ready' && selectedSet ? (
+              <SetChaseStrip
+                cards={oddsState.chase}
+                setLabel={`${selectedSet.code} ${selectedSet.name}`}
+                className="max-w-[38rem] pt-2"
+              />
+            ) : null}
 
             {rip.status === 'loading' ? (
               <div className="flex flex-wrap items-center gap-3" role="status" aria-live="polite">

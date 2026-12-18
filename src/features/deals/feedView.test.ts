@@ -55,6 +55,59 @@ describe('feed status', () => {
     expect(v.showingAsOf).toBe(NOW - 3 * 60_000);
   });
 
+  it('a copy restored from this device is never shown as a live scan while the page connects', () => {
+    const v = view({
+      meta: meta({ state: 'first_scan', scanning: true, listingsScanned: 400 }),
+      connection: 'connecting',
+      receivedAt: NOW - 3 * 3_600_000,
+      fromDevice: true,
+    });
+    expect(v.state).toBe('connecting');
+    expect(v.scanning).toBe(false);
+    expect(v.title).toBe('Loading deals');
+    expect(v.detail).toBe('Showing deals saved on this device from 3 hours ago.');
+    expect(v.showingAsOf).toBe(NOW - 3 * 3_600_000);
+
+    const quota = view({
+      meta: meta({
+        state: 'upstream_quota',
+        stateDetail: { retryAt: new Date(NOW - 60_000).toISOString(), stalledForMs: null, staleReason: null },
+      }),
+      connection: 'connecting',
+      receivedAt: NOW - 3_600_000,
+      fromDevice: true,
+    });
+    expect(quota.state).toBe('connecting');
+    expect(quota.title).not.toContain('eBay');
+  });
+
+  it('older deals kept while reconnecting after offline are not presented as the current scan', () => {
+    const v = view({
+      meta: meta({ state: 'revalidating', scanning: true }),
+      connection: 'connecting',
+      receivedAt: NOW - 20 * 60_000,
+      fromDevice: false,
+    });
+    expect(v).toMatchObject({ state: 'connecting', scanning: false, title: 'Loading deals' });
+    expect(v.detail).toBe('Showing deals from 20 min ago.');
+  });
+
+  it('tells a server fault and a server asking us to wait apart from an unreachable server', () => {
+    const at = { connection: 'reconnecting' as const, nextAttemptAt: NOW + 20_000 };
+    const unreachable = view({ ...at, lastErrorStatus: null });
+    expect(unreachable).toMatchObject({ state: 'reconnecting', title: 'Cannot reach TCGTracker' });
+    // A gateway or tunnel answering for a server it cannot reach is the same as no answer.
+    for (const status of [502, 503, 504, 530]) {
+      expect(view({ ...at, lastErrorStatus: status }).state).toBe('reconnecting');
+    }
+    const fault = view({ ...at, lastErrorStatus: 500 });
+    expect(fault).toMatchObject({ state: 'server_error', title: 'TCGTracker could not load deals' });
+    expect(fault.detail).toBe('Trying again in 20s. Showing deals from just now.');
+    const busy = view({ ...at, lastErrorStatus: 429 });
+    expect(busy).toMatchObject({ state: 'server_error', title: 'TCGTracker asked us to wait' });
+    expect(new Set([unreachable.title, fault.title, busy.title]).size).toBe(3);
+  });
+
   it('names offline apart from reconnecting', () => {
     const v = view({ connection: 'offline', receivedAt: NOW - 2 * 3_600_000, fromDevice: true });
     expect(v.state).toBe('offline');

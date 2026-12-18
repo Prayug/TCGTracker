@@ -203,8 +203,15 @@ export default router;
 
 const albumLayout = z.enum(['2x2', '3x3', '3x4']);
 const albumVersion = z.number().int().positive();
-const pocketIndex = z.number().int().min(0).max(MAX_ALBUM_PAGES * 12);
-const slotIdList = z.array(z.number().int().positive()).min(1).max(MAX_ALBUM_PAGES * 12);
+const pocketIndex = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_ALBUM_PAGES * 12);
+const slotIdList = z
+  .array(z.number().int().positive())
+  .min(1)
+  .max(MAX_ALBUM_PAGES * 12);
 
 const albumSchemas = {
   create: z.object({
@@ -278,7 +285,10 @@ function registerAlbumRoutes(r: Router, binderService: BinderService) {
   const parse = <T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, req: AuthRequest): T => {
     const parsed = schema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      const issues = parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
+      const issues = parsed.error.issues.map((i) => ({
+        path: i.path.join('.'),
+        message: i.message,
+      }));
       throw new AlbumError(
         400,
         'invalid_request',
@@ -293,10 +303,13 @@ function registerAlbumRoutes(r: Router, binderService: BinderService) {
     '/next-pocket',
     authenticate,
     handle(async (req, res) => {
-      const cardId = typeof req.query.cardId === 'string' && req.query.cardId ? req.query.cardId : undefined;
+      const cardId =
+        typeof req.query.cardId === 'string' && req.query.cardId ? req.query.cardId : undefined;
       const game =
         req.query.game === 'pokemon' || req.query.game === 'onepiece' ? req.query.game : undefined;
-      res.json({ pocket: await binderService.nextAttainablePocket(req.user!.id, { cardId, game }) });
+      res.json({
+        pocket: await binderService.nextAttainablePocket(req.user!.id, { cardId, game }),
+      });
     })
   );
 
@@ -355,7 +368,12 @@ function registerAlbumRoutes(r: Router, binderService: BinderService) {
     handle(async (req, res) => {
       const { expectedVersion, placements } = parse(albumSchemas.arrange, req);
       res.json({
-        binder: await binderService.arrange(albumId(req), req.user!.id, expectedVersion, placements),
+        binder: await binderService.arrange(
+          albumId(req),
+          req.user!.id,
+          expectedVersion,
+          placements
+        ),
       });
     })
   );
@@ -366,7 +384,13 @@ function registerAlbumRoutes(r: Router, binderService: BinderService) {
     handle(async (req, res) => {
       const { expectedVersion, slotIds, locked } = parse(albumSchemas.lock, req);
       res.json({
-        binder: await binderService.setLocked(albumId(req), req.user!.id, expectedVersion, slotIds, locked),
+        binder: await binderService.setLocked(
+          albumId(req),
+          req.user!.id,
+          expectedVersion,
+          slotIds,
+          locked
+        ),
       });
     })
   );
@@ -377,7 +401,12 @@ function registerAlbumRoutes(r: Router, binderService: BinderService) {
     handle(async (req, res) => {
       const { expectedVersion, slotIds } = parse(albumSchemas.clear, req);
       res.json({
-        binder: await binderService.clearPockets(albumId(req), req.user!.id, expectedVersion, slotIds),
+        binder: await binderService.clearPockets(
+          albumId(req),
+          req.user!.id,
+          expectedVersion,
+          slotIds
+        ),
       });
     })
   );

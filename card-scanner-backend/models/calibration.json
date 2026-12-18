@@ -2,11 +2,5 @@
   "status": "unfitted",
   "fittedOn": null,
   "reason": "No real held-out labelled cards. Scores from the ONNX models are uncalibrated.",
-  "bins": [],
-  "trainingValidationMae": {
-    "corners": 0.006,
-    "edges": 0.009,
-    "surface": 0.022
-  },
-  "note": "trainingValidationMae was measured on synthetic bootstrap crops that overlap the training set. It is not an accuracy figure."
+  "bins": []
 }

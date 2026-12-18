@@ -7,12 +7,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
-const { sendVaultMutations, fetchVaultLots } = vi.hoisted(() => ({
+const { sendVaultMutations, fetchVaultLots, fetchCardQuotes } = vi.hoisted(() => ({
   sendVaultMutations: vi.fn(),
   fetchVaultLots: vi.fn(),
+  fetchCardQuotes: vi.fn(),
 }));
 
 vi.mock('../../../../services/portfolioApiService', () => ({ sendVaultMutations, fetchVaultLots }));
+vi.mock('../../../card-research/quote', () => ({ fetchCardQuotes }));
 vi.mock('../../../../services/authService', () => ({ authService: { getUser: () => null } }));
 // focus-trap needs a layout engine to find tabbable nodes; jsdom has none.
 vi.mock('focus-trap-react', () => ({
@@ -21,6 +23,7 @@ vi.mock('focus-trap-react', () => ({
 
 import { vaultClient } from '../../sync';
 import { LotLedger } from '../LotLedger';
+import { clearLotQuoteCache } from '../useLotQuotes';
 
 const umbreon = {
   id: 'swsh7-215',
@@ -65,6 +68,9 @@ describe('LotLedger', () => {
     localStorage.clear();
     sendVaultMutations.mockReset().mockRejectedValue(new Error('offline'));
     fetchVaultLots.mockReset().mockRejectedValue(new Error('offline'));
+    // Offline: every mark below is the price saved with the card.
+    fetchCardQuotes.mockReset().mockRejectedValue(new Error('offline'));
+    clearLotQuoteCache();
   });
 
   it('keeps two acquisitions as two lots under one print and totals them honestly', async () => {

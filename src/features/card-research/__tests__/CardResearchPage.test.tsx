@@ -234,6 +234,43 @@ describe('CardResearchPage', () => {
     ).toBeNull();
   });
 
+  it('Back returns to the previous in-app page in one step, even when it passed no route state', () => {
+    // The browser router's index for this entry: one in-app page came before it.
+    window.history.replaceState({ idx: 1 }, '');
+    try {
+      render(
+        <MemoryRouter
+          initialEntries={['/', '/card/base1-4?finish=unlimitedHolofoil']}
+          initialIndex={1}
+        >
+          <Routes>
+            <Route path="/" element={<p>Home page</p>} />
+            <Route path="/browse" element={<p>Catalog page</p>} />
+            <Route path="/card/:id" element={<CardResearchPage />} />
+          </Routes>
+        </MemoryRouter>
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(screen.getByText('Home page')).toBeTruthy();
+    } finally {
+      window.history.replaceState(null, '');
+    }
+  });
+
+  it('a page opened directly goes back to the catalog', () => {
+    window.history.replaceState(null, '');
+    render(
+      <MemoryRouter initialEntries={['/card/base1-4?finish=unlimitedHolofoil']}>
+        <Routes>
+          <Route path="/browse" element={<p>Catalog page</p>} />
+          <Route path="/card/:id" element={<CardResearchPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Catalog' }));
+    expect(screen.getByText('Catalog page')).toBeTruthy();
+  });
+
   it('keeps the regions other stories rely on', () => {
     renderPage();
     expect(screen.getByRole('region', { name: 'Collectible identity' })).toBeTruthy();

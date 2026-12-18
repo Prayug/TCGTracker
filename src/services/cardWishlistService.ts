@@ -1,18 +1,127 @@
 import { PokemonCard } from '../types/pokemon';
 import { OnePieceCard } from '../types/onepiece';
-import { getCardPrice } from '../utils/cardPrice';
+import { getCardQuote } from '../utils/cardPrice';
 import { syncLocalListsToServer, type WatchlistSyncItem } from './watchlistSyncService';
 
 export type WishlistPriority = 'high' | 'medium' | 'low';
+export type WantCondition = 'NM' | 'LP' | 'MP' | 'HP' | 'DMG';
+export type WantCurrency = 'USD' | 'JPY';
+export type WantOriginKind =
+  | 'card'
+  | 'set'
+  | 'binder'
+  | 'search'
+  | 'scan'
+  | 'deal'
+  | 'show'
+  | 'market'
+  | 'import';
 
+/** Where a want came from (a set checklist, a binder pocket, a card page...). */
+export interface WantOrigin {
+  kind: WantOriginKind;
+  id?: string;
+  label?: string;
+}
+
+/** A price on file at a moment, in integer minor units, with what it was read from. */
+export interface WantPriceMark {
+  cents: number;
+  currency: WantCurrency;
+  asOf: string;
+  basis: 'quote' | 'card-record';
+}
+
+/** The price alert set from this want (the alert engine owns the alert itself). */
+export interface WantAlertLink {
+  id: string;
+  kind: string;
+  thresholdCents: number | null;
+  createdAt: string;
+}
+
+export interface WantAcquired {
+  at: string;
+  via: 'vault' | 'show' | 'manual';
+  lotId?: string | null;
+}
+
+/**
+ * The stored shape. Every field after `game` is optional so entries written
+ * before the want model existed stay readable as they are; read them through
+ * `toWant` in src/features/wishlist/wantModel.ts.
+ */
 export interface WishlistItem {
   id: string;
   card: PokemonCard | OnePieceCard;
   addedAt: string;
+  /** Legacy dollar target, kept in step with `targetCents` for USD targets. */
   targetPrice?: number;
   priority: WishlistPriority;
   notes?: string;
   game: 'pokemon' | 'onepiece';
+  /** Exact price key of the wanted print; absent or null when never stated. */
+  finish?: string | null;
+  condition?: WantCondition | null;
+  /** Target in integer minor units of `targetCurrency` (cents, or whole yen). */
+  targetCents?: number | null;
+  targetCurrency?: WantCurrency;
+  priceWhenAdded?: WantPriceMark | null;
+  origin?: WantOrigin | null;
+  alert?: WantAlertLink | null;
+  acquired?: WantAcquired | null;
+}
+
+export interface AddWantOptions {
+  /** Legacy dollar target. Prefer `targetCents`. */
+  targetPrice?: number;
+  targetCents?: number | null;
+  targetCurrency?: WantCurrency;
+  priority?: WishlistPriority;
+  notes?: string;
+  game?: 'pokemon' | 'onepiece';
+  finish?: string | null;
+  condition?: WantCondition | null;
+  origin?: WantOrigin | null;
+  /** Today's quote for the print in cents, recorded as the price when added. */
+  priceWhenAddedCents?: number | null;
+  /** Injected clock for tests. */
+  now?: Date;
+}
+
+export type WantUpdate = Partial<
+  Pick<
+    WishlistItem,
+    | 'targetPrice'
+    | 'priority'
+    | 'notes'
+    | 'targetCents'
+    | 'targetCurrency'
+    | 'condition'
+    | 'alert'
+    | 'origin'
+  >
+>;
+
+function finishOf(item: Pick<WishlistItem, 'finish'>): string | null {
+  const f = typeof item.finish === 'string' ? item.finish.trim() : '';
+  return f === '' ? null : f;
+}
+
+function samePrint(item: WishlistItem, cardId: string, finish: string | null): boolean {
+  const f = finishOf(item);
+  return item.card.id === cardId && (f ?? '').toLowerCase() === (finish ?? '').toLowerCase();
+}
+
+/** Keep the legacy dollar field in step with a USD target so older readers agree. */
+function withLegacyTarget(item: WishlistItem): WishlistItem {
+  if (item.targetCents === undefined) return item;
+  const cents = item.targetCents;
+  const usd = (item.targetCurrency ?? 'USD') === 'USD';
+  return {
+    ...item,
+    targetPrice: cents != null && cents > 0 && usd ? cents / 100 : undefined,
+  };
 }
 
 const STORAGE_KEY_POKEMON = 'tcg_card_wishlist_pokemon';
@@ -57,6 +166,14 @@ class CardWishlistService {
       notes: item.notes,
       addedAt: item.addedAt,
       card: item.card,
+      finish: finishOf(item),
+      condition: item.condition ?? null,
+      targetCents: item.targetCents ?? null,
+      targetCurrency: item.targetCurrency,
+      priceWhenAdded: item.priceWhenAdded ?? null,
+      origin: item.origin ?? null,
+      alert: item.alert ?? null,
+      acquired: item.acquired ?? null,
     }));
     if (items.length === 0) {
       const { syncListTypeWipe } = await import('./watchlistSyncService');
@@ -79,7 +196,7 @@ class CardWishlistService {
           id: item.cardId,
           name: item.cardName,
         } as PokemonCard);
-      return {
+      const out: WishlistItem = {
         id: item.id || `wish-${item.cardId}`,
         card,
         addedAt: item.addedAt ?? new Date().toISOString(),
@@ -88,6 +205,16 @@ class CardWishlistService {
         notes: item.notes,
         game,
       };
+      // Want-model fields ride along in the stored item; older rows have none.
+      if (item.finish != null) out.finish = item.finish;
+      if (item.condition != null) out.condition = item.condition as WantCondition;
+      if (item.targetCents != null) out.targetCents = item.targetCents;
+      if (item.targetCurrency) out.targetCurrency = item.targetCurrency as WantCurrency;
+      if (item.priceWhenAdded) out.priceWhenAdded = item.priceWhenAdded as WantPriceMark;
+      if (item.origin) out.origin = item.origin as WantOrigin;
+      if (item.alert) out.alert = item.alert as WantAlertLink;
+      if (item.acquired) out.acquired = item.acquired as WantAcquired;
+      return out;
     });
     const pokemon = mapped.filter((i) => i.game !== 'onepiece');
     const onepiece = mapped.filter((i) => i.game === 'onepiece');
@@ -96,58 +223,127 @@ class CardWishlistService {
     notifyUpdated();
   }
 
+  /** True when an open (not yet acquired) want exists for any finish of this card. */
   isWishlisted(cardId: string, game?: 'pokemon' | 'onepiece'): boolean {
-    return this.getItems(game).some((item) => item.card.id === cardId);
+    return this.getItems(game).some((item) => item.card.id === cardId && !item.acquired);
   }
 
+  /** The open want for this card: the finish-less one first, else any finish. */
   getItem(cardId: string, game?: 'pokemon' | 'onepiece'): WishlistItem | undefined {
-    return this.getItems(game).find((item) => item.card.id === cardId);
+    const open = this.getItems(game).filter((item) => item.card.id === cardId && !item.acquired);
+    return open.find((item) => finishOf(item) == null) ?? open[0];
   }
 
-  add(
-    card: PokemonCard | OnePieceCard,
-    options: {
-      targetPrice?: number;
-      priority?: WishlistPriority;
-      notes?: string;
-      game?: 'pokemon' | 'onepiece';
-    } = {}
-  ): WishlistItem {
+  /**
+   * Add a want for one exact print (card + finish). An open want for the same
+   * print is returned as it is; an acquired one does not block a new want.
+   * Today's price for that finish is recorded as the price when added.
+   */
+  add(card: PokemonCard | OnePieceCard, options: AddWantOptions = {}): WishlistItem {
     const game = options.game ?? 'pokemon';
+    const finish = finishOf({ finish: options.finish });
     const items = this.getItems(game);
-    const existing = items.find((item) => item.card.id === card.id);
+    const existing = items.find((item) => samePrint(item, card.id, finish) && !item.acquired);
     if (existing) {
       return existing;
     }
 
-    const item: WishlistItem = {
-      id: `wish-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    const now = options.now ?? new Date();
+    const quoted =
+      options.priceWhenAddedCents !== undefined
+        ? options.priceWhenAddedCents
+        : getCardQuote(card, finish).cents;
+    const targetCents =
+      options.targetCents !== undefined
+        ? options.targetCents
+        : options.targetPrice != null && options.targetPrice > 0
+          ? Math.round(options.targetPrice * 100)
+          : undefined;
+    const item: WishlistItem = withLegacyTarget({
+      id: `wish-${now.getTime()}-${Math.random().toString(36).slice(2, 9)}`,
       card,
-      addedAt: new Date().toISOString(),
+      addedAt: now.toISOString(),
       targetPrice: options.targetPrice,
       priority: options.priority ?? 'medium',
       notes: options.notes,
       game,
-    };
+      finish,
+      condition: options.condition ?? null,
+      ...(targetCents !== undefined ? { targetCents } : {}),
+      targetCurrency: options.targetCurrency ?? 'USD',
+      priceWhenAdded:
+        quoted != null && quoted > 0
+          ? { cents: quoted, currency: 'USD', asOf: now.toISOString(), basis: 'quote' }
+          : null,
+      origin: options.origin ?? null,
+      alert: null,
+      acquired: null,
+    });
     items.push(item);
     this.save(items, game);
     return item;
   }
 
-  update(
-    id: string,
-    updates: Partial<Pick<WishlistItem, 'targetPrice' | 'priority' | 'notes'>>,
-    game?: 'pokemon' | 'onepiece'
-  ): void {
+  update(id: string, updates: WantUpdate, game?: 'pokemon' | 'onepiece'): void {
     const items = this.getItems(game);
     const index = items.findIndex((item) => item.id === id);
     if (index === -1) return;
-    items[index] = { ...items[index], ...updates };
+    let next: WishlistItem = { ...items[index], ...updates };
+    if ('targetCents' in updates || 'targetCurrency' in updates) next = withLegacyTarget(next);
+    else if ('targetPrice' in updates) {
+      // A legacy caller set a dollar target: keep the cents field in step.
+      const cents =
+        updates.targetPrice != null && updates.targetPrice > 0
+          ? Math.round(updates.targetPrice * 100)
+          : null;
+      next = { ...next, targetCents: cents, targetCurrency: 'USD' };
+    }
+    items[index] = next;
     this.save(items, game);
   }
 
+  /**
+   * Mark these wants acquired (kept as history, not deleted). Only the ids
+   * named are touched; the caller decides which wants a purchase resolves.
+   */
+  markAcquired(
+    ids: string[],
+    game: 'pokemon' | 'onepiece',
+    acquired: Omit<WantAcquired, 'at'> & { at?: string }
+  ): number {
+    const wanted = new Set(ids);
+    const at = acquired.at ?? new Date().toISOString();
+    let changed = 0;
+    const items = this.getItems(game).map((item) => {
+      if (!wanted.has(item.id) || item.acquired) return item;
+      changed += 1;
+      return { ...item, acquired: { ...acquired, at } };
+    });
+    if (changed > 0) this.save(items, game);
+    return changed;
+  }
+
+  /** Put an acquired want back on the open list. */
+  reopen(id: string, game: 'pokemon' | 'onepiece'): void {
+    const items = this.getItems(game);
+    const index = items.findIndex((item) => item.id === id);
+    if (index === -1 || !items[index].acquired) return;
+    items[index] = { ...items[index], acquired: null };
+    this.save(items, game);
+  }
+
+  /** Remove one want by its id (other finishes of the same card stay). */
+  removeWant(id: string, game: 'pokemon' | 'onepiece'): void {
+    const items = this.getItems(game);
+    const next = items.filter((item) => item.id !== id);
+    if (next.length !== items.length) this.save(next, game);
+  }
+
+  /** Remove the open wants for this card (every finish). Acquired history stays. */
   remove(cardId: string, game?: 'pokemon' | 'onepiece'): void {
-    const items = this.getItems(game).filter((item) => item.card.id !== cardId);
+    const items = this.getItems(game).filter(
+      (item) => !(item.card.id === cardId && !item.acquired)
+    );
     this.save(items, game);
   }
 
@@ -160,28 +356,62 @@ class CardWishlistService {
     return true;
   }
 
-  /** Items whose market price is at or below the buy target. */
+  /**
+   * Open wants whose price for their own finish is at or below a USD target.
+   * A missing price is never at target.
+   */
   getAtTarget(game?: 'pokemon' | 'onepiece'): WishlistItem[] {
     return this.getItems(game).filter((item) => {
-      if (item.targetPrice == null || item.targetPrice <= 0) return false;
-      const price = getCardPrice(item.card);
-      return price > 0 && price <= item.targetPrice;
+      if (item.acquired) return false;
+      const usd = (item.targetCurrency ?? 'USD') === 'USD';
+      const target =
+        item.targetCents != null
+          ? item.targetCents
+          : item.targetPrice != null && item.targetPrice > 0
+            ? Math.round(item.targetPrice * 100)
+            : null;
+      if (!usd || target == null || target <= 0) return false;
+      const cents = getCardQuote(item.card, finishOf(item)).cents;
+      return cents != null && cents > 0 && cents <= target;
     });
   }
 
   exportCsv(game?: 'pokemon' | 'onepiece'): string {
     const rows = [
-      ['Name', 'Set', 'Number', 'Market', 'Target', 'Priority', 'Notes'].join(','),
+      [
+        'Name',
+        'Set',
+        'Number',
+        'Finish',
+        'Market',
+        'Target',
+        'Currency',
+        'Priority',
+        'Acquired',
+        'Notes',
+      ].join(','),
       ...this.getItems(game).map((item) => {
-        const market = getCardPrice(item.card);
+        const market = getCardQuote(item.card, finishOf(item)).cents;
+        const currency = item.targetCurrency ?? 'USD';
+        const target =
+          item.targetCents != null
+            ? currency === 'JPY'
+              ? String(item.targetCents)
+              : (item.targetCents / 100).toFixed(2)
+            : item.targetPrice != null
+              ? item.targetPrice.toFixed(2)
+              : '';
         return [
           `"${item.card.name.replace(/"/g, '""')}"`,
           `"${(item.card.set?.name ?? '').replace(/"/g, '""')}"`,
           item.card.number ?? '',
+          finishOf(item) ?? '',
           // A missing price stays blank: it is not a $0 card.
-          market > 0 ? market.toFixed(2) : '',
-          item.targetPrice != null ? item.targetPrice.toFixed(2) : '',
+          market != null && market > 0 ? (market / 100).toFixed(2) : '',
+          target,
+          target ? currency : '',
           item.priority,
+          item.acquired?.at?.slice(0, 10) ?? '',
           `"${(item.notes ?? '').replace(/"/g, '""')}"`,
         ].join(',');
       }),

@@ -3,6 +3,7 @@ import { cacheService } from './cacheService';
 import { buildApiUrl } from '../config/env';
 import { dedupeCards } from '../utils/cardPrice';
 import { extractBestListingPrice, resolveListingPrice } from '../utils/resolveListingPrice';
+import { queryContainsCjk } from '../utils/scriptDetection';
 
 /** Set once a server answers 404 for the catalog search: it predates it. */
 let catalogSearchMissing = false;
@@ -165,7 +166,7 @@ class PokemonApiService {
   ): Promise<PokemonCard[] | null> {
     const url = new URL(buildApiUrl('/api/cards/browse'), window.location.origin);
     url.searchParams.set('query', query);
-    url.searchParams.set('language', /[\u3040-\u30ff\u3400-\u9fff]/.test(query) ? 'ja' : language);
+    url.searchParams.set('language', queryContainsCjk(query) ? 'ja' : language);
     url.searchParams.set('sort', 'relevance');
     url.searchParams.set('limit', String(Math.min(Math.max(limit, 1), 600)));
     try {

@@ -43,7 +43,9 @@ import {
   vaultConditionFromDecision,
 } from '../gradingDecision';
 import {
+  compareReturned,
   loadSubmissionQueue,
+  recordReturnedGrade,
   removeFromSubmissionQueue,
   SubmissionQueueItem,
 } from '../submissionQueue';
@@ -413,6 +415,7 @@ export const GradingPage: React.FC = () => {
         <SubmissionQueueList
           items={queue}
           onRemove={(id) => setQueue(removeFromSubmissionQueue(id))}
+          onReturned={(id, grade, cert) => setQueue(recordReturnedGrade(id, grade, cert))}
         />
 
         <GradingHistory
@@ -466,51 +469,161 @@ export const GradingPage: React.FC = () => {
 function SubmissionQueueList({
   items,
   onRemove,
+  onReturned,
 }: {
   items: SubmissionQueueItem[];
   onRemove: (id: string) => void;
+  onReturned: (id: string, grade: number, cert: string | null) => void;
 }) {
+  const [recording, setRecording] = useState<string | null>(null);
   if (items.length === 0) return null;
 
   return (
-    <section>
+    <section aria-labelledby="submission-queue-heading">
       <div className="mb-2 flex items-baseline justify-between gap-3 border-b border-rule pb-2">
-        <h2 className="text-h2 text-ink-primary">Submission queue</h2>
+        <h2 id="submission-queue-heading" className="text-h2 text-ink-primary">
+          Submission queue
+        </h2>
         <p className="text-meta text-ink-muted">
           {items.length} card{items.length === 1 ? '' : 's'}
         </p>
       </div>
-      <ul className="space-y-2">
+      <ul className="divide-y divide-rule">
         {items.map((item) => (
-          <li
-            key={item.id}
-            className="flex items-center gap-3 rounded-md border border-border-subtle bg-surface-inset px-3 py-2"
-          >
-            {item.imageUrl ? (
-              <img src={item.imageUrl} alt="" className="h-12 w-9 shrink-0 rounded object-cover" />
-            ) : (
-              <span className="block h-12 w-9 shrink-0 rounded bg-surface-hover" aria-hidden />
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-ink-primary">{item.cardName}</p>
-              <p className="text-sm text-ink-muted">
-                {item.action === 'submit' ? 'Submit' : 'Consider'} · {item.psaRangeLabel}
-                {item.expectedUpside != null
-                  ? ` · ${formatCurrency(item.expectedUpside, { signed: true })}`
-                  : ''}
-              </p>
+          <li key={item.id} className="py-2.5" data-queue-item={item.gradingId}>
+            <div className="flex items-center gap-3">
+              {item.imageUrl ? (
+                <img
+                  src={item.imageUrl}
+                  alt=""
+                  className="h-12 w-9 shrink-0 rounded-sm object-cover"
+                />
+              ) : (
+                <span className="block h-12 w-9 shrink-0 rounded-sm bg-surface-hover" aria-hidden />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-display text-[16px] text-ink-primary">
+                  {item.cardName}
+                </p>
+                <p className="text-meta text-ink-muted">
+                  {item.action === 'submit' ? 'Submit' : 'Consider'} · photo estimate{' '}
+                  <span className="font-mono tabular-nums">{item.psaRangeLabel}</span>
+                  {item.expectedUpside != null
+                    ? ` · ${formatCurrency(item.expectedUpside, { signed: true })}`
+                    : ''}
+                </p>
+                <ReturnedLine item={item} />
+              </div>
+              <button
+                type="button"
+                onClick={() => onRemove(item.id)}
+                className="btn-ghost h-11 w-11 shrink-0 justify-center p-0 sm:h-9 sm:w-9"
+                aria-label={`Remove ${item.cardName} from queue`}
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onRemove(item.id)}
-              className="btn-ghost"
-              aria-label={`Remove ${item.cardName} from queue`}
-            >
-              <X className="h-4 w-4" />
-            </button>
+            {!item.returned && recording !== item.id ? (
+              <button
+                type="button"
+                className="mt-1 min-h-[44px] pl-12 text-[13px] text-accent hover:underline sm:min-h-0"
+                onClick={() => setRecording(item.id)}
+              >
+                Record the grade it came back with
+              </button>
+            ) : null}
+            {recording === item.id ? (
+              <ReturnedForm
+                cardName={item.cardName}
+                onCancel={() => setRecording(null)}
+                onSave={(grade, cert) => {
+                  onReturned(item.id, grade, cert);
+                  setRecording(null);
+                }}
+              />
+            ) : null}
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+const RETURNED_GRADES = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1.5, 1];
+
+function ReturnedLine({ item }: { item: SubmissionQueueItem }) {
+  const result = compareReturned(item);
+  if (!result) return null;
+  const verdict =
+    result.status === 'inside'
+      ? 'inside the photo estimate'
+      : result.status === 'no-prediction'
+        ? 'no photo estimate was frozen for this card'
+        : `${result.by} grade${result.by === 1 ? '' : 's'} ${result.status} the photo estimate`;
+  return (
+    <p className="text-[13px] text-ink-secondary" data-returned={result.status}>
+      Came back <span className="font-mono tabular-nums text-ink-primary">PSA {result.grade}</span>
+      {item.returned?.cert ? ` · cert ${item.returned.cert}` : ''} · {verdict}
+    </p>
+  );
+}
+
+function ReturnedForm({
+  cardName,
+  onSave,
+  onCancel,
+}: {
+  cardName: string;
+  onSave: (grade: number, cert: string | null) => void;
+  onCancel: () => void;
+}) {
+  const [grade, setGrade] = useState('');
+  const [cert, setCert] = useState('');
+  return (
+    <form
+      className="mt-2 flex flex-wrap items-end gap-2 sm:pl-12"
+      aria-label={`Returned grade for ${cardName}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const value = Number(grade);
+        if (grade && RETURNED_GRADES.includes(value)) onSave(value, cert.trim() || null);
+      }}
+    >
+      <label className="block text-meta text-ink-secondary">
+        PSA grade
+        <select
+          className="input mt-1 block h-11 w-28 sm:h-9"
+          value={grade}
+          onChange={(e) => setGrade(e.target.value)}
+          required
+        >
+          <option value="">Choose</option>
+          {RETURNED_GRADES.map((g) => (
+            <option key={g} value={g}>
+              PSA {g}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block text-meta text-ink-secondary">
+        Cert number (optional)
+        <input
+          className="input mt-1 block h-11 w-40 font-mono sm:h-9"
+          inputMode="numeric"
+          autoComplete="off"
+          value={cert}
+          onChange={(e) => setCert(e.target.value)}
+        />
+      </label>
+      <button type="submit" className="btn-primary h-11 sm:h-9" disabled={!grade}>
+        Save
+      </button>
+      <button type="button" className="btn-ghost h-11 sm:h-9" onClick={onCancel}>
+        Cancel
+      </button>
+      <p className="basis-full text-meta text-ink-muted">
+        Saved beside the estimate made before you sent it, which stays as it was.
+      </p>
+    </form>
   );
 }

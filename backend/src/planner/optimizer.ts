@@ -29,6 +29,8 @@ export interface PlanOption {
   lotId: string | null;
   /** Incremental cost in cents; 0 for an owned copy; `null` when the price is unknown. */
   cost: number | null;
+  /** Theme fit in [0, 1], before ownership and cost. */
+  fit: number;
   value: number;
 }
 
@@ -125,7 +127,9 @@ export function buildPool(
   const unknownOnly: PlanOption[] = [];
   const overCap: PlanOption[] = [];
   const seen = new Set<string>();
-  const sorted = [...candidates].sort((a, b) => (a.cardId < b.cardId ? -1 : a.cardId > b.cardId ? 1 : 0));
+  const sorted = [...candidates].sort((a, b) =>
+    a.cardId < b.cardId ? -1 : a.cardId > b.cardId ? 1 : 0
+  );
   for (const candidate of sorted) {
     if (seen.has(candidate.cardId)) continue;
     seen.add(candidate.cardId);
@@ -135,6 +139,12 @@ export function buildPool(
       continue;
     }
     if (paletteFit(candidate.colours, constraints.palette) === 0) continue;
+    if (
+      constraints.crews.length &&
+      candidate.game === 'onepiece' &&
+      !(candidate.crews ?? []).some((crew) => constraints.crews.includes(crew))
+    )
+      continue;
     const ownedCopy =
       constraints.ownership === 'ignore'
         ? null
@@ -147,6 +157,7 @@ export function buildPool(
         owned: true,
         lotId: ownedCopy.lotId,
         cost: 0,
+        fit,
         value: fit + (constraints.ownership === 'owned_first' ? W_OWNED : 0),
       });
       continue;
@@ -157,6 +168,7 @@ export function buildPool(
       owned: false,
       lotId: null,
       cost,
+      fit,
       value:
         cost == null
           ? fit - W_UNKNOWN_PENALTY
@@ -236,7 +248,12 @@ export function greedySelect(pool: readonly PlanOption[], ctx: SelectContext): S
     characters.add(lower(option.candidate.character));
     spent += option.cost ?? 0;
   }
-  return { options: chosen, objective: objectiveOf(chosen, ctx), nodes: chosen.length, complete: true };
+  return {
+    options: chosen,
+    objective: objectiveOf(chosen, ctx),
+    nodes: chosen.length,
+    complete: true,
+  };
 }
 
 /**
@@ -333,7 +350,10 @@ export function exactSelect(pool: readonly PlanOption[], ctx: SelectContext): Se
     }
     if (!ok) continue;
     const value = objectiveOf(picked, ctx);
-    if (value > bestObjective + 1e-9 || (Math.abs(value - bestObjective) <= 1e-9 && picked.length && lexLess(picked, best))) {
+    if (
+      value > bestObjective + 1e-9 ||
+      (Math.abs(value - bestObjective) <= 1e-9 && picked.length && lexLess(picked, best))
+    ) {
       best = picked;
       bestObjective = value;
     }
@@ -395,9 +415,23 @@ export function arrange(
   const free = new Set(open);
   const queue = sortOptions([...selected]);
   const placed: Placed[] = [];
-  const centre = cols % 2 === 1 && rows % 2 === 1 ? Math.floor(rows / 2) * cols + Math.floor(cols / 2) : -1;
+  const centre =
+    cols % 2 === 1 && rows % 2 === 1 ? Math.floor(rows / 2) * cols + Math.floor(cols / 2) : -1;
   if (centre >= 0 && free.has(centre) && queue.length) {
-    placed.push({ option: queue.shift() as PlanOption, pocket: centre });
+    // The centre holds the card that best fits the theme, not the best bargain.
+    let at = 0;
+    for (let i = 1; i < queue.length; i += 1) {
+      const a = queue[i];
+      const b = queue[at];
+      const better =
+        a.fit !== b.fit
+          ? a.fit > b.fit
+          : (a.candidate.priceCents ?? -1) !== (b.candidate.priceCents ?? -1)
+            ? (a.candidate.priceCents ?? -1) > (b.candidate.priceCents ?? -1)
+            : a.candidate.cardId < b.candidate.cardId;
+      if (better) at = i;
+    }
+    placed.push({ option: queue.splice(at, 1)[0], pocket: centre });
     free.delete(centre);
   }
   const pairSlots: Array<[number, number]> = [];
@@ -427,12 +461,19 @@ export function arrange(
   const singles: PlanOption[] = [];
   byColour.forEach((list) => {
     const sortedList = [...list].sort((a, b) =>
-      lower(a.candidate.character) < lower(b.candidate.character) ? -1 : lower(a.candidate.character) > lower(b.candidate.character) ? 1 : 0
+      lower(a.candidate.character) < lower(b.candidate.character)
+        ? -1
+        : lower(a.candidate.character) > lower(b.candidate.character)
+          ? 1
+          : 0
     );
-    for (let i = 0; i + 1 < sortedList.length; i += 2) pairs.push([sortedList[i], sortedList[i + 1]]);
+    for (let i = 0; i + 1 < sortedList.length; i += 2)
+      pairs.push([sortedList[i], sortedList[i + 1]]);
     if (sortedList.length % 2 === 1) singles.push(sortedList[sortedList.length - 1]);
   });
-  pairs.sort((x, y) => y[0].value + y[1].value - (x[0].value + x[1].value) || (key(x) < key(y) ? -1 : 1));
+  pairs.sort(
+    (x, y) => y[0].value + y[1].value - (x[0].value + x[1].value) || (key(x) < key(y) ? -1 : 1)
+  );
   const remainingPairSlots = [...pairSlots];
   const leftovers: PlanOption[] = [];
   for (const pair of pairs) {
@@ -444,7 +485,11 @@ export function arrange(
     placed.push({ option: pair[0], pocket: slot[0] }, { option: pair[1], pocket: slot[1] });
   }
   const rest = [...singles, ...leftovers].sort((a, b) =>
-    lower(a.candidate.character) < lower(b.candidate.character) ? -1 : lower(a.candidate.character) > lower(b.candidate.character) ? 1 : 0
+    lower(a.candidate.character) < lower(b.candidate.character)
+      ? -1
+      : lower(a.candidate.character) > lower(b.candidate.character)
+        ? 1
+        : 0
   );
   const restSlots = [...singleSlots, ...remainingPairSlots.flat()].sort((a, b) => a - b);
   rest.forEach((option, i) => {
@@ -462,7 +507,14 @@ function compareByOrder(a: PlanOption, b: PlanOption, order: PlanConstraints['or
   } else {
     const pa = ca.priceCents ?? Number.POSITIVE_INFINITY;
     const pb = cb.priceCents ?? Number.POSITIVE_INFINITY;
-    if (pa !== pb) return order === 'price_low_high' ? pa - pb : ca.priceCents == null ? 1 : cb.priceCents == null ? -1 : pb - pa;
+    if (pa !== pb)
+      return order === 'price_low_high'
+        ? pa - pb
+        : ca.priceCents == null
+          ? 1
+          : cb.priceCents == null
+            ? -1
+            : pb - pa;
   }
   return ca.cardId < cb.cardId ? -1 : ca.cardId > cb.cardId ? 1 : 0;
 }
@@ -486,7 +538,10 @@ export function symmetryOf(pockets: readonly PlannedPocket[], count: number) {
 }
 
 /** Every subtotal, recomputed from the pockets alone. */
-export function summarize(pockets: readonly PlannedPocket[], budgetCents: number | null): PlanSubtotals {
+export function summarize(
+  pockets: readonly PlannedPocket[],
+  budgetCents: number | null
+): PlanSubtotals {
   let purchaseCents = 0;
   let purchaseUnknownCount = 0;
   let ownedValueCents = 0;
@@ -539,9 +594,14 @@ export function verifySubtotals(
   pockets: readonly PlannedPocket[]
 ): Array<{ field: keyof PlanSubtotals; stored: number | null; recomputed: number | null }> {
   const fresh = summarize(pockets, stored.budgetCents);
-  const out: Array<{ field: keyof PlanSubtotals; stored: number | null; recomputed: number | null }> = [];
+  const out: Array<{
+    field: keyof PlanSubtotals;
+    stored: number | null;
+    recomputed: number | null;
+  }> = [];
   (Object.keys(fresh) as Array<keyof PlanSubtotals>).forEach((field) => {
-    if (stored[field] !== fresh[field]) out.push({ field, stored: stored[field], recomputed: fresh[field] });
+    if (stored[field] !== fresh[field])
+      out.push({ field, stored: stored[field], recomputed: fresh[field] });
   });
   return out;
 }
@@ -569,7 +629,13 @@ export interface ExplainInput {
 export function explain(input: ExplainInput): PlanExplanation {
   const { constraints, pool, ctx, emptyPockets } = input;
   if (emptyPockets.length === 0) {
-    return { feasible: true, binding: null, message: 'Every pocket is filled within the rules.', emptyPockets, relaxations: [] };
+    return {
+      feasible: true,
+      binding: null,
+      message: 'Every pocket is filled within the rules.',
+      emptyPockets,
+      relaxations: [],
+    };
   }
   const need = input.openPockets.length;
   const relaxations: Relaxation[] = [];

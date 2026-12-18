@@ -49,12 +49,11 @@ export interface BinderSlotRow {
 export type AlbumLayout = '2x2' | '3x3' | '3x4';
 
 /** `3x4` is the twelve-pocket page: three across, four down. */
-export const ALBUM_LAYOUTS: Record<AlbumLayout, { rows: number; cols: number; perPage: number }> =
-  {
-    '2x2': { rows: 2, cols: 2, perPage: 4 },
-    '3x3': { rows: 3, cols: 3, perPage: 9 },
-    '3x4': { rows: 4, cols: 3, perPage: 12 },
-  };
+export const ALBUM_LAYOUTS: Record<AlbumLayout, { rows: number; cols: number; perPage: number }> = {
+  '2x2': { rows: 2, cols: 2, perPage: 4 },
+  '3x3': { rows: 3, cols: 3, perPage: 9 },
+  '3x4': { rows: 4, cols: 3, perPage: 12 },
+};
 
 export const MAX_ALBUM_PAGES = 200;
 
@@ -302,6 +301,8 @@ export interface SharedAlbum {
   pockets: {
     index: number;
     kind: PocketKind;
+    /** A virtual mirror of a copy that sits in another pocket: never counted as a holding. */
+    mirror: boolean;
     cardId: string;
     cardName: string | null;
     cardNumber: string | null;
@@ -903,7 +904,14 @@ export class BinderService {
           this.db,
           `INSERT INTO binder_slots (binder_id, page_number, slot_position, card_id, card_snapshot, market_price_cents, kind)
            VALUES (?, ?, ?, ?, ?, ?, 'planned')`,
-          [binderId, place.page_number, place.slot_position, input.cardId, input.cardSnapshot ?? null, price]
+          [
+            binderId,
+            place.page_number,
+            place.slot_position,
+            input.cardId,
+            input.cardSnapshot ?? null,
+            price,
+          ]
         );
       }
       await this.growPages(album, input.index);
@@ -1020,7 +1028,8 @@ export class BinderService {
         existing && existing.cardId === lot.card_id && existing.cardSnapshot
           ? existing.cardSnapshot
           : JSON.stringify(snapshotFromLotCard(lot.card_id, lot.card_name, lot.card_json));
-      const keepPrice = existing && existing.cardId === lot.card_id ? existing.marketPriceCents : null;
+      const keepPrice =
+        existing && existing.cardId === lot.card_id ? existing.marketPriceCents : null;
       try {
         if (existing) {
           await runDb(
@@ -1028,7 +1037,16 @@ export class BinderService {
             `UPDATE binder_slots SET kind = 'owned', card_id = ?, card_snapshot = ?, market_price_cents = ?,
                vault_lot_id = ?, copy_index = ?, copy_key = ?, is_mirror = ?, vacated_at = NULL, vacancy_reason = NULL
              WHERE id = ?`,
-            [lot.card_id, snapshot, keepPrice, lot.lot_id, copyIndex, copyKey, mirror ? 1 : 0, existing.id]
+            [
+              lot.card_id,
+              snapshot,
+              keepPrice,
+              lot.lot_id,
+              copyIndex,
+              copyKey,
+              mirror ? 1 : 0,
+              existing.id,
+            ]
           );
         } else {
           const place = placeOf(input.index, album.slotsPerPage);
@@ -1255,12 +1273,11 @@ export class BinderService {
           await runDb(this.db, 'UPDATE binder_slots SET locked = 0 WHERE id = ?', [c.id]);
         }
       }
-      await runDb(this.db, 'UPDATE binders SET layout = ?, slots_per_page = ?, pages = ? WHERE id = ?', [
-        input.layout,
-        dims.perPage,
-        plan.pages,
-        binderId,
-      ]);
+      await runDb(
+        this.db,
+        'UPDATE binders SET layout = ?, slots_per_page = ?, pages = ? WHERE id = ?',
+        [input.layout, dims.perPage, plan.pages, binderId]
+      );
       return { plan, binder: await this.mustAlbum(binderId, userId) };
     });
   }
@@ -1380,6 +1397,7 @@ export class BinderService {
         return {
           index: s.index,
           kind: s.kind,
+          mirror: s.mirror,
           cardId: s.cardId,
           cardName: str(snap.cardName) ?? str(snap.name),
           cardNumber: str(snap.cardNumber) ?? str(snap.number),

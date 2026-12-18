@@ -56,7 +56,14 @@ function card(
 }
 
 function option(n: number, value: number, cost: number | null, character = `ch${n}`): PlanOption {
-  return { candidate: card(n, { character, cents: cost }), owned: false, lotId: null, cost, value };
+  return {
+    candidate: card(n, { character, cents: cost }),
+    owned: false,
+    lotId: null,
+    cost,
+    fit: value,
+    value,
+  };
 }
 
 const ctx = (slots: number, budget: number | null, distinct = false): SelectContext => ({
@@ -126,10 +133,17 @@ describe('optimizer: greedy baseline vs bounded search vs exhaustive', () => {
       for (let mask = 0; mask < 1 << n; mask += 1) {
         const picked = pool.filter((_, i) => mask & (1 << i));
         if (picked.length !== slots) continue;
-        if (distinct && new Set(picked.map((o) => o.candidate.character)).size !== picked.length) continue;
-        best = Math.min(best, picked.reduce((s, o) => s + (o.cost as number), 0));
+        if (distinct && new Set(picked.map((o) => o.candidate.character)).size !== picked.length)
+          continue;
+        best = Math.min(
+          best,
+          picked.reduce((s, o) => s + (o.cost as number), 0)
+        );
       }
-      const fill = cheapestFill(pool, slots, { distinctCharacters: distinct, takenCharacters: new Set() });
+      const fill = cheapestFill(pool, slots, {
+        distinctCharacters: distinct,
+        takenCharacters: new Set(),
+      });
       if (best === Number.POSITIVE_INFINITY) expect(fill.count).toBeLessThan(slots);
       else expect(fill.cents).toBe(best);
     }
@@ -137,7 +151,11 @@ describe('optimizer: greedy baseline vs bounded search vs exhaustive', () => {
 });
 
 describe('planner page', () => {
-  const constraints = constraintSchema.parse({ pockets: 9, palette: ['blue', 'dark'], budgetCents: 3000 });
+  const constraints = constraintSchema.parse({
+    pockets: 9,
+    palette: ['blue', 'dark'],
+    budgetCents: 3000,
+  });
 
   it('treats an unknown price as unknown, never as free', () => {
     const pool = buildPool([card(1, { cents: null }), card(2, { cents: 500 })], constraints, {
@@ -149,11 +167,35 @@ describe('planner page', () => {
     expect(pool.excluded).toEqual([{ cardId: 'c-01', name: 'Card 1', reason: 'No price on file' }]);
   });
 
+  it('keeps a One Piece crew as a hard rule, owned copies included', () => {
+    const crewCard = (n: number, crews: string[], owned = false): Candidate => ({
+      ...card(n, owned ? { owned: [{ lotId: `lot-${n}`, available: 1 }] } : {}),
+      game: 'onepiece',
+      crews,
+    });
+    const pool = buildPool(
+      [
+        crewCard(1, ['Straw Hat Crew']),
+        crewCard(2, ['Whitebeard Pirates'], true),
+        crewCard(3, ['Supernovas', 'Straw Hat Crew']),
+        crewCard(4, []),
+      ],
+      { ...constraints, game: 'onepiece', crews: ['Straw Hat Crew'] },
+      { costWeight: 0.6, costScale: 3000, pinnedCardIds: new Set() }
+    );
+    expect(pool.options.map((o) => o.candidate.cardId)).toEqual(['c-01', 'c-03']);
+  });
+
   it('uses an owned copy once and recomputes every subtotal from the pockets', () => {
     const owned = card(3, { cents: 1200, owned: [{ lotId: 'lot-1', available: 1 }] });
     const result = planPage({
       constraints: { ...constraints, pockets: 4 },
-      candidates: [owned, card(1, { cents: 100 }), card(2, { cents: 200 }), card(4, { cents: 400, colour: 'red' })],
+      candidates: [
+        owned,
+        card(1, { cents: 100 }),
+        card(2, { cents: 200 }),
+        card(4, { cents: 400, colour: 'red' }),
+      ],
       pinned: [],
       basis: BASIS,
     });
@@ -161,7 +203,12 @@ describe('planner page', () => {
     expect(ownedPockets).toHaveLength(1);
     expect(ownedPockets[0]).toMatchObject({ lotId: 'lot-1', costCents: 0, priceCents: 1200 });
     expect(result.pockets.some((p) => p.cardId === 'c-04')).toBe(false); // red is off-palette
-    expect(result.subtotals).toMatchObject({ purchaseCents: 300, ownedValueCents: 1200, pageValueCents: 1500, empty: 1 });
+    expect(result.subtotals).toMatchObject({
+      purchaseCents: 300,
+      ownedValueCents: 1200,
+      pageValueCents: 1500,
+      empty: 1,
+    });
     expect(verifySubtotals(result.subtotals, result.pockets)).toEqual([]);
     expect(verifySubtotals({ ...result.subtotals, purchaseCents: 301 }, result.pockets)).toEqual([
       { field: 'purchaseCents', stored: 301, recomputed: 300 },
@@ -172,7 +219,11 @@ describe('planner page', () => {
 
   it('keeps locked pockets and refuses to buy past a budget they already exceed', () => {
     const result = planPage({
-      constraints: { ...constraints, budgetCents: 500, pins: [{ pocket: 4, cardId: 'c-09', lotId: null }] },
+      constraints: {
+        ...constraints,
+        budgetCents: 500,
+        pins: [{ pocket: 4, cardId: 'c-09', lotId: null }],
+      },
       candidates: [card(1, { cents: 100 }), card(2, { cents: 200 })],
       pinned: [card(9, { cents: 900 })],
       basis: BASIS,

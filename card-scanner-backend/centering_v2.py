@@ -116,7 +116,6 @@ def _measure_side(lab: np.ndarray, side: str, exclude_mask: np.ndarray | None) -
     t = np.arange(n_along, dtype=np.float32) - (n_along - 1) / 2.0
     cols = np.arange(grad.shape[1])
     n_usable = float(usable.sum())
-    best: tuple[int, float, float] | None = None  # (column, skew, support)
     support_by_skew = []
     for skew in _SKEWS:
         shift = np.round(skew * t).astype(np.int64)

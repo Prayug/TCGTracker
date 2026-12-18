@@ -18,7 +18,19 @@ import { REJECT_REASON_LABELS } from './types';
 /** How the page is doing at reaching TCGTracker, apart from what eBay is doing. */
 export type ConnectionState = 'connecting' | 'online' | 'reconnecting' | 'offline';
 
-export type FeedViewState = 'connecting' | 'reconnecting' | 'offline' | DealFeedState;
+/**
+ * `reconnecting`: TCGTracker could not be reached (no answer, or a gateway
+ * answering for it). `server_error`: TCGTracker answered, but with an error.
+ */
+export type FeedViewState =
+  | 'connecting'
+  | 'reconnecting'
+  | 'server_error'
+  | 'offline'
+  | DealFeedState;
+
+/** Statuses a proxy or tunnel returns when it cannot reach TCGTracker at all. */
+const UNREACHABLE_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
 
 export interface FeedView {
   state: FeedViewState;
@@ -78,6 +90,8 @@ export interface FeedViewInput {
   fromDevice: boolean;
   /** When the page will next try the server, if it is waiting to. */
   nextAttemptAt: number | null;
+  /** HTTP status of the last failed request; null when it got no answer. */
+  lastErrorStatus?: number | null;
   now: number;
 }
 
@@ -85,6 +99,7 @@ export function deriveFeedView(input: FeedViewInput): FeedView {
   const { meta, connection, receivedAt, now } = input;
   const shownAge = receivedAt != null ? formatAge(now - receivedAt) : null;
   const kept = meta && shownAge ? ` Showing deals from ${shownAge}.` : '';
+  const status = input.lastErrorStatus ?? null;
 
   if (connection === 'offline') {
     return {
@@ -101,23 +116,33 @@ export function deriveFeedView(input: FeedViewInput): FeedView {
       input.nextAttemptAt != null && input.nextAttemptAt > now
         ? `Trying again ${formatWait(input.nextAttemptAt - now)}.`
         : 'Trying again now.';
+    const answered = status != null && !UNREACHABLE_STATUSES.has(status);
     return {
-      state: 'reconnecting',
+      state: answered ? 'server_error' : 'reconnecting',
       tone: 'warn',
-      title: 'Cannot reach TCGTracker',
+      title: !answered
+        ? 'Cannot reach TCGTracker'
+        : status === 429
+          ? 'TCGTracker asked us to wait'
+          : 'TCGTracker could not load deals',
       detail: `${retry}${kept}`,
       scanning: false,
       showingAsOf: meta ? receivedAt : null,
     };
   }
-  if (!meta) {
+  if (!meta || connection === 'connecting') {
+    // Deals on screen before the server answers are from earlier (this device's
+    // copy, or the answer before the connection dropped): never a live scan.
     return {
       state: 'connecting',
       tone: 'neutral',
       title: 'Loading deals',
-      detail: null,
+      detail:
+        meta && shownAge
+          ? `Showing deals ${input.fromDevice ? 'saved on this device ' : ''}from ${shownAge}.`
+          : null,
       scanning: false,
-      showingAsOf: null,
+      showingAsOf: meta ? receivedAt : null,
     };
   }
 

@@ -5,7 +5,7 @@ import { formatCurrency, formatPercent } from '../../../utils/cardDisplay';
 import { cn } from '@/lib/utils';
 import type { Deal } from '../types';
 import { REVIEW_REASON_LABELS, RISK_FLAG_LABELS, isLiveAuction } from '../types';
-import { moneyView } from '../moneyView';
+import { formatCents, moneyView, underMarket } from '../moneyView';
 import { printLabel } from '../labels';
 import { qualifiedBecause } from '../qualified';
 import { PriceRuler } from './PriceRuler';
@@ -23,6 +23,33 @@ function formatTimeRemaining(hours: number | null): string | null {
   if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m left`;
   if (hours < 24) return `${Math.round(hours)}h left`;
   return `${Math.round(hours / 24)}d left`;
+}
+
+/**
+ * How far under the market estimate the delivered total shown beside it sits
+ * (tax included when the reader gave a rate). An auction's is at its current bid.
+ */
+export function SavingLine({ deal, className }: { deal: Deal; className?: string }) {
+  const under = underMarket(deal);
+  const atBid = deal.listingType === 'auction' ? ' at the current bid' : '';
+  if (under.cents <= 0) {
+    return (
+      <p className={cn('text-[13px] text-ink-secondary', className)}>
+        {under.cents === 0
+          ? `At the market estimate, delivered${atBid}`
+          : `${formatCents(-under.cents)} over the market estimate, delivered${atBid}`}
+      </p>
+    );
+  }
+  return (
+    <p className={cn('text-[13px] font-medium text-ink-primary', className)}>
+      <span aria-hidden className="mr-1 text-gain">
+        ▼
+      </span>
+      {formatCents(under.cents)} ({formatPercent(under.percent)}) under the market estimate
+      {atBid}
+    </p>
+  );
 }
 
 /** The seller's photo and the print it was matched to, side by side at card proportions. */
@@ -188,18 +215,13 @@ export function DealCard({
         </dl>
 
         <PriceRuler
-          ask={live ? deal.listingPrice : deal.allInCost}
+          ask={live ? deal.listingPrice : underMarket(deal).deliveredCents / 100}
           market={deal.marketValue}
-          askLabel={live ? 'Bid' : 'Ask'}
+          askLabel={deal.listingType === 'auction' ? 'Bid' : 'Ask'}
           showSaving={!live}
         />
 
-        {!live ? (
-          <p className="text-[13px] font-medium text-gain">
-            {formatCurrency(deal.discountAmount)} ({formatPercent(deal.discountPercent)}) under the
-            market estimate
-          </p>
-        ) : null}
+        {!live ? <SavingLine deal={deal} /> : null}
         {!live && money.exit?.net ? (
           <p className="text-[12.5px] text-ink-secondary">
             {money.exit.proceeds} back if resold at market, after fees: {money.exit.net}
@@ -235,7 +257,7 @@ export function DealCard({
           </p>
         ) : null}
         {reviewReasons.length ? (
-          <ul className="mt-1 text-[12.5px] text-warn">
+          <ul className="mt-1 border-l-2 border-warn pl-2 text-[12.5px] text-ink-primary">
             {reviewReasons.map((reason) => (
               <li key={reason}>{REVIEW_REASON_LABELS[reason]}</li>
             ))}
@@ -246,7 +268,7 @@ export function DealCard({
           <span
             className={cn(
               deal.matchConfidenceTier === 'low' || deal.matchConfidenceTier === 'unresolved'
-                ? 'text-warn'
+                ? 'font-medium text-ink-primary'
                 : undefined
             )}
           >
@@ -258,7 +280,7 @@ export function DealCard({
           {deal.liquidityLabel ? ` · ${deal.liquidityLabel}` : ''}
         </p>
         {visibleFlags.length ? (
-          <ul className="mt-1 flex flex-wrap gap-x-3 text-[12px] text-warn">
+          <ul className="mt-1 flex flex-wrap gap-x-3 border-l-2 border-warn pl-2 text-[12px] text-ink-primary">
             {visibleFlags.map((flag) => (
               <li key={flag}>{RISK_FLAG_LABELS[flag]}</li>
             ))}

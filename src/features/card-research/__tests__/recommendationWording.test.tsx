@@ -116,4 +116,27 @@ describe('InvestmentResearch', () => {
     expect(text).toMatch(/Evidence is concentrated/);
     expect(text).not.toMatch(/[a-z0-9]+_[a-z0-9]+_[a-z0-9_]+/i);
   });
+
+  it('reads the why in sentences; the raw signal inputs open on request', () => {
+    const { container } = render(
+      <InvestmentResearch
+        thesis={thesis()}
+        loading={false}
+        error={null}
+        headline={1876.17}
+        finishLabel="Holofoil"
+        disagrees={false}
+      />
+    );
+    const details = container.querySelector('details');
+    expect(details).toBeTruthy();
+    expect(details?.open).toBe(false);
+    expect(details?.querySelector('summary')?.textContent).toBe('The figures behind these signals');
+    // The metric line lives only inside the closed disclosure, not beside the sentence.
+    expect(details?.textContent).toMatch(/change30d: 0\.12/);
+    const signal = [...container.querySelectorAll('li')].find((li) =>
+      li.textContent?.includes('Prices rose.')
+    );
+    expect(signal?.textContent).not.toMatch(/change30d/);
+  });
 });

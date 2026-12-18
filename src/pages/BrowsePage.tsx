@@ -603,7 +603,7 @@ export function BrowsePage() {
                   key={t.key}
                   type="button"
                   onClick={() => update({ [t.key]: t.key === 'price' ? 'all' : '' })}
-                  className="inline-flex h-8 items-center gap-1 rounded-full bg-accent-muted px-3 text-[13px] text-accent hover:underline"
+                  className="inline-flex h-8 items-center gap-1 rounded-full bg-accent-muted px-3 text-[13px] text-accent hover:underline [@media(pointer:coarse)]:h-11"
                 >
                   <span className="sr-only">Remove filter: </span>
                   {t.label}
@@ -614,7 +614,7 @@ export function BrowsePage() {
                 <button
                   type="button"
                   onClick={resetFilters}
-                  className="h-8 px-2 text-[13px] text-ink-muted hover:text-ink-primary"
+                  className="h-8 px-2 text-[13px] text-ink-muted hover:text-ink-primary [@media(pointer:coarse)]:h-11"
                 >
                   Clear all
                 </button>

@@ -240,8 +240,31 @@ export function ImportDialog({
                         </dd>
                       </div>
                     ) : null}
+                    {plan.existingSales > 0 ? (
+                      <div>
+                        <dt className="text-meta text-ink-muted">Sales of lots already here</dt>
+                        <dd className="font-mono tabular-nums text-ink-primary">
+                          {plan.existingSales}
+                        </dd>
+                      </div>
+                    ) : null}
                   </dl>
                 )}
+                {!plan.fatal && plan.existingSalesNotRecorded > 0 ? (
+                  <p className="mt-2 text-[13px] text-ink-secondary">
+                    {plan.existingSalesNotRecorded === 1
+                      ? '1 of those sales is'
+                      : `${plan.existingSalesNotRecorded} of those sales are`}{' '}
+                    not in your vault’s record of that lot. The import leaves lots already in your
+                    vault as they are: record {plan.existingSalesNotRecorded === 1 ? 'it' : 'them'}{' '}
+                    with Sell in the ledger.
+                  </p>
+                ) : null}
+                {!plan.fatal && plan.errors.length === 0 && plan.ops.length === 0 ? (
+                  <p className="mt-2 text-[13px] text-ink-secondary">
+                    Nothing to import: every row is already in your vault or repeats an earlier row.
+                  </p>
+                ) : null}
                 <div className="mt-3 grid gap-1">
                   <label className="flex min-h-[44px] items-center gap-3 text-[14px] text-ink-primary">
                     <input

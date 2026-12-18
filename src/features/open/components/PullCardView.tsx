@@ -33,7 +33,7 @@ export const PullCardView: React.FC<PullCardViewProps> = ({
   if (hidden) {
     return (
       <div
-        className={cn('h-full w-full overflow-hidden rounded-xl shadow-card', className)}
+        className={cn('h-full w-full overflow-hidden rounded-md shadow-card', className)}
         aria-label="Card back"
       >
         <img

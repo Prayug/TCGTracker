@@ -7,7 +7,7 @@ import { env } from '../../config/env';
 import { runDb } from '../../utils/dbAsync';
 import { BinderService } from '../../services/binderService';
 import { createPlannerRouter } from '../routes';
-import { resetVocabularyCache } from '../catalog';
+import { loadCatalogRows, resetVocabularyCache } from '../catalog';
 import type { PlannedPocket, PlanResult } from '../types';
 
 /**
@@ -121,14 +121,18 @@ function independentSubtotals(pockets: PlannedPocket[]) {
 }
 
 async function interpretBrief() {
-  const res = await request(app)
-    .post('/api/binders/plan/interpret')
-    .send({ prompt: 'A $75 nine-pocket dark-blue page with a locked centre, no duplicates, use what I own first' });
+  const res = await request(app).post('/api/binders/plan/interpret').send({
+    prompt:
+      'A $75 nine-pocket dark-blue page with a locked centre, no duplicates, use what I own first',
+  });
   expect(res.status).toBe(200);
   return res.body.interpretation;
 }
 
-async function plan(constraints: unknown, extra: Record<string, unknown> = {}): Promise<PlanResult> {
+async function plan(
+  constraints: unknown,
+  extra: Record<string, unknown> = {}
+): Promise<PlanResult> {
   const res = await request(app)
     .post('/api/binders/plan')
     .set(auth)
@@ -185,7 +189,12 @@ describe('planner: the brief story', () => {
     const { pockets, subtotals } = result;
 
     expect(pockets).toHaveLength(9);
-    expect(pockets[4]).toMatchObject({ cardId: CENTRE, locked: true, kind: 'planned', costCents: 1850 });
+    expect(pockets[4]).toMatchObject({
+      cardId: CENTRE,
+      locked: true,
+      kind: 'planned',
+      costCents: 1850,
+    });
     const owned = pockets.filter((p) => p.kind === 'owned');
     expect(owned.map((p) => p.lotId).sort()).toEqual(['lot-a', 'lot-b', 'lot-c']);
     expect(owned.every((p) => p.costCents === 0)).toBe(true);
@@ -193,10 +202,14 @@ describe('planner: the brief story', () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).not.toContain(MISSING);
     expect(result.excluded).toEqual(
-      expect.arrayContaining([{ cardId: MISSING, name: 'Shadow Lugia', reason: 'No price on file' }])
+      expect.arrayContaining([
+        { cardId: MISSING, name: 'Shadow Lugia', reason: 'No price on file' },
+      ])
     );
     // Dark blue: every card is a Water or Darkness print; the fire cards never appear.
-    expect(pockets.every((p) => p.colours.includes('blue') || p.colours.includes('dark'))).toBe(true);
+    expect(pockets.every((p) => p.colours.includes('blue') || p.colours.includes('dark'))).toBe(
+      true
+    );
 
     // Every subtotal against the seeded prices.
     const expected = independentSubtotals(pockets);
@@ -228,7 +241,11 @@ describe('planner: the brief story', () => {
       .set(auth)
       .send({ name: 'Midnight tide', prompt: 'dark blue', plan: result });
     expect(saved.status).toBe(201);
-    expect(saved.body.verification).toMatchObject({ subtotalsMatch: true, pricesHeld: true, checkedPockets: 9 });
+    expect(saved.body.verification).toMatchObject({
+      subtotalsMatch: true,
+      pricesHeld: true,
+      checkedPockets: 9,
+    });
     expect(saved.body.plan.subtotals).toEqual(subtotals);
     expect(saved.body.plan.basis.cutoffDay).toBe('2026-12-18');
     expect(saved.body.binder.slots.length).toBeGreaterThanOrEqual(6);
@@ -256,19 +273,35 @@ describe('planner: the brief story', () => {
 
   it('refuses a save whose subtotals or prices do not match the pockets', async () => {
     const interpretation = await interpretBrief();
-    const result = await plan({ ...interpretation.constraints, pins: [{ pocket: 4, cardId: CENTRE, lotId: null }] });
+    const result = await plan({
+      ...interpretation.constraints,
+      pins: [{ pocket: 4, cardId: CENTRE, lotId: null }],
+    });
     const wrongTotal = await request(app)
       .post('/api/binders/plans')
       .set(auth)
-      .send({ name: 'x', plan: { ...result, subtotals: { ...result.subtotals, purchaseCents: result.subtotals.purchaseCents + 1 } } });
+      .send({
+        name: 'x',
+        plan: {
+          ...result,
+          subtotals: { ...result.subtotals, purchaseCents: result.subtotals.purchaseCents + 1 },
+        },
+      });
     expect(wrongTotal.status).toBe(409);
     expect(wrongTotal.body.code).toBe('subtotals_mismatch');
 
     const planned = result.pockets.findIndex((p) => p.kind === 'planned' && !p.locked);
     const pockets = result.pockets.map((p, i) =>
-      i === planned ? { ...p, priceCents: (p.priceCents as number) - 5, costCents: (p.costCents as number) - 5 } : p
+      i === planned
+        ? { ...p, priceCents: (p.priceCents as number) - 5, costCents: (p.costCents as number) - 5 }
+        : p
     );
-    const subtotals = { ...result.subtotals, purchaseCents: result.subtotals.purchaseCents - 5, pageValueCents: result.subtotals.pageValueCents - 5, remainingCents: (result.subtotals.remainingCents as number) + 5 };
+    const subtotals = {
+      ...result.subtotals,
+      purchaseCents: result.subtotals.purchaseCents - 5,
+      pageValueCents: result.subtotals.pageValueCents - 5,
+      remainingCents: (result.subtotals.remainingCents as number) + 5,
+    };
     const wrongPrice = await request(app)
       .post('/api/binders/plans')
       .set(auth)
@@ -279,7 +312,10 @@ describe('planner: the brief story', () => {
 
   it('explains a budget that cannot fill the page and computes the minimum budget', async () => {
     const interpretation = await interpretBrief();
-    const base = { ...interpretation.constraints, pins: [{ pocket: 4, cardId: CENTRE, lotId: null }] };
+    const base = {
+      ...interpretation.constraints,
+      pins: [{ pocket: 4, cardId: CENTRE, lotId: null }],
+    };
     const tight = await plan({ ...base, budgetCents: 2700 });
     expect(tight.explanation.feasible).toBe(false);
     expect(tight.explanation.binding).toBe('budget');
@@ -299,7 +335,11 @@ describe('planner: the brief story', () => {
 
   it('keeps unpriced cards outside the budget only when allowed, and never exceeds it', async () => {
     const interpretation = await interpretBrief();
-    const base = { ...interpretation.constraints, pins: [{ pocket: 4, cardId: CENTRE, lotId: null }], budgetCents: 1850 };
+    const base = {
+      ...interpretation.constraints,
+      pins: [{ pocket: 4, cardId: CENTRE, lotId: null }],
+      budgetCents: 1850,
+    };
     const excluded = await plan(base);
     expect(excluded.pockets.map((p) => p.cardId)).not.toContain(MISSING);
     const allowed = await plan({ ...base, missingPrice: 'allow_unbudgeted' });
@@ -312,7 +352,10 @@ describe('planner: the brief story', () => {
 
   it('gives alternates, a cheaper page and a reroll that keeps locked pockets', async () => {
     const interpretation = await interpretBrief();
-    const constraints = { ...interpretation.constraints, pins: [{ pocket: 4, cardId: CENTRE, lotId: null }] };
+    const constraints = {
+      ...interpretation.constraints,
+      pins: [{ pocket: 4, cardId: CENTRE, lotId: null }],
+    };
     const res = await request(app)
       .post('/api/binders/plan')
       .set(auth)
@@ -330,11 +373,15 @@ describe('planner: the brief story', () => {
       .post('/api/binders/plan')
       .set(auth)
       .send({ constraints, mode: 'cheaper' });
-    expect(cheaper.body.plan.subtotals.purchaseCents).toBeLessThanOrEqual(best.subtotals.purchaseCents);
+    expect(cheaper.body.plan.subtotals.purchaseCents).toBeLessThanOrEqual(
+      best.subtotals.purchaseCents
+    );
     expect(cheaper.body.comparison.savingsCents).toBe(
       best.subtotals.purchaseCents - cheaper.body.plan.subtotals.purchaseCents
     );
-    const avoid = best.pockets.filter((p) => p.kind === 'planned' && !p.locked).map((p) => p.cardId);
+    const avoid = best.pockets
+      .filter((p) => p.kind === 'planned' && !p.locked)
+      .map((p) => p.cardId);
     const rerolled = await request(app)
       .post('/api/binders/plan')
       .set(auth)
@@ -347,10 +394,48 @@ describe('planner: the brief story', () => {
     const interpretation = await interpretBrief();
     const res = await request(app)
       .post('/api/binders/plan')
-      .send({ constraints: interpretation.constraints, owned: [{ lotId: 'guest-1', cardId: id(13), quantity: 1 }] });
+      .send({
+        constraints: interpretation.constraints,
+        owned: [{ lotId: 'guest-1', cardId: id(13), quantity: 1 }],
+      });
     expect(res.status).toBe(200);
     const owned = (res.body.plan as PlanResult).pockets.filter((p) => p.kind === 'owned');
     expect(owned.map((p) => p.lotId)).toEqual(['guest-1']);
     expect(userId).toBeGreaterThan(0);
+  });
+});
+
+describe('planner: One Piece crews from the catalog sub-types', () => {
+  it('learns crews for the reader and filters the catalog on them', async () => {
+    const db = getDb();
+    const rows: Array<[string, string, string]> = [
+      ['opt-1', 'Monkey.D.Luffy', 'Straw Hat Crew'],
+      ['opt-2', 'Roronoa Zoro', 'Supernovas/Straw Hat Crew'],
+      ['opt-3', 'Marco', 'Whitebeard Pirates'],
+    ];
+    for (const [catalogId, cardName, subTypes] of rows) {
+      await runDb(
+        db,
+        `INSERT INTO onepiece_catalog (catalogId, cardSetId, cardImageId, cardName, setId, setName,
+           rarity, cardColor, subTypes) VALUES (?, ?, ?, ?, 'opt', 'Test Tide', 'SR', 'Red', ?)`,
+        [catalogId, catalogId.toUpperCase(), catalogId, cardName, subTypes]
+      );
+    }
+    resetVocabularyCache();
+    const res = await request(app)
+      .post('/api/binders/plan/interpret')
+      .send({ prompt: 'A one piece page of straw hats in red' });
+    expect(res.status).toBe(200);
+    expect(res.body.interpretation.constraints).toMatchObject({
+      game: 'onepiece',
+      crews: ['Straw Hat Crew'],
+      palette: ['red'],
+    });
+    const found = await loadCatalogRows(db, res.body.interpretation.constraints, []);
+    expect(found.map((c) => c.cardId).sort()).toEqual(['opt-1', 'opt-2']);
+    expect(found.find((c) => c.cardId === 'opt-2')?.crews).toEqual([
+      'Supernovas',
+      'Straw Hat Crew',
+    ]);
   });
 });

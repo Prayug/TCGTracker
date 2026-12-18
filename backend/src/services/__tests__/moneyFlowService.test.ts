@@ -57,7 +57,16 @@ describe('moneyFlowService aggregation', () => {
     expect(flow.rotationInto).toEqual([]);
     expect(flow.rotationOut).toEqual([]);
     expect(flow.summary.trackedCount).toBe(0);
-    expect(flow.breadthBuckets).toHaveLength(6);
+    expect(flow.breadthBuckets.map((b) => b.key)).toEqual([
+      'lt_n10',
+      'n10_n5',
+      'n5_0',
+      'flat',
+      '0_5',
+      '5_10',
+      'gt_10',
+    ]);
+    expect(flow.breadthBuckets.every((b) => b.count === 0)).toBe(true);
     expect(flow.topGainers).toEqual([]);
     expect(flow.topLosers).toEqual([]);
     expect(flow.mostActive).toEqual([]);

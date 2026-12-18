@@ -19,6 +19,15 @@ export interface ParserVocabulary {
   sets: Array<{ id: string; name: string; game: 'pokemon' | 'onepiece' }>;
   /** Character names as the catalog spells them (without suffixes). */
   characters: Array<{ name: string; game: 'pokemon' | 'onepiece' }>;
+  /** One Piece crews and factions as the catalog's sub-types spell them. */
+  crews?: string[];
+}
+
+/** "Straw Hat Crew" answers to "straw hat crew", "straw hats" and "straw hat". */
+function crewKeys(crew: string): string[] {
+  const full = crew.toLowerCase();
+  const short = full.replace(/\s+(crew|pirates|army|navy)$/, '');
+  return short !== full && short.length >= 4 ? [full, short] : [full];
 }
 
 const POKEMON_TYPES: Record<string, string> = {
@@ -63,7 +72,11 @@ const PALETTE_PHRASES: Array<[RegExp, PaletteColour[], string]> = [
 
 const TREATMENT_PHRASES: Array<[RegExp, Treatment, string]> = [
   [/\bfull[ ]?arts?\b/, 'full_art', 'Full art'],
-  [/\b(alt(ernate)?[ ]?arts?|illustration rares?|special (art|illustration)s?)\b/, 'alt_art', 'Alternate art'],
+  [
+    /\b(alt(ernate)?[ ]?arts?|illustration rares?|special (art|illustration)s?)\b/,
+    'alt_art',
+    'Alternate art',
+  ],
   [/\b(secret rares?|secrets?|hyper rares?|gold cards?)\b/, 'secret', 'Secret rare'],
   [/\brainbows?\b/, 'rainbow', 'Rainbow'],
   [/\b(parallels?|manga)\b/, 'parallel', 'Parallel art'],
@@ -117,13 +130,17 @@ export function parsePrompt(
     palette: [],
     types: [],
     characters: [],
+    crews: [],
     sets: [],
     excludeSets: [],
     treatments: [],
     bans: [],
     pins: [],
   };
-  let text = ` ${prompt.toLowerCase().replace(/[‐-―-]/g, ' ').replace(/\s+/g, ' ')} `;
+  let text = ` ${prompt
+    .toLowerCase()
+    .replace(/[‐-―-]/g, ' ')
+    .replace(/\s+/g, ' ')} `;
   const consume = (phrase: string) => {
     text = text.replace(phrase, ' ');
   };
@@ -135,11 +152,18 @@ export function parsePrompt(
   // Game.
   const onePieceCue =
     /\b(one piece|optcg|op ?\d{2}|st ?\d{2}|eb ?\d{2}|straw hats?|don!!|nakama)\b/.exec(text);
-  const pokemonCue = /\b(pok[eé]mon|vmax|vstar|gx|swsh\d*|sv\d+a?|base set|trainer gallery)\b/.exec(text);
+  const pokemonCue = /\b(pok[eé]mon|vmax|vstar|gx|swsh\d*|sv\d+a?|base set|trainer gallery)\b/.exec(
+    text
+  );
   let game: 'pokemon' | 'onepiece' = hints.game ?? 'pokemon';
   if (onePieceCue && !pokemonCue) {
     game = 'onepiece';
-    items.push({ field: 'game', phrase: onePieceCue[0].trim(), value: 'onepiece', label: 'One Piece' });
+    items.push({
+      field: 'game',
+      phrase: onePieceCue[0].trim(),
+      value: 'onepiece',
+      label: 'One Piece',
+    });
   } else if (pokemonCue) {
     game = 'pokemon';
     items.push({ field: 'game', phrase: pokemonCue[0].trim(), value: 'pokemon', label: 'Pokémon' });
@@ -151,11 +175,17 @@ export function parsePrompt(
     );
     if (opCharacter && !hints.game) {
       game = 'onepiece';
-      items.push({ field: 'game', phrase: opCharacter.name, value: 'onepiece', label: 'One Piece' });
+      items.push({
+        field: 'game',
+        phrase: opCharacter.name,
+        value: 'onepiece',
+        label: 'One Piece',
+      });
     }
   }
   constraints.game = game;
-  if (onePieceCue && game === 'onepiece' && /\bone piece\b/.test(onePieceCue[0])) consume(onePieceCue[0]);
+  if (onePieceCue && game === 'onepiece' && /\bone piece\b/.test(onePieceCue[0]))
+    consume(onePieceCue[0]);
   if (pokemonCue && game === 'pokemon' && /pok/.test(pokemonCue[0])) consume(pokemonCue[0]);
 
   // Language.
@@ -184,7 +214,8 @@ export function parsePrompt(
 
   // Pockets.
   const pocketMatch =
-    /\b(\d{1,2}|four|nine|twelve)[ ]?pockets?\b/.exec(text) ?? /\b([234])\s?[x×]\s?([234])\b/.exec(text);
+    /\b(\d{1,2}|four|nine|twelve)[ ]?pockets?\b/.exec(text) ??
+    /\b([234])\s?[x×]\s?([234])\b/.exec(text);
   let pockets = hints.pockets ?? 9;
   if (pocketMatch) {
     const n = pocketMatch[2]
@@ -212,7 +243,8 @@ export function parsePrompt(
 
   // Types ("water types", "fire-type"): hard filter, Pokémon only.
   if (game === 'pokemon') {
-    const typeRe = /\b(water|fire|grass|lightning|electric|psychic|fighting|darkness|dark|metal|steel|fairy|dragon|colou?rless|normal)[ ]?(?:types?|pok[eé]mon)\b/g;
+    const typeRe =
+      /\b(water|fire|grass|lightning|electric|psychic|fighting|darkness|dark|metal|steel|fairy|dragon|colou?rless|normal)[ ]?(?:types?|pok[eé]mon)\b/g;
     let m: RegExpExecArray | null;
     const found: Array<[string, string]> = [];
     while ((m = typeRe.exec(text))) found.push([m[0], POKEMON_TYPES[m[1]]]);
@@ -223,16 +255,28 @@ export function parsePrompt(
   }
 
   // Ownership, duplicates, missing prices, order.
-  const ownedOnly = /\b(only (?:cards )?(?:i own|i have|from my (?:collection|vault))|just my cards|owned only)\b/.exec(text);
-  const ownedFirst = /\b((?:use|using) (?:what|cards?|the cards?) i (?:own|have)(?: first)?|owned (?:cards )?first|from my (?:collection|vault) first|my cards first)\b/.exec(text);
-  const ignoreOwned = /\b(ignore (?:my )?(?:collection|vault)|buy everything|all new cards)\b/.exec(text);
+  const ownedOnly =
+    /\b(only (?:cards )?(?:i own|i have|from my (?:collection|vault))|just my cards|owned only)\b/.exec(
+      text
+    );
+  const ownedFirst =
+    /\b((?:use|using) (?:what|cards?|the cards?) i (?:own|have)(?: first)?|owned (?:cards )?first|from my (?:collection|vault) first|my cards first)\b/.exec(
+      text
+    );
+  const ignoreOwned = /\b(ignore (?:my )?(?:collection|vault)|buy everything|all new cards)\b/.exec(
+    text
+  );
   if (ownedOnly) note('ownership', ownedOnly[0], 'owned_only', 'Only cards I own');
   else if (ignoreOwned) note('ownership', ignoreOwned[0], 'ignore', 'Ignore my collection');
   else if (ownedFirst) note('ownership', ownedFirst[0], 'owned_first', 'Use what I own first');
   constraints.ownership = ownedOnly ? 'owned_only' : ignoreOwned ? 'ignore' : 'owned_first';
 
-  const distinct = /\b(one of each (?:pok[eé]mon|character)|no repeated (?:pok[eé]mon|characters?)|different (?:pok[eé]mon|characters)|distinct characters|no duplicate (?:pok[eé]mon|characters?))\b/.exec(text);
-  const noDupes = /\b(no duplicates?|no repeats?|no doubles|without duplicates|all different)\b/.exec(text);
+  const distinct =
+    /\b(one of each (?:pok[eé]mon|character)|no repeated (?:pok[eé]mon|characters?)|different (?:pok[eé]mon|characters)|distinct characters|no duplicate (?:pok[eé]mon|characters?))\b/.exec(
+      text
+    );
+  const noDupes =
+    /\b(no duplicates?|no repeats?|no doubles|without duplicates|all different)\b/.exec(text);
   if (distinct) {
     constraints.duplicates = 'distinct_characters';
     note('duplicates', distinct[0], 'distinct_characters', 'Each character once');
@@ -240,13 +284,23 @@ export function parsePrompt(
     note('duplicates', noDupes[0], 'none', 'No duplicate prints');
   }
 
-  const allowUnpriced = /\b((?:include|allow) (?:cards with no price|unpriced(?: cards)?))\b/.exec(text);
+  const allowUnpriced = /\b((?:include|allow) (?:cards with no price|unpriced(?: cards)?))\b/.exec(
+    text
+  );
   if (allowUnpriced) {
     constraints.missingPrice = 'allow_unbudgeted';
-    note('missingPrice', allowUnpriced[0], 'allow_unbudgeted', 'Allow unpriced cards, outside the budget');
+    note(
+      'missingPrice',
+      allowUnpriced[0],
+      'allow_unbudgeted',
+      'Allow unpriced cards, outside the budget'
+    );
   }
 
-  const orderNumber = /\b((?:in )?(?:set |card )?number order|by (?:set |card )?number|numerical(?:ly)?)\b/.exec(text);
+  const orderNumber =
+    /\b((?:in )?(?:set |card )?number order|by (?:set |card )?number|numerical(?:ly)?)\b/.exec(
+      text
+    );
   const orderLow = /\b(cheapest first|low to high)\b/.exec(text);
   const orderHigh = /\b(most expensive first|high to low|priciest first)\b/.exec(text);
   if (orderNumber) {
@@ -262,11 +316,19 @@ export function parsePrompt(
 
   // Locks: "a locked centre", "X in the centre".
   const openLocks: number[] = [];
-  const lockRe = /\b(locked (?:centre|center|middle)|(?:centre|center|middle) locked|lock(?:ed)? the (?:centre|center|middle))\b/.exec(text);
+  const lockRe =
+    /\b(locked (?:centre|center|middle)|(?:centre|center|middle) locked|lock(?:ed)? the (?:centre|center|middle))\b/.exec(
+      text
+    );
   if (lockRe) {
     const centre = centrePocket(pockets);
     if (centre != null) openLocks.push(centre);
-    note('pins', lockRe[0], 'centre', centre != null ? 'Locked centre pocket' : 'Locked centre (this layout has no centre)');
+    note(
+      'pins',
+      lockRe[0],
+      'centre',
+      centre != null ? 'Locked centre pocket' : 'Locked centre (this layout has no centre)'
+    );
   }
 
   // Treatments.
@@ -283,22 +345,44 @@ export function parsePrompt(
   for (const [re, colours, label] of PALETTE_PHRASES) {
     const m = re.exec(text);
     if (!m) continue;
-    for (const colour of colours) if (!constraints.palette.includes(colour)) constraints.palette.push(colour);
+    for (const colour of colours)
+      if (!constraints.palette.includes(colour)) constraints.palette.push(colour);
     note('palette', m[0], colours.join(','), label);
   }
   constraints.palette = constraints.palette.slice(0, 6);
 
   // Sets by id or name.
   for (const set of vocabulary.sets.filter((s) => s.game === game)) {
-    const names = [set.name.toLowerCase(), set.id.toLowerCase(), set.id.toLowerCase().replace(/-/g, ' ')];
+    const names = [
+      set.name.toLowerCase(),
+      set.id.toLowerCase(),
+      set.id.toLowerCase().replace(/-/g, ' '),
+    ];
     for (const name of names) {
       if (name.length < 3) continue;
       const re = new RegExp(`\\b${escapeRegex(name)}\\b`);
       const m = re.exec(text);
       if (m) {
-        if (!constraints.sets.includes(set.id) && constraints.sets.length < 12) constraints.sets.push(set.id);
+        if (!constraints.sets.includes(set.id) && constraints.sets.length < 12)
+          constraints.sets.push(set.id);
         note('sets', m[0], set.id, set.name);
         break;
+      }
+    }
+  }
+
+  // One Piece crews ("Straw Hat crew", "Whitebeard Pirates"), longest first.
+  if (game === 'onepiece') {
+    const crews = [...(vocabulary.crews ?? [])].sort((a, b) => b.length - a.length);
+    for (const crew of crews) {
+      if (constraints.crews.length >= 6) break;
+      for (const k of crewKeys(crew)) {
+        const m = new RegExp(`\\b${escapeRegex(k)}s?\\b`).exec(text);
+        if (m) {
+          if (!constraints.crews.includes(crew)) constraints.crews.push(crew);
+          note('crews', m[0], crew, crew);
+          break;
+        }
       }
     }
   }
@@ -322,7 +406,8 @@ export function parsePrompt(
     for (const k of characterKeys(character.name)) {
       const m = new RegExp(`\\b${escapeRegex(k)}s?\\b`).exec(text);
       if (m) {
-        if (!constraints.characters.includes(character.name)) constraints.characters.push(character.name);
+        if (!constraints.characters.includes(character.name))
+          constraints.characters.push(character.name);
         note('characters', m[0], character.name, character.name);
         break;
       }

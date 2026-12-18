@@ -202,21 +202,12 @@ export interface MoveScale {
   highPct: number;
 }
 
-export const HIGH_PERCENT = 10;
-const MIN_LARGE_CENTS = 1000;
-
 /**
- * Large in dollars means among the tenth of moves with the biggest dollar size
- * in the whole read (never under $10), so one scale applies to every scope.
+ * One fixed rule for every view and window, so a label means the same thing on
+ * a big read and a small one: $25 or more is large in dollars, 10% or more
+ * either way is a high percent.
  */
-export function moveScaleOf(rows: MoneyFlowMember[]): MoveScale {
-  const sizes = rows
-    .map((r) => Math.abs(r.moveCents))
-    .filter((v) => v > 0)
-    .sort((a, b) => b - a);
-  const index = Math.max(0, Math.ceil(sizes.length * 0.1) - 1);
-  return { largeCents: Math.max(MIN_LARGE_CENTS, sizes[index] ?? 0), highPct: HIGH_PERCENT };
-}
+export const MOVE_SCALE: MoveScale = { largeCents: 2500, highPct: 10 };
 
 export type MoveSize = 'both' | 'dollars' | 'percent' | 'small';
 
@@ -406,9 +397,13 @@ export function isPartial(exclusions: Exclusions): boolean {
 
 /* ---------------------------------------------------------------- money */
 
-export function formatCents(value: number, opts: { signed?: boolean } = {}): string {
+export function formatCents(
+  value: number,
+  opts: { signed?: boolean; exact?: boolean } = {}
+): string {
   const abs = Math.abs(value);
-  const whole = abs >= 100_000;
+  // Whole dollars from $1,000 up keep lists readable; `exact` always shows the cents.
+  const whole = !opts.exact && abs >= 100_000;
   const text = (abs / 100).toLocaleString('en-US', {
     minimumFractionDigits: whole ? 0 : 2,
     maximumFractionDigits: whole ? 0 : 2,
@@ -532,7 +527,7 @@ export function overviewNotice(input: NoticeInput): OverviewNotice | null {
     return {
       kind: 'refreshing',
       title: `Updating. Figures below were computed ${shortMoment(market.computedAt)}`,
-      detail: `They cover prices to ${shortDay(asOf)}; the page swaps in the new read when it is ready.`,
+      detail: `They cover prices to ${shortDay(asOf)}. A newer read is being built and replaces them when it is ready.`,
     };
   }
   if (market?.status === 'stale') {

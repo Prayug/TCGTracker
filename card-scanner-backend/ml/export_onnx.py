@@ -91,14 +91,16 @@ def export_calibration(models_dir: Path, maes: dict[str, float | None]) -> None:
     A calibration curve can only be fitted on real held-out labels. Until
     ml/eval_report.py has such data, the file says so and the runtime ignores
     it (model_inference.load_calibration only accepts status "fitted" with
-    fittedOn "held-out").
+    fittedOn "validation"). `maes` is accepted for the callers and deliberately
+    not written: an error on synthetic crops that overlap training is not an
+    accuracy figure and must not ship beside the models.
     """
+    del maes
     data = {
         "status": "unfitted",
         "fittedOn": None,
         "reason": "No real held-out labelled cards. Scores from the ONNX models are uncalibrated.",
         "bins": [],
-        "trainingValidationMae": {k: v for k, v in maes.items() if v is not None},
     }
     path = models_dir / "calibration.json"
     path.write_text(json.dumps(data, indent=2) + "\n")

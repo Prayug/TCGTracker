@@ -216,6 +216,16 @@ def test_the_language_read_picks_the_print_in_that_language(pokemon):
     assert english_set_japanese_card["status"] == "unknown"
 
 
+def test_a_photo_with_nothing_readable_and_no_artwork_index_asks_for_typing(pokemon):
+    # Regression: the answer said nothing in the index was supported, as if the
+    # card had been read and was missing, when nothing could be read at all.
+    result = identify(pokemon, "pokemon", build_read({}, None, "pokemon", "f" * 32), image_sig="f" * 32)
+    assert result["status"] == "unknown"
+    assert result["candidates"] == []
+    assert "Type the name or the number" in result["reason"]
+    assert "no artwork" in result["reason"]
+
+
 def test_nothing_read_is_unknown_with_a_next_step(pokemon):
     result = identify(pokemon, "pokemon", build_read({}, None, "pokemon", None))
     assert result["status"] == "unknown"

@@ -151,6 +151,8 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
     for (const vc of cards) m.set(setKey(vc), vc.card.set?.name || 'Unknown set');
     return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   }, [cards]);
+  // Cards whose set was never recorded are not "1 set".
+  const knownSets = setOptions.filter(([k]) => k !== 'unknown').length;
   const openHolding = cards.find((c) => c.id === openId) ?? null;
   const filtersActive = Boolean(
     filter.q || filter.set || filter.condition || filter.missingCost || filter.era
@@ -277,7 +279,7 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
     <div className="space-y-6">
       <PageHeader
         title="Vault"
-        meta={`${summary.uniqueCards} card${summary.uniqueCards === 1 ? '' : 's'} · ${summary.copies} cop${summary.copies === 1 ? 'y' : 'ies'} · ${setOptions.length} set${setOptions.length === 1 ? '' : 's'}`}
+        meta={`${summary.uniqueCards} card${summary.uniqueCards === 1 ? '' : 's'} · ${summary.copies} cop${summary.copies === 1 ? 'y' : 'ies'} · ${knownSets === 0 ? 'set not recorded' : `${knownSets} set${knownSets === 1 ? '' : 's'}`}`}
         actions={
           <>
             <Link to="/browse" className="btn-primary">

@@ -103,7 +103,8 @@ export function MissingPanel({
     [slots, lots, summary.scope]
   );
 
-  const startBinder = async (statuses: SlotStatus[] = orderedStatuses, what = label) => {
+  /** A binder of the whole scope, or of one part of it (`part` names which). */
+  const startBinder = async (statuses: SlotStatus[] = orderedStatuses, part?: string) => {
     if (!user) {
       openAuthModal();
       return;
@@ -111,9 +112,9 @@ export function MissingPanel({
     setSavingBinder(true);
     try {
       const binder = await binderService.createBinder(
-        binderDraftForScope({ setName, game, summary, statuses, viewBySlot })
+        binderDraftForScope({ setName, game, summary, statuses, viewBySlot, part })
       );
-      showToast(`Binder created with ${statuses.length} pockets (${what})`, 'success');
+      showToast(`Binder created with ${statuses.length} pockets (${part ?? label})`, 'success');
       navigate(`/binders?b=${binder.id}`);
     } catch (e) {
       showToast((e as Error).message || 'The binder was not saved', 'error');
@@ -253,28 +254,27 @@ export function MissingPanel({
               viewBySlot={viewBySlot}
               onShowSlots={onShowSlots}
             />
-            <CompletionValuePanel summary={summary} scopeText={label} />
-          </div>
-
-          <div className="mt-6">
-            <BudgetPlanPanel
-              summary={summary}
-              scopeText={label}
-              setId={setId}
-              game={game}
-              viewBySlot={viewBySlot}
-              wished={wished}
-              onShowSlots={onShowSlots}
-              onWant={(keys, count) => {
-                onWantAll(keys);
-                showToast(
-                  `${keys.length} of the ${count} planned ${count === 1 ? 'print' : 'prints'} marked as wanted (${label})`,
-                  'success'
-                );
-              }}
-              onBinder={(statuses, what) => void startBinder(statuses, what)}
-              savingBinder={savingBinder}
-            />
+            <div className="space-y-6">
+              <CompletionValuePanel summary={summary} scopeText={label} />
+              <BudgetPlanPanel
+                summary={summary}
+                scopeText={label}
+                setId={setId}
+                game={game}
+                viewBySlot={viewBySlot}
+                wished={wished}
+                onShowSlots={onShowSlots}
+                onWant={(keys, count) => {
+                  onWantAll(keys);
+                  showToast(
+                    `${keys.length} of the ${count} planned ${count === 1 ? 'print' : 'prints'} marked as wanted (${label})`,
+                    'success'
+                  );
+                }}
+                onBinder={(statuses, what) => void startBinder(statuses, what)}
+                savingBinder={savingBinder}
+              />
+            </div>
           </div>
         </>
       ) : null}

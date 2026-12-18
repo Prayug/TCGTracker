@@ -126,6 +126,7 @@ export interface SharedAlbum {
   pockets: {
     index: number;
     kind: PocketKind;
+    mirror: boolean;
     cardId: string;
     cardName: string | null;
     cardNumber: string | null;

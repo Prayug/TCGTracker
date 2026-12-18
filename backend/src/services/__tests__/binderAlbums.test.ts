@@ -92,11 +92,11 @@ async function addLot(
 }
 
 async function sell(db: sqlite3.Database, userId: number, lotId: string, quantity: number) {
-  await runDb(db, 'UPDATE vault_lots SET quantity = quantity - ? WHERE user_id = ? AND lot_id = ?', [
-    quantity,
-    userId,
-    lotId,
-  ]);
+  await runDb(
+    db,
+    'UPDATE vault_lots SET quantity = quantity - ? WHERE user_id = ? AND lot_id = ?',
+    [quantity, userId, lotId]
+  );
   await runDb(
     db,
     `INSERT INTO vault_lot_sales (user_id, lot_id, sale_id, quantity, unit_price_cents, sold_at, version, created_at)
@@ -226,7 +226,11 @@ describe('albums on the database', () => {
 
   const start = async () => {
     await migrateBinders(db);
-    service = new BinderService(db, () => new Date('2026-12-18T12:00:00.000Z'), () => 'tok_'.padEnd(24, 'x'));
+    service = new BinderService(
+      db,
+      () => new Date('2026-12-18T12:00:00.000Z'),
+      () => 'tok_'.padEnd(24, 'x')
+    );
   };
 
   it('reads existing 3x3 binders after the migration, including plans saved past pocket 9', async () => {
@@ -272,10 +276,24 @@ describe('albums on the database', () => {
   it('assigns one physical copy to at most one physical pocket, unless mirrored', async () => {
     await start();
     await addLot(db, user.id, 'lot-umbreon', 'swsh7-215', 1);
-    const a = await service.createAlbum(user.id, { name: 'A', game: 'pokemon', layout: '3x3', pages: 1 });
-    const b = await service.createAlbum(user.id, { name: 'B', game: 'pokemon', layout: '2x2', pages: 1 });
+    const a = await service.createAlbum(user.id, {
+      name: 'A',
+      game: 'pokemon',
+      layout: '3x3',
+      pages: 1,
+    });
+    const b = await service.createAlbum(user.id, {
+      name: 'B',
+      game: 'pokemon',
+      layout: '2x2',
+      pages: 1,
+    });
     const filled = await service.fillPocket(user.id, a.id, { index: 4, lotId: 'lot-umbreon' });
-    expect(filled.slots[0]).toMatchObject({ kind: 'owned', vaultLotId: 'lot-umbreon', copyIndex: 0 });
+    expect(filled.slots[0]).toMatchObject({
+      kind: 'owned',
+      vaultLotId: 'lot-umbreon',
+      copyIndex: 0,
+    });
     // Refilling the same pocket with the same copy is a no-op, not a second placement.
     await service.fillPocket(user.id, a.id, { index: 4, lotId: 'lot-umbreon' });
 
@@ -283,7 +301,9 @@ describe('albums on the database', () => {
     await expect(refused).rejects.toMatchObject({
       status: 409,
       code: 'copy_in_use',
-      details: { placedAt: [expect.objectContaining({ binderId: a.id, index: 4, page: 1, pocket: 5 })] },
+      details: {
+        placedAt: [expect.objectContaining({ binderId: a.id, index: 4, page: 1, pocket: 5 })],
+      },
     });
 
     const mirrored = await service.fillPocket(user.id, b.id, {
@@ -310,9 +330,19 @@ describe('albums on the database', () => {
   it('lets a lot of three fill three pockets and refuses a fourth', async () => {
     await start();
     await addLot(db, user.id, 'lot-3', 'base1-4', 3);
-    const a = await service.createAlbum(user.id, { name: 'A', game: 'pokemon', layout: '2x2', pages: 1 });
-    for (const index of [0, 1, 2]) await service.fillPocket(user.id, a.id, { index, lotId: 'lot-3' });
-    await expectAlbumError(service.fillPocket(user.id, a.id, { index: 3, lotId: 'lot-3' }), 409, 'copy_in_use');
+    const a = await service.createAlbum(user.id, {
+      name: 'A',
+      game: 'pokemon',
+      layout: '2x2',
+      pages: 1,
+    });
+    for (const index of [0, 1, 2])
+      await service.fillPocket(user.id, a.id, { index, lotId: 'lot-3' });
+    await expectAlbumError(
+      service.fillPocket(user.id, a.id, { index: 3, lotId: 'lot-3' }),
+      409,
+      'copy_in_use'
+    );
     await expectAlbumError(
       service.fillPocket(user.id, a.id, { index: 3, lotId: 'missing' }),
       404,
@@ -323,7 +353,12 @@ describe('albums on the database', () => {
   it('leaves an intentional vacancy when a copy is sold, and never re-counts it', async () => {
     await start();
     await addLot(db, user.id, 'lot-2', 'swsh7-95', 2);
-    const a = await service.createAlbum(user.id, { name: 'A', game: 'pokemon', layout: '3x3', pages: 1 });
+    const a = await service.createAlbum(user.id, {
+      name: 'A',
+      game: 'pokemon',
+      layout: '3x3',
+      pages: 1,
+    });
     await service.fillPocket(user.id, a.id, { index: 0, lotId: 'lot-2' });
     await service.fillPocket(user.id, a.id, { index: 1, lotId: 'lot-2' });
     await service.fillPocket(user.id, a.id, { index: 2, lotId: 'lot-2', mirror: true });
@@ -358,7 +393,12 @@ describe('albums on the database', () => {
 
   it('detects a stale tab and returns the album as it now is', async () => {
     await start();
-    const a = await service.createAlbum(user.id, { name: 'A', game: 'pokemon', layout: '3x3', pages: 1 });
+    const a = await service.createAlbum(user.id, {
+      name: 'A',
+      game: 'pokemon',
+      layout: '3x3',
+      pages: 1,
+    });
     let album = await service.planPocket(a.id, user.id, a.version, { index: 0, cardId: 'x' });
     album = await service.planPocket(a.id, user.id, album.version, { index: 1, cardId: 'y' });
     const v = album.version;
@@ -391,7 +431,12 @@ describe('albums on the database', () => {
 
   it('applies a layout change only with a resolution when a locked spot disappears', async () => {
     await start();
-    const a = await service.createAlbum(user.id, { name: 'A', game: 'pokemon', layout: '3x3', pages: 1 });
+    const a = await service.createAlbum(user.id, {
+      name: 'A',
+      game: 'pokemon',
+      layout: '3x3',
+      pages: 1,
+    });
     let album = a;
     for (const [index, cardId] of [
       [0, 'a'],
@@ -423,9 +468,52 @@ describe('albums on the database', () => {
     expect(applied.binder.pages).toBeGreaterThanOrEqual(3);
   });
 
+  it('takes a cover only from the art of a card in the album, and never drops pages that hold cards', async () => {
+    await start();
+    const a = await service.createAlbum(user.id, {
+      name: 'A',
+      game: 'pokemon',
+      layout: '2x2',
+      pages: 3,
+    });
+    const planned = await service.planPocket(a.id, user.id, a.version, {
+      index: 5,
+      cardId: 'swsh7-215',
+      cardSnapshot: JSON.stringify({
+        cardId: 'swsh7-215',
+        cardName: 'Umbreon VMAX',
+        imageLarge: 'u.png',
+      }),
+    });
+    await expectAlbumError(
+      service.updateAlbum(a.id, user.id, { cover: { kind: 'art', cardId: 'not-here' } }),
+      422,
+      'cover_not_in_album'
+    );
+    const covered = await service.updateAlbum(a.id, user.id, {
+      expectedVersion: planned.version,
+      cover: { kind: 'art', cardId: 'swsh7-215' },
+    });
+    expect(covered.cover).toEqual({
+      kind: 'art',
+      cardId: 'swsh7-215',
+      cardName: 'Umbreon VMAX',
+      image: 'u.png',
+    });
+    await expectAlbumError(service.updateAlbum(a.id, user.id, { pages: 1 }), 422, 'pages_in_use');
+    expect((await service.updateAlbum(a.id, user.id, { pages: 2, name: 'Renamed' })).name).toBe(
+      'Renamed'
+    );
+  });
+
   it('finds the next attainable pocket: an owned unplaced copy first, then the cheapest plan', async () => {
     await start();
-    const a = await service.createAlbum(user.id, { name: 'A', game: 'pokemon', layout: '3x3', pages: 1 });
+    const a = await service.createAlbum(user.id, {
+      name: 'A',
+      game: 'pokemon',
+      layout: '3x3',
+      pages: 1,
+    });
     let album = await service.planPocket(a.id, user.id, a.version, {
       index: 0,
       cardId: 'pricey',
@@ -436,7 +524,7 @@ describe('albums on the database', () => {
       cardId: 'cheap',
       marketPriceCents: 100,
     });
-    album = await service.planPocket(a.id, user.id, album.version, { index: 2, cardId: 'unknown' });
+    await service.planPocket(a.id, user.id, album.version, { index: 2, cardId: 'unknown' });
     expect(await service.nextAttainablePocket(user.id)).toMatchObject({
       cardId: 'cheap',
       reason: 'planned',
@@ -499,7 +587,11 @@ describe('album routes', () => {
         expectedVersion: 1,
         index: 13,
         cardId: 'OP05-119',
-        cardSnapshot: JSON.stringify({ cardId: 'OP05-119', cardName: 'Monkey.D.Luffy', imageSmall: 'x.png' }),
+        cardSnapshot: JSON.stringify({
+          cardId: 'OP05-119',
+          cardName: 'Monkey.D.Luffy',
+          imageSmall: 'x.png',
+        }),
         marketPriceCents: 4200,
       });
     expect(planned.status).toBe(200);
@@ -526,6 +618,7 @@ describe('album routes', () => {
     expect(preview.body.album.pockets[0]).toEqual({
       index: 13,
       kind: 'planned',
+      mirror: false,
       cardId: 'OP05-119',
       cardName: 'Monkey.D.Luffy',
       cardNumber: null,
@@ -542,6 +635,11 @@ describe('album routes', () => {
     const listed = await request(app).get('/api/binders/albums').set(user.auth);
     expect(listed.body.binders.map((b: { name: string }) => b.name)).toEqual(['Straw Hats']);
     const next = await request(app).get('/api/binders/next-pocket?cardId=OP05-119').set(user.auth);
-    expect(next.body.pocket).toMatchObject({ binderId: album.id, page: 2, pocket: 2, reason: 'planned' });
+    expect(next.body.pocket).toMatchObject({
+      binderId: album.id,
+      page: 2,
+      pocket: 2,
+      reason: 'planned',
+    });
   });
 });

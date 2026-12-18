@@ -65,6 +65,8 @@ export const constraintSchema = z
     types: z.array(z.string().trim().min(1).max(30)).max(12).default([]),
     /** Soft: characters to feature (matched on the catalog name without its suffix). */
     characters: z.array(z.string().trim().min(1).max(60)).max(12).default([]),
+    /** Hard (One Piece): crews and factions from the card's sub-types ("Straw Hat Crew"). */
+    crews: z.array(z.string().trim().min(1).max(60)).max(6).default([]),
     /** Hard: only these set ids, when any. */
     sets: z.array(id).max(12).default([]),
     excludeSets: z.array(id).max(24).default([]),
@@ -154,6 +156,8 @@ export interface Candidate {
   treatments: Treatment[];
   colours: PaletteColour[];
   types: string[];
+  /** One Piece sub-types (crews and factions); empty for Pokémon. */
+  crews?: string[];
   image: string | null;
   /** Integer cents at the plan's basis; `null` when unknown, never 0 for unknown. */
   priceCents: number | null;

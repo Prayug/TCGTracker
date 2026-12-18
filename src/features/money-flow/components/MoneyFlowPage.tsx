@@ -15,7 +15,7 @@ import {
   breadthOf,
   exclusionsOf,
   flowRows,
-  moveScaleOf,
+  MOVE_SCALE,
   overviewNotice,
   rankMoves,
   scopeRows,
@@ -24,7 +24,7 @@ import {
 } from '../lib/overview';
 import { gameMarketLabel } from '../lib/format';
 import { Lead, MeasureNote, MoveList, SegmentBars } from './OverviewParts';
-import { SCOPE_COPY, SCOPE_SHORT, addTarget, imageIndex } from '../lib/rows';
+import { SCOPE_COPY, SCOPE_PRINTS, SCOPE_SHORT, addTarget, imageIndex } from '../lib/rows';
 
 const WINDOWS: MoneyFlowWindowDays[] = [7, 30, 90];
 const SCOPES: Scope[] = ['all', 'holdings', 'wishlist', 'missing'];
@@ -126,13 +126,15 @@ export function MoneyFlowPage() {
           </div>
         </div>
       )}
-      {notice ? (
+      {notice?.kind === 'refreshing' ? (
+        <p role="status" className="text-[12.5px] text-ink-muted">
+          {notice.title}. {notice.detail}
+        </p>
+      ) : notice ? (
         <Unavailable
           compact={Boolean(shown)}
           title={notice.title}
-          action={
-            notice.kind === 'refreshing' || notice.kind === 'partial' ? undefined : keepExploring
-          }
+          action={notice.kind === 'partial' ? undefined : keepExploring}
         >
           {notice.detail}
         </Unavailable>
@@ -169,7 +171,7 @@ function Overview({
   game: 'pokemon' | 'onepiece';
 }) {
   const all = useMemo(() => flowRows(data), [data]);
-  const scale = useMemo(() => moveScaleOf(all.rows), [all]);
+  const scale = MOVE_SCALE;
   const rows = useMemo(() => scopeRows(all.rows, scope, scopeSets), [all, scope, scopeSets]);
   const breadth = useMemo(
     () => breadthOf(rows, scope === 'all' ? all.unlistedFlat : 0),
@@ -199,20 +201,23 @@ function Overview({
 
   return (
     <>
-      <Lead
-        featured={featured}
-        breadth={breadth}
-        days={days}
-        baselineDate={raw?.baselineDate ?? null}
-        asOfDate={raw?.asOfDate ?? data.date}
-        scope={scope}
-        images={images}
-        scale={scale}
-        onTarget={onTarget}
-        targeted={targeted}
-      />
+      {scopeEmpty ? null : (
+        <Lead
+          featured={featured}
+          breadth={breadth}
+          days={days}
+          baselineDate={raw?.baselineDate ?? null}
+          asOfDate={raw?.asOfDate ?? data.date}
+          elapsedDays={raw?.elapsedDays ?? null}
+          scope={scope}
+          images={images}
+          scale={scale}
+          onTarget={onTarget}
+          targeted={targeted}
+        />
+      )}
       {scopeEmpty ? (
-        <Unavailable title={`Nothing from ${SCOPE_COPY[scope].toLowerCase()} is in this read`}>
+        <Unavailable title={`No ${SCOPE_PRINTS[scope]} are in this read`}>
           {scope === 'missing'
             ? 'Missing means cards from sets you have started that you do not own yet. None of them had comparable prices at both ends of the window, or you have not started a set in this game.'
             : `The read tracks raw prints at $8 or more and PSA 10s at $25 or more with comparable prices at both ends of the window; none of ${scope === 'holdings' ? 'your cards' : 'your wishlist'} qualified.`}
