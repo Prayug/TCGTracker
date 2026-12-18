@@ -15,6 +15,7 @@ import gradingRouter from './routes/grading';
 import captureSessionsRouter from './routes/captureSessions';
 import tradesRouter from './routes/trades';
 import { getDb } from './db/database';
+import { isIsolatedEnv } from './isolated/isolation';
 import {
   updatePriceData,
   getRunDate,
@@ -227,7 +228,7 @@ function registerAdminRoutes(app: express.Express): void {
 
 function registerHealthRoutes(app: express.Express): void {
   app.get('/health', (_req, res) => {
-    maybeRecoverStalePrices();
+    if (!isIsolatedEnv()) maybeRecoverStalePrices();
     res.status(200).json({
       status: 'healthy',
       timestamp: new Date().toISOString(),
@@ -236,7 +237,8 @@ function registerHealthRoutes(app: express.Express): void {
   });
 
   app.get('/api/health', async (_req, res) => {
-    maybeRecoverStalePrices();
+    // A health probe must never start an ingestion run from an isolated process.
+    if (!isIsolatedEnv()) maybeRecoverStalePrices();
     try {
       const prices = await getPriceFreshness();
       res.json({
@@ -244,6 +246,7 @@ function registerHealthRoutes(app: express.Express): void {
         timestamp: new Date().toISOString(),
         version: '1.0.0',
         environment: env.nodeEnv,
+        isolated: isIsolatedEnv(),
         prices,
       });
     } catch (error: any) {

@@ -1,13 +1,14 @@
 import type { Express } from 'express';
 import { env } from './config/env';
 import { logger } from './utils/logger';
+import { isIsolatedEnv } from './isolated/isolation';
 
 type HttpServer = ReturnType<Express['listen']>;
 
 let server: HttpServer | null = null;
 
 export function startServer(app: Express): HttpServer {
-  server = app.listen(env.port, () => {
+  const onListening = () => {
     logger.info(`TCGTracker Backend server running on http://${env.host}:${env.port}`);
     logger.info(`Price data updates scheduled daily at 2:00 AM EST`);
     logger.info(`API documentation available at http://${env.host}:${env.port}/api-docs`);
@@ -27,7 +28,12 @@ export function startServer(app: Express): HttpServer {
         });
       }
     );
-  });
+  };
+  // An isolated instance is for this machine only; the normal server keeps
+  // listening on every interface (phone capture needs the LAN address).
+  server = isIsolatedEnv()
+    ? app.listen(env.port, '127.0.0.1', onListening)
+    : app.listen(env.port, onListening);
   return server;
 }
 

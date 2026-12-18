@@ -1,3 +1,6 @@
+// Keep this first: it validates and scrubs the environment for isolated mode
+// before any other module reads it.
+import './isolated/preflight';
 import { initSentry } from './config/sentry';
 import { createApp } from './app';
 import { registerRoutes } from './routes';
@@ -16,9 +19,11 @@ import { WatchlistService } from './services/watchlistService';
 import { setCodeService } from './services/setCodeService';
 import { warmStrategyPanels } from './services/strategyBacktest/service';
 import { logger } from './utils/logger';
+import { readIsolation } from './isolated/isolation';
 
 initSentry();
 
+const isolation = readIsolation();
 const app = createApp();
 
 async function initializeSetCodeService(retries = 3) {
@@ -62,8 +67,18 @@ async function bootstrap() {
       binderService,
       watchlistService,
     });
-    setupScheduledJobs(alertService);
+    if (isolation.jobsEnabled) {
+      setupScheduledJobs(alertService);
+    } else {
+      logger.info('Scheduled jobs are off (isolated mode)');
+    }
     startServer(app);
+
+    if (!isolation.startupTasksEnabled) {
+      logger.info('Startup background work is off (isolated mode)');
+      void initializeSetCodeService().catch(() => undefined);
+      return;
+    }
 
     void failStalePriceUpdateRuns()
       .then((n) => {

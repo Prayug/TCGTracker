@@ -2,8 +2,12 @@ import net from 'net';
 import tls from 'tls';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
+import { isIsolatedEnv } from '../isolated/isolation';
+import { sinkMail } from '../isolated/mailSink';
 
 export function isEmailConfigured(): boolean {
+  // Isolated mode always "sends": messages land in the local mail sink.
+  if (isIsolatedEnv()) return true;
   return Boolean(env.email.host && env.email.port && env.email.user && env.email.password);
 }
 
@@ -99,6 +103,10 @@ function encodeAddressHeader(from: string, to: string, subject: string, text: st
  * No-ops when SMTP env is incomplete.
  */
 export async function sendEmail(options: SendEmailOptions): Promise<boolean> {
+  if (isIsolatedEnv()) {
+    sinkMail(options);
+    return true;
+  }
   if (!isEmailConfigured()) {
     return false;
   }

@@ -5,6 +5,12 @@ import { env } from '../config/env';
 import { logger } from '../utils/logger';
 
 const DB_SOURCE = (() => {
+  // SQLite's in-memory name and URI filenames are not filesystem paths. Resolving
+  // ':memory:' used to create a real file called ":memory:" that every test run
+  // shared and rewrote.
+  if (env.databasePath === ':memory:' || env.databasePath.startsWith('file:')) {
+    return env.databasePath;
+  }
   const resolvedPath = path.resolve(env.databasePath);
   const directory = path.dirname(resolvedPath);
 

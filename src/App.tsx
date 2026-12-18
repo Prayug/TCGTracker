@@ -32,6 +32,9 @@ const InsightsClarityDemo = import.meta.env.DEV
       }))
     )
   : null;
+const CompositionRoute = import.meta.env.DEV
+  ? lazy(() => import('./dev/compositions').then((m) => ({ default: m.CompositionRoute })))
+  : null;
 const InvestmentsPage = lazy(() =>
   import('./features/investments/components/InvestmentsPage').then((m) => ({
     default: m.InvestmentsPage,
@@ -182,6 +185,9 @@ function AppRoutes() {
                   </ShellPage>
                 }
               />
+            ) : null}
+            {CompositionRoute ? (
+              <Route path="/dev/compose/:variant/:screen/:id?" element={<CompositionRoute />} />
             ) : null}
             <Route path="/investments" element={<InvestmentsPage />} />
             <Route path="/deals" element={<DealsPage />} />
