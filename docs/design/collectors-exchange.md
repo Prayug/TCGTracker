@@ -78,8 +78,9 @@ Use semantic tokens only: no hex in class strings, no gradients, no glows.
 | `--rule`, `--rule-strong`        |           |           | `border-rule`, `border-rule-strong`               | hairlines; strong rules head sections and bands  |
 | `--border-*`, `--control-border` |           |           | `border-border`, `-subtle`, `-strong`, `-control` | edges of slips, holders and controls             |
 | `--accent`                       | `#3559B7` | `#8EA8F0` | `text-accent`, `bg-accent`                        | links, the one primary action, the seller's mark |
-| `--gold`                         | `#946C2C` | `#D2AE6D` | `text-gold`                                       | owned, paid                                      |
-| `--gain`, `--loss`               | `#167F73` | `#4FBFA9` | `text-gain`, `text-loss`                          | signed changes only, with a sign or arrow        |
+| `--gold`                         | `#735422` | `#D2AE6D` | `text-gold`                                       | owned, paid                                      |
+| `--gain`                         | `#11645A` | `#4FBFA9` | `text-gain`                                       | signed changes only, with a sign or arrow        |
+| `--loss`                         | `#973C2A` | `#EE8670` | `text-loss`                                       | signed changes only, with a sign or arrow        |
 | `--warn`                         | `#7D560B` | `#E0B354` | `text-warn`                                       | stale, low confidence                            |
 | `--chart-grid`, `-tick`, `-axis` |           |           | colours `chart-grid`, `-tick`, `-axis`            | chart furniture                                  |
 | `--focus-ring`                   | `#3559B7` | `#A9BDF5` | `outline-[var(--focus-ring)]`                     | keyboard focus                                   |

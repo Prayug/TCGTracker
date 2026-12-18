@@ -12,11 +12,11 @@ identities are real numbering, every figure is invented. Nothing below was
 verified against real market data.
 
 Run: `npm run e2e` (browser stories), `npm run verify` (everything, with a
-summary table). Last full browser run: 62 passed, 0 failed
-(chromium-desktop 31, chromium-phone 31; one test per project is a declared
-expected failure, see "Open defects"). WebKit: not run, the WebKit build is not
-installed on the build machine (`playwright.config.ts` adds the two WebKit
-projects wherever it is).
+summary table). Last full browser run (Fri Dec 18 2026, 19:20 UTC, on the
+production build): 74 passed, 0 failed, 0 skipped, 0 flaky (chromium-desktop
+37, chromium-phone 37), with no expected-failure markers left. WebKit: not run,
+the WebKit build is not installed on the build machine (`playwright.config.ts`
+adds the two WebKit projects wherever it is).
 
 Outcome key: pass = the named test passed in the last run; open = a test
 documents a defect that is still present; unverified = no test and not seen
@@ -38,13 +38,13 @@ failed same-origin API call.
 | `/prices`, `/market-insights`, `/investments` | slabs showed zero ranked                                        | routes smoke                                                                             | pass: renders; ranked content unverified (the seed has no predictions)                                                                                                                                                                                                           |
 | `/deals`                                      | connecting / reconnecting / zero listings                       | routes smoke                                                                             | pass: renders; the provider is unreachable in isolation, the unavailable state is what is shown                                                                                                                                                                                  |
 | `/vault`, `/wishlist`, `/trade`               | -                                                               | routes smoke                                                                             | pass                                                                                                                                                                                                                                                                             |
-| `/binders`                                    | -                                                               | routes smoke                                                                             | open: a guest visit calls `/api/binders` and gets 401 (allowed in the test with that reason)                                                                                                                                                                                     |
+| `/binders`                                    | -                                                               | routes smoke                                                                             | pass: a guest visit makes no failing API call (main answered 401 on `/api/binders`); the allowance was removed at 19:23 UTC                                                                                                                                                      |
 | `/packs`, `/open`                             | Starter Pack stuck at "Rolling the odds..."                     | routes smoke                                                                             | pass: renders; opening a pack is unverified                                                                                                                                                                                                                                      |
 | `/scanner`, `/grading`                        | recognition offline; input offered anyway                       | routes smoke                                                                             | pass: renders; readiness states unverified (vision service not started)                                                                                                                                                                                                          |
 | `/settings`, `/verify-email`                  | -                                                               | routes smoke                                                                             | pass                                                                                                                                                                                                                                                                             |
-| unknown address                               | -                                                               | "an unknown address says so and offers the nearest page"                                 | see the last run                                                                                                                                                                                                                                                                 |
-| `/trade/:shareToken`, `/capture/:sessionId`   | share links, phone handoff could not be confirmed               | routes smoke with an unknown token (declared 404, and 400 or 404)                        | see the last run; a real share link and a real hand-off are not walked                                                                                                                                                                                                           |
-| `/show`, `/journal`, `/replay/:id` (new)      | -                                                               | routes smoke                                                                             | see the last run                                                                                                                                                                                                                                                                 |
+| unknown address                               | -                                                               | "an unknown address says so and offers the nearest page"                                 | pass on desktop and phone (final run)                                                                                                                                                                                                                                            |
+| `/trade/:shareToken`, `/capture/:sessionId`   | share links, phone handoff could not be confirmed               | routes smoke with an unknown token (declared 404, and 400 or 404)                        | pass on desktop and phone with unknown tokens (final run); a real share link and a real hand-off are not walked                                                                                                                                                                  |
+| `/show`, `/journal`, `/replay/:id` (new)      | -                                                               | routes smoke                                                                             | pass on desktop and phone (final run)                                                                                                                                                                                                                                            |
 | `/show/offer/:token` (new)                    | -                                                               | routes smoke with an unknown token (declared 404)                                        | pass on desktop and phone at 18:28 UTC                                                                                                                                                                                                                                           |
 
 ## Stories
@@ -65,16 +65,18 @@ failed same-origin API call.
    and the vault valued the holding at it. The research page and Browse now hand
    the dialog the selected finish and its headline value, and the vault records
    the finish as the lot's variant; `vault-finish.spec.ts` passes.
-2. `/binders` requests `/api/binders` for a guest and receives 401.
+2. Fixed: `/binders` requested `/api/binders` for a guest and received 401.
+   A guest visit now makes no failing call, and the route story no longer
+   allows one.
 3. Fixed: a card with several finishes opened on the most expensive one. It
    now opens on the fixed-order default (`/card/base1-4` opens on Unlimited
    Holofoil), asserted in `useCardResearch.race.test.tsx`.
 
 ## Other checks
 
-| Check                                                  | How                                                                                                | Outcome                                    |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Seed data is deterministic and has the required shapes | `backend/src/testSupport/__tests__/seedData.test.ts` (9 tests)                                     | pass                                       |
-| Seed database builds twice to one fingerprint          | two runs of `buildSeedDb.ts`                                                                       | pass                                       |
-| `scripts/verify.sh`                                    | `--only python` passed in the cloud at 17:55 UTC; the full run is recorded at the end of the build | partly verified                            |
-| Price reconciliation                                   | `python3 -I scripts/reconcile-prices.py <isolated API>` on the seed                                | pass: 60 of 60 Pokémon, 14 of 14 One Piece |
+| Check                                                  | How                                                                                | Outcome                                    |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------ |
+| Seed data is deterministic and has the required shapes | `backend/src/testSupport/__tests__/seedData.test.ts` (9 tests)                     | pass                                       |
+| Seed database builds twice to one fingerprint          | two runs of `buildSeedDb.ts`                                                       | pass                                       |
+| `scripts/verify.sh`                                    | every step, Fri Dec 18 2026 18:59 to 19:22 UTC (results in `HANDOFF.md` section 4) | pass                                       |
+| Price reconciliation                                   | `python3 -I scripts/reconcile-prices.py <isolated API>` on the seed                | pass: 60 of 60 Pokémon, 14 of 14 One Piece |

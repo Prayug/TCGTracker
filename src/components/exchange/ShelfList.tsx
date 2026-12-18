@@ -82,7 +82,15 @@ export function ShelfList({
                         {item.name}
                       </span>
                       {item.meta ? (
-                        <span className="block truncate text-meta text-ink-muted">{item.meta}</span>
+                        <span
+                          className={cn(
+                            'block truncate text-meta',
+                            // Muted ink falls under 4.5:1 on the selected row's surface.
+                            current ? 'text-ink-secondary' : 'text-ink-muted'
+                          )}
+                        >
+                          {item.meta}
+                        </span>
                       ) : null}
                     </>
                   ) : item.missing ? (

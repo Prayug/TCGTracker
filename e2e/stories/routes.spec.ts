@@ -28,14 +28,7 @@ const ROUTES: RouteCase[] = [
   { path: '/vault' },
   { path: '/wishlist' },
   { path: '/trade' },
-  {
-    path: '/binders',
-    knownGuestFailure: {
-      path: '/api/binders',
-      status: [401],
-      reason: 'the binders page asks for server binders before checking for a session',
-    },
-  },
+  { path: '/binders' },
   { path: '/sets', games: BOTH },
   { path: '/sets/swsh7' },
   { path: '/packs' },

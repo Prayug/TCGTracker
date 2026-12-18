@@ -15,7 +15,9 @@ const now = new Date('2026-11-03T12:00:00Z');
 describe('raw price finish selection', () => {
   it('uses the default finish of the family, not the dearest one', () => {
     // Old behaviour: 50, because the non-holo happened to cost more.
-    const picked = pickUsdRawPrice([candidate('normal', 50), candidate('holofoil', 20)], [], { now });
+    const picked = pickUsdRawPrice([candidate('normal', 50), candidate('holofoil', 20)], [], {
+      now,
+    });
     expect(picked).toMatchObject({ price: 20, uniqueIdentifier: 'tst3|12|reedwarbler|holofoil' });
   });
 
@@ -30,7 +32,9 @@ describe('raw price finish selection', () => {
     const rows = [candidate('normal', 50), candidate('holofoil', 20)];
     expect(pickUsdRawPrice(rows, [], { now, variantKey: 'normal' })).toMatchObject({ price: 50 });
     expect(pickUsdRawPrice(rows, [], { now, variantKey: 'Holofoil' })).toMatchObject({ price: 20 });
-    expect(pickUsdRawPrice(rows, [], { now, variantKey: 'reverseHolofoil', family: 'reverse' })).toBeNull();
+    expect(
+      pickUsdRawPrice(rows, [], { now, variantKey: 'reverseHolofoil', family: 'reverse' })
+    ).toBeNull();
   });
 
   it('checks a named finish against the guide for that same finish only', () => {

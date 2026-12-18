@@ -239,7 +239,8 @@ export async function buildSampleDatabase(options: {
     // Slab, population and prediction rows are keyed by catalog card id. Legacy
     // product-keyed duplicates of a set's mappings keep their raw history (via
     // sel_uid) but not a second copy of the slab tables.
-    for (const cardId of cardIds) await db.run('INSERT OR IGNORE INTO sel_card VALUES (?)', [cardId]);
+    for (const cardId of cardIds)
+      await db.run('INSERT OR IGNORE INTO sel_card VALUES (?)', [cardId]);
     if (has.has('catalog_cards')) {
       await db.run(
         `INSERT OR IGNORE INTO sel_card
@@ -363,7 +364,10 @@ export async function buildSampleDatabase(options: {
     await copy('population_cache', inCards('cardId'));
     await copy('population_history', inCards('cardId'));
     await copy('calibration_samples', inCards('card_id'));
-    await copy('external_market_signals', 'WHERE card_id IS NULL OR card_id IN (SELECT c FROM sel_card)');
+    await copy(
+      'external_market_signals',
+      'WHERE card_id IS NULL OR card_id IN (SELECT c FROM sel_card)'
+    );
 
     const runs = Math.max(0, spec.latestPredictionRuns);
     await copy('card_predictions', inCards('card_id'));
@@ -439,7 +443,13 @@ export async function buildSampleDatabase(options: {
     await db.close();
 
     const { fingerprint, rowCounts } = await fingerprintDatabase(output);
-    return { outputPath: output, bytes: fs.statSync(output).size, rowCounts, fingerprint, selection };
+    return {
+      outputPath: output,
+      bytes: fs.statSync(output).size,
+      rowCounts,
+      fingerprint,
+      selection,
+    };
   } catch (error) {
     await db.close().catch(() => undefined);
     throw error;

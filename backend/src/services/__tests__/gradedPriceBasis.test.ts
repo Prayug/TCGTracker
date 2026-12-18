@@ -31,7 +31,10 @@ describe('graded price basis', () => {
   });
 
   it('keeps the guide when the last sale is too old to be evidence', () => {
-    expect(row(3657.5, 490, '2024-11-01')).toMatchObject({ price: 3657.5, priceBasis: 'graded_guide' });
+    expect(row(3657.5, 490, '2024-11-01')).toMatchObject({
+      price: 3657.5,
+      priceBasis: 'graded_guide',
+    });
   });
 
   it('adds no basis to a row with no price', () => {

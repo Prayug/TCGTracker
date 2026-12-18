@@ -72,14 +72,15 @@ const evictStaleEntries = <T extends { timestamp?: number; fetchedAt?: number }>
   }
 };
 
-// Run cache eviction every 15 minutes
+// Run cache eviction every 15 minutes. The timer alone must not keep a process
+// alive (a test run, a one-off script): the server's open socket does that.
 setInterval(
   () => {
     evictStaleEntries(cardImageCache as any, MAX_CARD_IMAGE_CACHE_SIZE, CACHE_TTL);
     evictStaleEntries(pokemonApiCache as any, MAX_POKEMON_API_CACHE_SIZE, POKEMON_CACHE_TTL);
   },
   15 * 60 * 1000
-);
+).unref();
 
 export const getPersistentPokemonCache = (
   cacheKey: string

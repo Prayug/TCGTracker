@@ -2,16 +2,16 @@
 
 Small working log for the long autonomous build. Refreshed at each checkpoint and re-read after every context compaction. The brief is `docs/moonshot/brief.txt`: it is the spec.
 
-## Where things stand (Fri Dec 18 2026, 10:15 PT / 18:15 UTC)
+## Where things stand (Fri Dec 18 2026, 11:40 PT / 19:40 UTC)
 
-- The build moved from the owner's Mac to a cloud session at 05:00 PT (13:00 UTC) and works on `moonshot/collectors-annual-3hc5kv` (covered by the `moonshot/*` Vercel rule below). The cloud machine was suspended from 13:02 to 15:00 UTC, and the container restarted at 17:37 UTC (every process stopped; files on disk survived, nothing was lost, running engineers were relaunched from their last result).
+- The build is finished. Every area engineer and reviewer has finished, the final verification passed every step (`scripts/verify.sh`, results in `docs/moonshot/HANDOFF.md` section 4), and the final commit was made with the formatting hook enabled. Nothing is deployed, merged or opened as a pull request.
+- Found and fixed during the final verification: Jest did not exit after the backend tests (a cache timer, now `unref()`ed); light-theme gain, loss and gold text below 4.5:1 (axe findings 1,707 on main, 0 after); the dashboard's alert refusal now has a test; the `/binders` route story no longer allows a guest 401.
+- The build moved from the owner's Mac to a cloud session at 05:00 PT (13:00 UTC) and works on `moonshot/collectors-annual-3hc5kv` (covered by the `moonshot/*` Vercel rule below). The cloud machine was suspended from 13:02 to 15:00 UTC, and the container restarted at 17:37 UTC (every process stopped; files on disk survived; running engineers were relaunched from their transcripts).
 - Design direction C, "the contact sheet", is the kit in `src/components/exchange` (specimen at `/dev/specimen`), described in `docs/design/collectors-exchange.md`.
-- Reviewed and closed: vault, cost, price, movers (wave 1); alerts; Card Show Mode; Market Replay and Decision Journal; shell and settings; card research (its open items were then fixed by the integration owner: scroll memory restores Back, the receipt names the finish, chart gaps use the 7-day contract); vault UI; vision service (solid after fixes); labels; Discover search (build).
-- Running at 18:15 UTC, each followed by an independent review: Discover search, packs, deals, sets, Market Overview, capture, binders (albums and planner), wishlist, a vault closer, an operations closer (writes `docs/moonshot/OPERATIONS.md`), a security pass and an AI closer.
-- Integration fixes since the move (all with tests): the add-to-vault dialog keeps a typed price on phones; Browse hands the dialog the finish and reference price; the Pokémon PSA 10 movers feed no longer reads One Piece slabs; the buy thesis analyses the finish on the page (`?finish=`); light-theme warning text meets contrast; the dialog close button is 44 px on phones; card research sections clear the phone nav when jumped to; the backtest panel no longer shows Sharpe and drawdown cards the engine never computes.
-- Checkpoints pushed (work in progress, formatting hook skipped while engineers edit files): latest `80535b1c` (17:59 UTC). None started a deployment or a CI run (CI only runs for main, develop and pull requests).
+- Every area had an independent review. The verdicts, what was fixed and what is still open are in `docs/moonshot/HANDOFF.md` (sections 4 and 6).
+- Checkpoints pushed (work in progress, formatting hook skipped while engineers edited) up to `74cf3840` (18:57 UTC), then the final commit with the hook enabled (`git log --oneline -3`). None started a deployment or a CI run (CI only runs for main, develop and pull requests).
 - The live site: the Mac backend was down from 03:09 to 04:41 PT and was restarted at the owner's request. Nothing in this branch is deployed, and nothing here may be deployed without the owner.
-- The owner's window ends 13:00 PT (21:00 UTC). Engineers stop by about 19:30 UTC; then integration, full verification, the after gallery and the handoff.
+- The owner's window ends 13:00 PT (21:00 UTC).
 
 ## Rules that still bind (from the brief, lines 15-24 and 221-233)
 
@@ -43,31 +43,42 @@ The repository is public and Vercel builds a public preview for every pushed bra
 
 ## State of each area
 
-Handover notes for every area are in `docs/moonshot/handoff/areas/<key>.md` (a mechanical log of what each stopped engineer did; the code is the source of truth). The area briefs, file ownership and rules are in `docs/moonshot/handoff/workflows/wave1-continue.js` (wave 1), `wave2.js` and `wave3.js`. Their rules about a machine limiter, shared servers on ports 4101 and 5183 and a snapshot path describe the Mac and must be rewritten for the cloud environment before relaunching.
+Handover notes for every area are in `docs/moonshot/handoff/areas/<key>.md` (a mechanical log; the code is the source of truth). The area briefs, file ownership and rules are in `docs/moonshot/handoff/workflows/wave1-continue.js`, `wave2.js` and `wave3.js`.
 
-| Key                | Area                                                                   | State at the move                                                                                                                                                      | Next                                                                                       |
-| ------------------ | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| cost               | One cost engine (`packages/shared/src/cost`)                           | Builder finished and reported: golden case exact, 89 frontend and engine tests and 49 backend tests passing. Report: `docs/moonshot/handoff/cost-report.json`          | Independent review; then the changes it needs in other areas' files (listed in the report) |
-| vault              | Vault preservation and sync                                            | Stage 1 (shared contract and server) was at lint and format; stage 2 (client) not started                                                                              | Finish stage 1, run stage 2, review                                                        |
-| price              | Price and identity contract                                            | Stage 1 in progress (resolver, history handler, freshness policy)                                                                                                      | Finish stage 1, run stage 2, review                                                        |
-| movers             | Movers and Money Flow emptiness                                        | In progress. Measured on real data: before, 7 day movers took 64 s cold and returned none; after, an immediate 202 then real movers (`docs/moonshot/evidence/movers/`) | Finish, bound the rebuild time, review                                                     |
-| sets               | Set scope and completion figures                                       | In progress, at screenshots                                                                                                                                            | Finish, review                                                                             |
-| browse             | Browse filters and counts                                              | In progress; three page tests were failing                                                                                                                             | Fix, finish, review                                                                        |
-| compose a, b, c    | Three compositions for Home and card research (`src/dev/compositions`) | a and b rendering and being iterated; c rendered blank for the card page and was barely restarted                                                                      | Finish, judge, owner of the build picks one by looking at screenshots, then the kit        |
-| e2e                | Fixtures, end-to-end harness, `scripts/verify.sh`                      | Interrupted in the first run, not restarted                                                                                                                            | Continue, review                                                                           |
-| packs, deals       | Pack opening; deals pipeline                                           | Interrupted in the first run, not restarted                                                                                                                            | Continue, review                                                                           |
-| labels, inventory  | Forecast evaluation; research inventory                                | Interrupted in the first run, not restarted                                                                                                                            | Continue, review                                                                           |
-| visionpy, visionts | Vision service; scanner and grading client                             | Interrupted in the first run, not restarted                                                                                                                            | Continue, review                                                                           |
-| ai, ops            | AI validation; operations                                              | Interrupted in the first run, not restarted                                                                                                                            | Continue, review                                                                           |
+Each area was built, then reviewed by an engineer who had not built it and who tried to break the builder's claims. "Solid after fixes" means the reviewer fixed what they found and nothing serious stayed open; "gaps remain" means scope was left unbuilt (listed in the handoff), not that a known defect was left in place. Defects a reviewer could not fix in their own files were handed to the integration owner and fixed afterwards, except those listed as open in `docs/moonshot/HANDOFF.md` section 6.
 
-Integration-owner work in the tree: local preferences and the privacy switch (`src/features/settings`, 18 tests passing), One Piece offline catalog fallback and exact print lookup (9 tests passing), database housekeeping timers no longer keep tests alive, route gallery and screenshot tools, migration id ranges for search, ops, security, yearbook and signals.
+| Area                                     | Review verdict                    | Defects fixed in review                                                                               |
+| ---------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Cost engine (`packages/shared/src/cost`) | solid after fixes                 | 4 (2 minor left by design)                                                                            |
+| Vault and sync                           | solid after fixes                 | 4, then the vault UI closer 9                                                                         |
+| Price and identity contract              | gaps remain                       | 4; its open items were fixed afterwards except the plateau repair and the empty-history-on-error case |
+| Movers                                   | gaps remain                       | 4; its open items were fixed afterwards except two minor ones                                         |
+| Market Overview (`/money-flow`)          | solid after fixes                 | 13                                                                                                    |
+| Sets                                     | solid after fixes                 | 12                                                                                                    |
+| Discover search                          | gaps remain                       | 5; the shared One Piece number and the reprint headline were fixed afterwards                         |
+| Card research                            | gaps remain                       | 9; scroll memory fixed afterwards                                                                     |
+| Home                                     | gaps remain                       | 12 (scope left unbuilt: next binder pocket, sibling strip)                                            |
+| Shell and settings                       | gaps remain                       | 6 (stages 2, 4 and 5 not reviewed)                                                                    |
+| Alerts                                   | solid after fixes                 | 8; both open items fixed afterwards                                                                   |
+| Card Show Mode                           | gaps remain                       | 9; the wishlist match fixed afterwards                                                                |
+| Market Replay and Decision Journal       | solid after fixes                 | 9                                                                                                     |
+| Packs                                    | solid after fixes                 | 12                                                                                                    |
+| Deals                                    | solid after fixes                 | 14                                                                                                    |
+| Binders (albums and planner)             | solid after fixes                 | 9                                                                                                     |
+| Wishlist                                 | solid after fixes                 | 14                                                                                                    |
+| Capture (scanner and grading)            | solid after fixes                 | 19                                                                                                    |
+| Vision service (Python)                  | solid after fixes                 | 11                                                                                                    |
+| Forecast labels                          | solid after fixes                 | 6 (3 minor open)                                                                                      |
+| AI validation                            | solid after fixes                 | 17; both open items fixed afterwards                                                                  |
+| Operations                               | gaps remain                       | 8; health check and serve-role guard fixed afterwards                                                 |
+| Security pass                            | built, not independently reviewed | 7, plus 5 handed over and fixed                                                                       |
 
-Known loose ends:
+Cut for capacity: trade, slabs, insights, investments and performance passes; challenger and inventory scorecards; finish, family, pass, yearbook and overlooked features.
 
-- One Piece: 468 image ids are shared by more than one print (for example the base print and an anniversary reprint), so an image id is not a unique print. `GET /api/cards/onepiece/card/:id` picks the dearer of the two for such an id; the unique key is the catalog id. This belongs to the price and identity contract.
-- `backend/src/services/scrapers`: `PokemonTcgioSetScraper` and `SetCalendarScraper` still read the system clock and network directly; the other scrapers take injected dependencies.
-- Deleted with their modules and not yet confirmed as replaced by new tests: `src/features/grading/__tests__/scanProtocol.test.ts`.
-- `src/features/settings/__tests__/privacy.test.tsx` prints a React `act` warning.
+Known loose ends that predate this build or sit outside it:
+
+- One Piece: 468 image ids are shared by more than one print. The catalog id is the unique key; `getCardById` throws `OnePieceAmbiguousIdError` with the candidates, and the card page, wishlist and capture ask the collector to choose.
+- `backend/src/services/scrapers`: `PokemonTcgioSetScraper` and `SetCalendarScraper` still read the system clock and network directly.
 - `backend/backend.log` is no longer tracked but remains in the repository's history.
 
 ## Checkpoints
@@ -77,12 +88,11 @@ Known loose ends:
 
 ## Next executable task
 
-If this session is interrupted, the next person or session should:
+The build is complete. If someone picks it up:
 
-1. `git status` and `git log --oneline -5` on `moonshot/collectors-annual-3hc5kv`; work after the last checkpoint is uncommitted in the cloud tree.
-2. Run the full verification once: `scripts/verify.sh` (steps: shared, typecheck, lint, format, vitest, build, backend-lint, backend-test, backend-build, python, e2e; logs in `.isolated/verify`). The Python step passed at 17:55 UTC.
-3. Highest-value unfinished test: the end-to-end suite against servers that do not reload mid-test. Start an API with its own copy of the seed (`CORS_ORIGIN=http://127.0.0.1:5190 scripts/isolated-api.sh e2efinal 4190 $PWD/.isolated/seed/tcg-seed.db`), a Vite without a file watcher on 5190 (`VITE_API_URL=http://127.0.0.1:4190 npx vite --config <config with server.hmr false and server.watch null> --port 5190`), then `E2E_BASE_URL=http://127.0.0.1:5190 npx playwright test --trace off`. Against the shared dev server, which reloads on every edit, stories fail at random. The add-to-vault finish story passed on desktop and phone this way at 18:10 UTC.
-4. Then the route gallery against the seed (`node scripts/gallery.mjs --base <url> --out <dir> --sizes phone,desktop --themes light,dark`) and the comparison with the before captures.
+1. `git status` and `git log --oneline -5` on `moonshot/collectors-annual-3hc5kv`; `scripts/verify.sh` reruns every check (about 8 minutes on 4 cores; the frontend and backend steps can run as two streams).
+2. Highest-value unfinished test: the real-data checks on the Mac snapshot, which the cloud cannot do: start `scripts/isolated-api.sh snap 4101 <snapshot path>`, then `python3 -I scripts/reconcile-prices.py http://127.0.0.1:4101 60` and time the 30 and 90-day movers (`docs/moonshot/HANDOFF.md` section 7).
+3. Then the browser stories on WebKit (`npm run e2e -- --trace off` on a machine with the WebKit build installed) and CI on Node 18 and 20, which only a pull request triggers.
 
 ## How to verify
 

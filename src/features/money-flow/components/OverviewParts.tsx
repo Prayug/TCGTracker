@@ -131,7 +131,7 @@ export function Lead({
         <p className="mt-3 max-w-[60ch] text-[12.5px] leading-relaxed text-ink-muted">
           Money Flow measures price changes, not dollars traded: each figure compares a print’s
           market price at the start and end of the window. It cannot tell how many copies sold.{' '}
-          <a href="#measures" className="text-accent hover:underline">
+          <a href="#measures" className="text-accent underline underline-offset-2">
             What this measures
           </a>
         </p>

@@ -200,7 +200,10 @@ describe('a record built without a loaded mark', () => {
   it('leaves a figure it cannot tie to the default finish out of the record', () => {
     // A price with no finish beside two quoted finishes could be either one.
     const [card] = mapCatalogRowsToPokemonCards([
-      row({ latestPrice: 9.4, tcgplayerPrices: JSON.stringify({ reverseHolofoil: {}, normal: {} }) }),
+      row({
+        latestPrice: 9.4,
+        tcgplayerPrices: JSON.stringify({ reverseHolofoil: {}, normal: {} }),
+      }),
     ]) as CardRecord[];
     expect(card.preferredVariant).toBe('normal');
     expect(card.marketPrice).toBeUndefined();

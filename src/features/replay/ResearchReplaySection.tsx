@@ -45,7 +45,7 @@ export default function ResearchReplaySection({ cardId, game, finish }: Research
           Move the date back to see what this print looked like then, without hindsight.{' '}
           <Link
             to={replayPath(print, { date, horizonDays, recordId })}
-            className="text-accent underline-offset-2 hover:underline"
+            className="text-accent underline underline-offset-2"
           >
             Open on its own page
           </Link>

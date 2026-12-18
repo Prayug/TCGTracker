@@ -17,7 +17,11 @@ import { runMigrations } from '../db/migrations';
 import { readSunkMail } from '../isolated/mailSink';
 import { AuthService } from '../services/authService';
 import { PortfolioService } from '../services/portfolioService';
-import { FIXTURE_ACTORS, fixtureSeedMutation, type FixtureActor } from '../testSupport/fixtureActors';
+import {
+  FIXTURE_ACTORS,
+  fixtureSeedMutation,
+  type FixtureActor,
+} from '../testSupport/fixtureActors';
 import { getDbRow } from '../utils/dbAsync';
 
 const print = (line: string): void => {

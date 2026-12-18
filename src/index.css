@@ -48,7 +48,7 @@
     --accent-hover: #2a4796;
     --accent-muted: rgba(53, 89, 183, 0.1);
     --accent-foreground: #ffffff;
-    --gold: #946c2c;
+    --gold: #735422;
     --gold-muted: rgba(148, 108, 44, 0.12);
     --gold-line: #b58a43;
     /* 4.87:1 or better on every light surface, its own tint included (AA for small text). */
@@ -70,9 +70,10 @@
     --rule: rgba(32, 39, 43, 0.12);
     --rule-strong: #20272b;
 
-    --gain: #167f73;
+    /* Gain and loss text passes 4.5:1 on every light surface, tinted chips included. */
+    --gain: #11645a;
     --gain-muted: rgba(22, 127, 115, 0.1);
-    --loss: #c04c36;
+    --loss: #973c2a;
     --loss-muted: rgba(192, 76, 54, 0.1);
 
     --chart-grid: rgba(32, 39, 43, 0.07);

@@ -109,8 +109,16 @@ describe('same-feed comparison', () => {
       }
     );
     const byKey = new Map(result.movers.map((m) => [m.key, m]));
-    expect(byKey.get('a')).toMatchObject({ source: 'tcgcsv', previousCents: 1_000, currentCents: 1_200 });
-    expect(byKey.get('b')).toMatchObject({ source: 'tcgdex', previousCents: 900, currentCents: 1_100 });
+    expect(byKey.get('a')).toMatchObject({
+      source: 'tcgcsv',
+      previousCents: 1_000,
+      currentCents: 1_200,
+    });
+    expect(byKey.get('b')).toMatchObject({
+      source: 'tcgdex',
+      previousCents: 900,
+      currentCents: 1_100,
+    });
   });
 
   it('skips a feed that cannot be ranked and says why its only-cards were left out', () => {
@@ -129,26 +137,20 @@ describe('same-feed comparison', () => {
 
 describe('quality gates', () => {
   it('drops a single-feed 99% crash as a cliff', () => {
-    const result = select(
-      [source('tcgdex', AS_OF, { ray: 6_000 }, [[BASE, { ray: 20_000 }]])],
-      {
-        [pathKey('ray', 'tcgdex')]: [
-          { date: BASE, cents: 20_000 },
-          { date: '2026-03-16', cents: 20_000 },
-          { date: '2026-03-17', cents: 6_000 },
-          { date: AS_OF, cents: 6_000 },
-        ],
-      }
-    );
+    const result = select([source('tcgdex', AS_OF, { ray: 6_000 }, [[BASE, { ray: 20_000 }]])], {
+      [pathKey('ray', 'tcgdex')]: [
+        { date: BASE, cents: 20_000 },
+        { date: '2026-03-16', cents: 20_000 },
+        { date: '2026-03-17', cents: 6_000 },
+        { date: AS_OF, cents: 6_000 },
+      ],
+    });
     expect(result.movers).toEqual([]);
     expect(result.counts.excluded.cliff).toBe(1);
   });
 
   it('caps an endpoint change no market produces', () => {
-    const result = select(
-      [source('tcgdex', AS_OF, { ray: 100 }, [[BASE, { ray: 599_900 }]])],
-      {}
-    );
+    const result = select([source('tcgdex', AS_OF, { ray: 100 }, [[BASE, { ray: 599_900 }]])], {});
     // -99.98% passes the cap (it is under 400%) and is then rejected on its path.
     expect(result.counts.excluded.too_few_points + result.counts.excluded.cliff).toBe(1);
     const up = select([source('tcgdex', AS_OF, { junk: 600_000 }, [[BASE, { junk: 1_000 }]])], {});
@@ -174,7 +176,11 @@ describe('quality gates', () => {
       { independent: { hype: [{ source: 'tcgcsv', changePercent: 71 }] } }
     );
     expect(confirmed.movers).toHaveLength(1);
-    expect(confirmed.movers[0]).toMatchObject({ key: 'hype', changePercent: 80, confirmedBy: 'tcgcsv' });
+    expect(confirmed.movers[0]).toMatchObject({
+      key: 'hype',
+      changePercent: 80,
+      confirmedBy: 'tcgcsv',
+    });
   });
 
   it('is not fooled by a flat second feed', () => {
@@ -213,12 +219,16 @@ describe('quality gates', () => {
       ],
     });
     expect(two.counts.excluded.too_few_points).toBe(1);
-    const day = select(sources, {
-      [pathKey('thin', 'tcgdex')]: [
-        { date: BASE, cents: 1_000 },
-        { date: AS_OF, cents: 1_400 },
-      ],
-    }, { days: 1 });
+    const day = select(
+      sources,
+      {
+        [pathKey('thin', 'tcgdex')]: [
+          { date: BASE, cents: 1_000 },
+          { date: AS_OF, cents: 1_400 },
+        ],
+      },
+      { days: 1 }
+    );
     expect(day.movers).toHaveLength(1);
   });
 
@@ -265,12 +275,9 @@ describe('floors and counts', () => {
   it('includes a price exactly at the floor and excludes one cent under, at either end', () => {
     const result = select(
       [
-        source(
-          'tcgdex',
-          AS_OF,
-          { atFloor: 300, underNow: 99, underThen: 400, moved: 500 },
-          [[BASE, { atFloor: 100, underNow: 400, underThen: 99, moved: 300 }]]
-        ),
+        source('tcgdex', AS_OF, { atFloor: 300, underNow: 99, underThen: 400, moved: 500 }, [
+          [BASE, { atFloor: 100, underNow: 400, underThen: 99, moved: 300 }],
+        ]),
       ],
       {
         [pathKey('atFloor', 'tcgdex')]: steadyPath(100, 300, BASE, 7),
@@ -291,7 +298,12 @@ describe('floors and counts', () => {
       { [pathKey('dollar', 'tcgdex')]: steadyPath(1_000, 1_100, BASE, 7) }
     );
     expect(result.movers.map((m) => m.key)).toEqual(['dollar']);
-    expect(result.counts).toMatchObject({ denominator: 3, unchanged: 1, belowMoveFloor: 1, qualified: 1 });
+    expect(result.counts).toMatchObject({
+      denominator: 3,
+      unchanged: 1,
+      belowMoveFloor: 1,
+      qualified: 1,
+    });
     expect(result.quiet.map((m) => m.key).sort()).toEqual(['cents99', 'flat']);
   });
 
@@ -299,12 +311,9 @@ describe('floors and counts', () => {
     const result = select(
       [
         source('catalog_fallback', AS_OF, { stale: 1_000 }, [], 'carried_forward'),
-        source(
-          'tcgdex',
-          AS_OF,
-          { up: 1_500, flat: 700, cheap: 50, orphan: 900, cliff: 3_000 },
-          [[BASE, { up: 1_000, flat: 700, cheap: 40, cliff: 1_000 }]]
-        ),
+        source('tcgdex', AS_OF, { up: 1_500, flat: 700, cheap: 50, orphan: 900, cliff: 3_000 }, [
+          [BASE, { up: 1_000, flat: 700, cheap: 40, cliff: 1_000 }],
+        ]),
       ],
       {
         [pathKey('up', 'tcgdex')]: steadyPath(1_000, 1_500, BASE, 7),
@@ -341,13 +350,17 @@ describe('outcome', () => {
   });
 
   it('is no qualifying rows when every move was rejected', () => {
-    const { counts } = run({ a: 3_000 }, { a: 1_000 }, {
-      [pathKey('a', 'tcgdex')]: [
-        { date: BASE, cents: 1_000 },
-        { date: '2026-03-18', cents: 1_000 },
-        { date: AS_OF, cents: 3_000 },
-      ],
-    });
+    const { counts } = run(
+      { a: 3_000 },
+      { a: 1_000 },
+      {
+        [pathKey('a', 'tcgdex')]: [
+          { date: BASE, cents: 1_000 },
+          { date: '2026-03-18', cents: 1_000 },
+          { date: AS_OF, cents: 3_000 },
+        ],
+      }
+    );
     expect(counts.qualified).toBe(0);
     expect(outcomeFromCounts(counts, { hasAsOf: true, hasBaseline: true })).toBe('no_qualifying');
   });
@@ -356,10 +369,16 @@ describe('outcome', () => {
     const empty = select([], {});
     expect(outcomeFromCounts(empty.counts, { hasAsOf: false, hasBaseline: false })).toBe('no_data');
     const some = run({ a: 1_000 }, {});
-    expect(outcomeFromCounts(some.counts, { hasAsOf: true, hasBaseline: false })).toBe('no_baseline');
-    const moved = run({ a: 1_300 }, { a: 1_000 }, {
-      [pathKey('a', 'tcgdex')]: steadyPath(1_000, 1_300, BASE, 7),
-    });
+    expect(outcomeFromCounts(some.counts, { hasAsOf: true, hasBaseline: false })).toBe(
+      'no_baseline'
+    );
+    const moved = run(
+      { a: 1_300 },
+      { a: 1_000 },
+      {
+        [pathKey('a', 'tcgdex')]: steadyPath(1_000, 1_300, BASE, 7),
+      }
+    );
     expect(outcomeFromCounts(moved.counts, { hasAsOf: true, hasBaseline: true })).toBe('movers');
   });
 });

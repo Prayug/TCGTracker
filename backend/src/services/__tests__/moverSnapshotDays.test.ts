@@ -113,7 +113,10 @@ describe('snapshot day classification', () => {
     const rebased: Book = new Map();
     let i = 0;
     for (const [key, cents] of before) {
-      rebased.set(key, i % 3 === 0 ? Math.round(cents / 2) : i % 3 === 1 ? Math.round(cents * 1.5) : cents);
+      rebased.set(
+        key,
+        i % 3 === 0 ? Math.round(cents / 2) : i % 3 === 1 ? Math.round(cents * 1.5) : cents
+      );
       i += 1;
     }
     days.set('2026-03-11', rebased);
@@ -211,15 +214,24 @@ describe('choosing window endpoints', () => {
 
 describe('independent confirmation', () => {
   it('accepts a second feed moving the same way by at least half as much', () => {
-    expect(
-      confirmingObservation('tcgdex', 80, [{ source: 'tcgcsv', changePercent: 62 }])
-    ).toEqual({ source: 'tcgcsv', changePercent: 62 });
+    expect(confirmingObservation('tcgdex', 80, [{ source: 'tcgcsv', changePercent: 62 }])).toEqual({
+      source: 'tcgcsv',
+      changePercent: 62,
+    });
   });
 
   it('rejects the same feed, the opposite direction, a flat feed and a much smaller move', () => {
-    expect(confirmingObservation('tcgdex', 80, [{ source: 'tcgdex', changePercent: 80 }])).toBeNull();
-    expect(confirmingObservation('tcgdex', -99, [{ source: 'tcgcsv', changePercent: 3 }])).toBeNull();
-    expect(confirmingObservation('tcgdex', -99, [{ source: 'tcgcsv', changePercent: 0 }])).toBeNull();
-    expect(confirmingObservation('tcgdex', 80, [{ source: 'tcgcsv', changePercent: 20 }])).toBeNull();
+    expect(
+      confirmingObservation('tcgdex', 80, [{ source: 'tcgdex', changePercent: 80 }])
+    ).toBeNull();
+    expect(
+      confirmingObservation('tcgdex', -99, [{ source: 'tcgcsv', changePercent: 3 }])
+    ).toBeNull();
+    expect(
+      confirmingObservation('tcgdex', -99, [{ source: 'tcgcsv', changePercent: 0 }])
+    ).toBeNull();
+    expect(
+      confirmingObservation('tcgdex', 80, [{ source: 'tcgcsv', changePercent: 20 }])
+    ).toBeNull();
   });
 });

@@ -241,7 +241,8 @@ export async function seedRecordMarkCatalog(): Promise<void> {
   for (const date of ['2026-11-29', '2026-11-30', day(1), day(2), day(3)]) {
     await history(foxHolo, date, 'tcgdex', 2145.1, 1625.96, 6000);
   }
-  for (const date of [day(4), day(5)]) await history(foxHolo, date, 'tcgdex', 2069.14, 1648.99, 6000);
+  for (const date of [day(4), day(5)])
+    await history(foxHolo, date, 'tcgdex', 2069.14, 1648.99, 6000);
   for (let n = 6; n <= 18; n++) await history(foxHolo, day(n), 'tcgdex', 2145.1, 1625.96, 6000);
   for (const date of ['2026-11-29', '2026-11-30', day(4), day(5), day(17), day(18)]) {
     await history(foxHolo, date, 'catalog_fallback', 2264.7, 1699.99, 24381.45);

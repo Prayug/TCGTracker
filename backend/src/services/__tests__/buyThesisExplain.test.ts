@@ -69,8 +69,7 @@ describe('buy thesis signals in plain words', () => {
     });
     expect(signal(result, 'mean_reversion')).toMatchObject({
       label: 'Dip from its recent high',
-      summary:
-        'Down 20% from its highest price in the last 90 days, and it has not settled yet.',
+      summary: 'Down 20% from its highest price in the last 90 days, and it has not settled yet.',
     });
     expect(signal(result, 'liquidity')).toMatchObject({
       label: 'How actively it is quoted',
@@ -242,7 +241,10 @@ describe('buy thesis signals in plain words', () => {
       }),
       analyzeBuyThesis({
         meta: { ...meta, setReleaseDate: '2023-01-01' },
-        priceHistory: daily([...wave.slice(0, 60), ...wave.slice(0, 20).map((p) => p * 0.7)], CUTOFF),
+        priceHistory: daily(
+          [...wave.slice(0, 60), ...wave.slice(0, 20).map((p) => p * 0.7)],
+          CUTOFF
+        ),
         asOf: CUTOFF,
       }),
     ];

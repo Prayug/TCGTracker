@@ -114,16 +114,16 @@ function describe(signal: BuyThesisSignal, f: BuyThesisFeatures): string {
             : `the last 7 days average ${Math.abs(gap).toFixed(1)}% ${gap > 0 ? 'above' : 'below'} the last 30 days`
         );
       }
-      return parts.length > 0 ? parts.join('; ') : 'Too few recent quotes to say which way it is moving.';
+      return parts.length > 0
+        ? parts.join('; ')
+        : 'Too few recent quotes to say which way it is moving.';
     }
     case 'mean_reversion': {
       const drop = num(e, 'recentDrop');
       if (drop == null) return 'It has come down from its recent high.';
       return (
         `Down ${Math.abs(drop).toFixed(0)}% from its highest price in the last 90 days, and it has ` +
-        (e.hasStabilized === true
-          ? 'held within 5% over the last 10 days.'
-          : 'not settled yet.')
+        (e.hasStabilized === true ? 'held within 5% over the last 10 days.' : 'not settled yet.')
       );
     }
     case 'liquidity': {
@@ -140,7 +140,8 @@ function describe(signal: BuyThesisSignal, f: BuyThesisFeatures): string {
           `reported volume averages ${volume.toLocaleString('en-US')} a day over the last 30 days`
         );
       }
-      if (sold != null) parts.push(`${count(sold, 'sold PSA 10 listing', 'sold PSA 10 listings')} on record`);
+      if (sold != null)
+        parts.push(`${count(sold, 'sold PSA 10 listing', 'sold PSA 10 listings')} on record`);
       return parts.length > 0 ? parts.join('; ') : 'No record of how often it trades.';
     }
     case 'grading_spread': {
@@ -181,7 +182,9 @@ function describe(signal: BuyThesisSignal, f: BuyThesisFeatures): string {
       if (age) parts.push(age);
       const listed = num(e, 'listedCount');
       if (listed != null) parts.push(`${count(listed, 'PSA 10 listing', 'PSA 10 listings')} seen`);
-      return parts.length > 0 ? parts.join('; ') : 'Rarity and set age are not recorded for this card.';
+      return parts.length > 0
+        ? parts.join('; ')
+        : 'Rarity and set age are not recorded for this card.';
     }
     case 'rarity_status':
       return typeof e.rarity === 'string' && e.rarity.trim() !== ''
@@ -223,7 +226,9 @@ function describe(signal: BuyThesisSignal, f: BuyThesisFeatures): string {
       if (volume != null && volume >= 3) {
         parts.push(`the latest reported volume is ${volume.toFixed(1)} times its 30-day average`);
       }
-      return parts.length > 0 ? parts.join('; ') : 'The price has moved abruptly in the last 14 days.';
+      return parts.length > 0
+        ? parts.join('; ')
+        : 'The price has moved abruptly in the last 14 days.';
     }
     case 'stale_data': {
       const since = num(e, 'daysSinceLastQuote');
@@ -236,7 +241,8 @@ function describe(signal: BuyThesisSignal, f: BuyThesisFeatures): string {
     case 'thin_market': {
       const quotes = num(e, 'historyLength');
       const volume = num(e, 'avgVolume30d');
-      if (quotes != null && quotes < 5) return `Only ${count(quotes, 'quote', 'quotes')} on record.`;
+      if (quotes != null && quotes < 5)
+        return `Only ${count(quotes, 'quote', 'quotes')} on record.`;
       if (volume != null) {
         return `Reported volume averages ${volume.toLocaleString('en-US')} a day over the last 30 days.`;
       }
@@ -278,7 +284,9 @@ function describe(signal: BuyThesisSignal, f: BuyThesisFeatures): string {
       if (lean == null) return 'A stored model forecast was used.';
       return (
         `The stored model forecast is ${lean}` +
-        (confidence != null ? `, with its own confidence at ${Math.round(confidence)} out of 100.` : '.') +
+        (confidence != null
+          ? `, with its own confidence at ${Math.round(confidence)} out of 100.`
+          : '.') +
         (mae != null
           ? ` Its earlier forecasts missed by ${(mae * 100).toFixed(1)}% on average.`
           : '')
@@ -311,7 +319,10 @@ function describe(signal: BuyThesisSignal, f: BuyThesisFeatures): string {
  * The same signal with a collector-facing name and sentence. Strength,
  * direction and evidence are unchanged.
  */
-export function explainSignal(signal: BuyThesisSignal, features: BuyThesisFeatures): BuyThesisSignal {
+export function explainSignal(
+  signal: BuyThesisSignal,
+  features: BuyThesisFeatures
+): BuyThesisSignal {
   return {
     ...signal,
     label: SIGNAL_LABELS[signal.id] ?? signal.label,

@@ -150,7 +150,13 @@ async function seed(db: Database): Promise<void> {
   for (let offset = 60; offset <= 90; offset++) {
     await history(MOTH_HOLO, day(offset), 'tcgdex', 4000 + offset);
   }
-  const thinSlab = (grader: string, grade: string, price: number, sold: number | null, soldOn: string | null) =>
+  const thinSlab = (
+    grader: string,
+    grade: string,
+    price: number,
+    sold: number | null,
+    soldOn: string | null
+  ) =>
     exec(
       db,
       `INSERT INTO graded_prices (cardId, variantKey, grader, grade, price, soldListings, listedCount, fetchedAt, verified, lastSoldPrice, lastSoldDate)
@@ -232,7 +238,9 @@ describe('buy thesis reference price', () => {
   it('does not call a sold guide and a market mark a source disagreement', async () => {
     const analysis = await getBuyThesisForCard(FOX);
     // Old behaviour: the $1,876 guide against the $2,265 catalog copy read as feeds disagreeing.
-    expect(analysis?.signals.find((signal) => signal.id === 'source_inconsistency')).toBeUndefined();
+    expect(
+      analysis?.signals.find((signal) => signal.id === 'source_inconsistency')
+    ).toBeUndefined();
   });
 
   it('analyses the finish that was asked for', async () => {

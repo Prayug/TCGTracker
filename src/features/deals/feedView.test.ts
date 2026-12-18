@@ -71,7 +71,11 @@ describe('feed status', () => {
     const quota = view({
       meta: meta({
         state: 'upstream_quota',
-        stateDetail: { retryAt: new Date(NOW - 60_000).toISOString(), stalledForMs: null, staleReason: null },
+        stateDetail: {
+          retryAt: new Date(NOW - 60_000).toISOString(),
+          stalledForMs: null,
+          staleReason: null,
+        },
       }),
       connection: 'connecting',
       receivedAt: NOW - 3_600_000,
@@ -101,7 +105,10 @@ describe('feed status', () => {
       expect(view({ ...at, lastErrorStatus: status }).state).toBe('reconnecting');
     }
     const fault = view({ ...at, lastErrorStatus: 500 });
-    expect(fault).toMatchObject({ state: 'server_error', title: 'TCGTracker could not load deals' });
+    expect(fault).toMatchObject({
+      state: 'server_error',
+      title: 'TCGTracker could not load deals',
+    });
     expect(fault.detail).toBe('Trying again in 20s. Showing deals from just now.');
     const busy = view({ ...at, lastErrorStatus: 429 });
     expect(busy).toMatchObject({ state: 'server_error', title: 'TCGTracker asked us to wait' });

@@ -133,7 +133,9 @@ describe('latest price by card id', () => {
       date: '2026-12-17',
       source: 'tcgcsv',
     });
-    expect(await getLatestCanonicalPriceByCardId(CARD, { variantKey: '1stEditionHolofoil' })).toBeNull();
+    expect(
+      await getLatestCanonicalPriceByCardId(CARD, { variantKey: '1stEditionHolofoil' })
+    ).toBeNull();
   });
 
   it('falls back to the canonical series for the same finish, never the dearest', async () => {
@@ -146,7 +148,9 @@ describe('latest price by card id', () => {
     expect(
       await getLatestCanonicalPriceByCardId(LEGACY_ONLY, { variantKey: 'reverseHolofoil' })
     ).toMatchObject({ price: 3 });
-    expect(await getLatestCanonicalPriceByCardId(LEGACY_ONLY, { variantKey: 'holofoil' })).toBeNull();
+    expect(
+      await getLatestCanonicalPriceByCardId(LEGACY_ONLY, { variantKey: 'holofoil' })
+    ).toBeNull();
   });
 
   it('returns nothing for a card with no price', async () => {

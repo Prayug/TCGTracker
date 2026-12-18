@@ -792,7 +792,13 @@ export function CardResearchPage() {
                   estimate as the only reference.
                 </Unavailable>
               ) : (
-                <div className="mt-3 overflow-x-auto">
+                <div
+                  className="mt-3 overflow-x-auto"
+                  role="region"
+                  aria-label="Recent sales by grade"
+                  tabIndex={0}
+                >
+                  {/* Focusable so the table can be scrolled from the keyboard on a phone. */}
                   <table className="ledger min-w-[640px]">
                     <thead>
                       <tr>

@@ -39,15 +39,13 @@ describe('AddToVaultModal keeps what the collector typed', () => {
   it('keeps a typed price when the page re-renders with a new card object', () => {
     const props = { isOpen: true, onClose: vi.fn(), finish: '1stEditionHolofoil' };
     const { rerender } = render(
-      <AddToVaultModal {...props} card={charizard} marketReferenceCents={40000} />,
+      <AddToVaultModal {...props} card={charizard} marketReferenceCents={40000} />
     );
     fireEvent.change(priceField(), { target: { value: '400' } });
 
     // Same card, new object identity and a refreshed reference: a parent
     // re-render, not a new dialog. The typed price must survive it.
-    rerender(
-      <AddToVaultModal {...props} card={{ ...charizard }} marketReferenceCents={41000} />,
-    );
+    rerender(<AddToVaultModal {...props} card={{ ...charizard }} marketReferenceCents={41000} />);
     expect(priceField().value).toBe('400');
   });
 
@@ -64,7 +62,7 @@ describe('AddToVaultModal keeps what the collector typed', () => {
   it('starts empty again when it opens for another card or finish', () => {
     const props = { isOpen: true, onClose: vi.fn() };
     const { rerender } = render(
-      <AddToVaultModal {...props} card={charizard} finish="1stEditionHolofoil" />,
+      <AddToVaultModal {...props} card={charizard} finish="1stEditionHolofoil" />
     );
     fireEvent.change(priceField(), { target: { value: '400' } });
 
@@ -84,7 +82,7 @@ describe('AddToVaultModal keeps what the collector typed', () => {
         card={charizard}
         initialPurchasePrice={12.5}
         marketReferenceCents={40000}
-      />,
+      />
     );
     expect(priceField().value).toBe('12.50');
   });

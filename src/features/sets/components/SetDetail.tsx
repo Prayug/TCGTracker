@@ -552,7 +552,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
                   : s === 'missing'
                     ? 'Missing'
                     : 'Wanted'}
-              <span className="ml-1.5 font-mono text-[12px] opacity-80">{counts[s]}</span>
+              <span className="ml-1.5 font-mono text-[12px]">{counts[s]}</span>
             </button>
           ))}
         </div>
