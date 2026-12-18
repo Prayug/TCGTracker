@@ -156,9 +156,9 @@ export function collapseSlabMembers(members: MoverMember[]): MoverMember[] {
 }
 
 /**
- * The PSA 10 feed reads every graded series, One Piece slabs included; the
- * overview's segments are Pokémon eras, so other games' prints are set aside
- * and counted rather than mixed in.
+ * The overview's segments are Pokémon eras, so another game's print is set
+ * aside and counted rather than mixed in. The PSA 10 feed already skips One
+ * Piece catalog ids; this is the overview's own guard and count.
  */
 export function splitOtherGame(members: MoverMember[]): { kept: MoverMember[]; dropped: number } {
   const kept = members.filter((m) => !isOnePieceCatalogId(m.cardId ?? m.key));

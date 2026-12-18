@@ -51,7 +51,11 @@ export function selectOutboundEvidence(
     if (allowed.has(item.id)) outbound.push(item);
     else withheldPrivate += 1;
   }
-  return { outbound, withheldPrivate, blocked: privateItems > 0 && withheldPrivate === privateItems };
+  return {
+    outbound,
+    withheldPrivate,
+    blocked: privateItems > 0 && withheldPrivate === privateItems,
+  };
 }
 
 /**

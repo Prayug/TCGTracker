@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Modal } from '../../../components/common/Modal';
+import { finishLabel } from '../finishLabel';
 import { finishName } from '../../vault/lots/lotModel';
 import { formatMinor, type Want } from '../wantModel';
 
@@ -81,11 +82,15 @@ export function ResolveWantsDialog({
                   <span className="min-w-0 flex-1 font-display text-[15px] text-ink-primary">
                     {m.name}
                     <span className="block font-sans text-[12.5px] text-ink-secondary">
-                      {m.finish ? finishName(m.finish) : 'Any finish'}
-                      {m.condition ? ` · ${m.condition} or better` : ''}
-                      {m.target
-                        ? ` · target ${formatMinor(m.target.cents, m.target.currency)}`
-                        : ''}
+                      {[
+                        finishLabel(m.game, m.finish),
+                        m.condition ? `${m.condition} or better` : null,
+                        m.target
+                          ? `target ${formatMinor(m.target.cents, m.target.currency)}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || m.setName}
                     </span>
                   </span>
                 </label>

@@ -38,7 +38,9 @@ export function ScopeHistory({
   summary: ScopeSummary;
 }) {
   const [range, setRange] = useState<ValueHistoryRange>('90d');
-  const [data, setData] = useState<SetScopeHistory | null>(null);
+  // An answer is kept with what it was asked for, so a late or previous answer
+  // (another scope, set, game or missing basket) is never drawn under this one's label.
+  const [answer, setAnswer] = useState<{ key: string; history: SetScopeHistory } | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -59,12 +61,17 @@ export function ScopeHistory({
     [partial, summary.statuses]
   );
 
+  const answerKey = `${game}|${setId}|${scopeKey}|${basketKey}`;
+  const data = answer && answer.key === answerKey ? answer.history : null;
+
   useEffect(() => {
+    // Every change supersedes the request in flight, including one to an empty scope.
+    const id = ++request.current;
     if (summary.required === 0) {
-      setData(null);
+      setAnswer(null);
+      setLoading(false);
       return;
     }
-    const id = ++request.current;
     setLoading(true);
     setFailed(false);
     // Rebuilt from its key: the scope object changes identity whenever the URL does.
@@ -78,36 +85,41 @@ export function ScopeHistory({
         game
       )
       .then((h) => {
-        if (id === request.current) setData(h);
+        if (id === request.current) setAnswer({ key: answerKey, history: h });
       })
       .catch(() => {
         if (id !== request.current) return;
-        setData(null);
+        setAnswer(null);
         setFailed(true);
       })
       .finally(() => {
         if (id === request.current) setLoading(false);
       });
-  }, [setId, game, range, scopeKey, basketKey, attempt, summary.required]);
+  }, [setId, game, range, scopeKey, basketKey, answerKey, attempt, summary.required]);
 
   const label = scopeLabel(scope);
   const series = useMemo(() => {
     if (!data) return [];
     const toPoints = (b: BasketHistory) =>
       b.points.map((p) => ({ date: p.date, price: centsToDollars(p.valueCents) }));
+    // A line that follows fewer slots than its basket says so, so its last point is
+    // never read as the figure above it (which sums every priced slot today).
+    const slotsOf = (b: BasketHistory) =>
+      b.stableCount < b.basketCount ? `, ${b.stableCount} of ${b.basketCount} slots` : '';
     const out = [];
     if (data.value.meetsCoverageRule) {
       out.push({
         key: 'value',
-        label: `Set value (${label.toLowerCase()})`,
+        label: `Set value (${label.toLowerCase()}${slotsOf(data.value)})`,
         color: 'var(--chart-series-1)',
         points: toPoints(data.value),
       });
     }
     if (data.completion?.meetsCoverageRule) {
+      const slots = slotsOf(data.completion);
       out.push({
         key: 'completion',
-        label: "Today's missing slots",
+        label: slots ? `Today's missing slots (${slots.slice(2)})` : "Today's missing slots",
         color: 'var(--chart-series-2)',
         points: toPoints(data.completion),
       });

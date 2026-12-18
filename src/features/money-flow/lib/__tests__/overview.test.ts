@@ -16,10 +16,14 @@ import {
   MOVE_SCALE,
   moveSizeOf,
   overviewNotice,
+  printScopeKeys,
   rankMoves,
   scopeRows,
+  segmentLines,
+  summaryBreadth,
   type ScopeSets,
 } from '../overview';
+import type { MoneyFlowCohort } from '@tcgtracker/shared';
 
 function row(
   key: string,
@@ -31,6 +35,7 @@ function row(
     specials: MoneyFlowSpecial[];
     setId: string;
     cardId: string | null;
+    variant: string | null;
   }> = {}
 ): MoneyFlowMember {
   const moveCents = currentCents - previousCents;
@@ -41,6 +46,7 @@ function row(
     setId: extra.setId ?? 'swsh7',
     setName: 'Evolving Skies',
     finish: extra.finish ?? 'raw',
+    variant: extra.variant ?? null,
     era: extra.era ?? 'modern',
     specials: extra.specials ?? [],
     previousCents,
@@ -443,5 +449,189 @@ describe('dated states', () => {
     });
     expect(n?.kind).toBe('stale');
     expect(n?.title).toMatch(/Dec 18/);
+  });
+});
+
+describe('a read whose rows are only its largest moves', () => {
+  const bucket = (key: string, count: number) => ({
+    key,
+    label: key,
+    minPct: null,
+    maxPct: null,
+    count,
+    sharePct: 0,
+  });
+
+  it('takes breadth from the server counts, unchanged prints included', () => {
+    const data = payload(ROWS.slice(0, 2), {
+      membersTotal: 1000,
+      summary: {
+        ...payload(ROWS).summary,
+        risingCount: 480,
+        fallingCount: 470,
+        flatCount: 50,
+        trackedCount: 1000,
+        medianMovePct: 0.4,
+      },
+      breadthBuckets: [
+        bucket('lt_n10', 100),
+        bucket('n10_n5', 120),
+        bucket('n5_0', 250),
+        bucket('flat', 50),
+        bucket('0_5', 300),
+        bucket('5_10', 100),
+        bucket('gt_10', 80),
+      ],
+    });
+    expect(flowRows(data).complete).toBe(false);
+    const b = summaryBreadth(data);
+    expect([b.rising, b.flat, b.falling, b.total]).toEqual([480, 50, 470, 1000]);
+    expect(b.risingPct).toBe(48);
+    expect(b.medianMovePct).toBe(0.4);
+    expect(b.buckets.map((x) => [x.key, x.label, x.count, x.sharePct])).toEqual([
+      ['lt_n10', 'Down 10% or more', 100, 10],
+      ['n10_n5', 'Down 5 to 10%', 120, 12],
+      ['n5_0', 'Down under 5%', 250, 25],
+      ['flat', 'Unchanged', 50, 5],
+      ['0_5', 'Up under 5%', 300, 30],
+      ['5_10', 'Up 5 to 10%', 100, 10],
+      ['gt_10', 'Up 10% or more', 80, 8],
+    ]);
+    // The listed rows alone would have said two rose and none were unchanged.
+    expect(breadthOf(flowRows(data).rows).rising).toBe(2);
+  });
+
+  it('keeps an older server’s own bucket labels rather than relabelling them', () => {
+    const data = payload(ROWS.slice(0, 1), {
+      membersTotal: 10,
+      summary: { ...payload(ROWS).summary, risingCount: 6, fallingCount: 4, trackedCount: 10 },
+      breadthBuckets: [
+        { ...bucket('0_5', 6), label: '0–5%' },
+        { ...bucket('n5_0', 4), label: '−5–0%' },
+      ],
+    });
+    expect(summaryBreadth(data).buckets.map((x) => [x.label, x.count])).toEqual([
+      ['0–5%', 6],
+      ['−5–0%', 4],
+    ]);
+  });
+
+  it('sizes segments from the server totals and still opens the listed rows', () => {
+    const cohort = {
+      id: 'era_finish:vintage|raw',
+      kind: 'era_finish',
+      key: 'vintage|raw',
+      label: 'Vintage · Raw',
+      era: 'vintage',
+      finish: 'raw',
+      sampleSize: 40,
+      netDollarMove: -812.34,
+      medianReturnPct: -1.25,
+      exemplars: [],
+    } as unknown as MoneyFlowCohort;
+    const [whole] = segmentLines([cohort], ROWS, true);
+    expect(whole).toMatchObject({ count: 40, listed: 2, netCents: -81234, medianPct: -1.25 });
+    // From the rows on hand: two vintage raw prints, -$236.01 and -$2.00.
+    const [listed] = segmentLines([cohort], ROWS, false);
+    expect(listed).toMatchObject({ count: 2, listed: 2, netCents: -23801 });
+  });
+});
+
+describe('exact exclusions', () => {
+  it('uses the server breakdown and accounts for every compared series once', () => {
+    const data = payload(ROWS, {
+      summary: { ...payload(ROWS).summary, trackedCount: 139 },
+      headline: { ...payload(ROWS).headline, filteredOutCount: 4 },
+      otherGameExcluded: 9,
+      overviewExcluded: {
+        belowFloor: { raw: 30, psa10: 6 },
+        slabFinishesMerged: 3,
+        duplicates: 2,
+      },
+    });
+    const e = exclusionsOf(data, market());
+    expect(e.exact).toEqual({
+      belowFloorRaw: 30,
+      belowFloorPsa10: 6,
+      slabFinishesMerged: 3,
+      duplicates: 2,
+    });
+    expect(e.belowOverviewFloor).toBe(36);
+    const compared = e.bases.reduce((n, b) => n + (b.compared ?? 0), 0);
+    // 164 raw + 29 PSA 10 compared = 139 tracked + 4 bulk + 9 other game + 36 under the floors + 3 merged + 2 repeats.
+    expect(compared).toBe(
+      e.tracked +
+        e.bulkDropped +
+        e.otherGame +
+        36 +
+        e.exact!.slabFinishesMerged +
+        e.exact!.duplicates
+    );
+  });
+
+  it('treats a damaged breakdown as unknown, never as zero', () => {
+    const data = payload(ROWS, {
+      overviewExcluded: { belowFloor: { raw: -1, psa10: 2 }, slabFinishesMerged: 0, duplicates: 0 },
+    } as Partial<MoneyFlowPayload>);
+    expect(exclusionsOf(data, null).exact).toBeNull();
+    expect(exclusionsOf(data, null).belowOverviewFloor).toBeNull();
+  });
+});
+
+describe('collector scopes by exact print', () => {
+  const sets = (owned: string[][], wanted: string[][] = []): ScopeSets => ({
+    owned: new Set(owned.map(([id]) => id)),
+    wanted: new Set(wanted.map(([id]) => id)),
+    startedSets: new Set(),
+    ownedPrints: new Set(
+      owned.flatMap(([cardId, finish, grade]) =>
+        printScopeKeys({
+          cardId,
+          finish: finish || null,
+          grade: grade ? { company: 'PSA', grade } : null,
+        })
+      )
+    ),
+    wantedPrints: new Set(
+      wanted.flatMap(([cardId, finish]) => printScopeKeys({ cardId, finish: finish || null }))
+    ),
+  });
+  const charizard1st = row('base1-4|1st', 633601, 680400, {
+    cardId: 'base1-4',
+    variant: '1st Edition Holofoil',
+  });
+  const charizardUnl = row('base1-4|unl', 45000, 47000, {
+    cardId: 'base1-4',
+    variant: 'Unlimited Holofoil',
+  });
+  const charizard10 = row('psa10:base1-4', 1475022, 1166400, {
+    cardId: 'base1-4',
+    finish: 'psa10',
+  });
+  const older = row('base1-4|old', 45000, 47000, { cardId: 'base1-4' });
+
+  it('matches a held raw finish to its own row only', () => {
+    const held = sets([['base1-4', 'unlimitedHolofoil']]);
+    expect(inScope(charizardUnl, 'holdings', held)).toBe(true);
+    expect(inScope(charizard1st, 'holdings', held)).toBe(false);
+    expect(inScope(charizard10, 'holdings', held)).toBe(false);
+  });
+
+  it('matches a PSA 10 slab to the PSA 10 row, and another grade to nothing', () => {
+    expect(inScope(charizard10, 'holdings', sets([['base1-4', '', '10']]))).toBe(true);
+    expect(inScope(charizardUnl, 'holdings', sets([['base1-4', '', '10']]))).toBe(false);
+    expect(inScope(charizard10, 'holdings', sets([['base1-4', '', '9']]))).toBe(false);
+  });
+
+  it('lets a copy or want with no stated finish match any raw finish of the card', () => {
+    const any = sets([['base1-4', '']], [['base1-4', '']]);
+    expect(inScope(charizard1st, 'holdings', any)).toBe(true);
+    expect(inScope(charizardUnl, 'wishlist', any)).toBe(true);
+    expect(inScope(charizard10, 'wishlist', any)).toBe(false);
+  });
+
+  it('places a row whose finish the server did not name by its card alone', () => {
+    expect(inScope(older, 'holdings', sets([['base1-4', 'unlimitedHolofoil']]))).toBe(true);
+    expect(inScope(older, 'holdings', sets([['base1-2', 'holofoil']]))).toBe(false);
   });
 });

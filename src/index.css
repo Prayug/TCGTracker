@@ -51,8 +51,9 @@
     --gold: #946c2c;
     --gold-muted: rgba(148, 108, 44, 0.12);
     --gold-line: #b58a43;
-    --warn: #9a6a10;
-    --warn-muted: rgba(154, 106, 16, 0.12);
+    /* 4.87:1 or better on every light surface, its own tint included (AA for small text). */
+    --warn: #7d560b;
+    --warn-muted: rgba(125, 86, 11, 0.12);
 
     --foil: #8a6427;
     --foil-muted: rgba(181, 138, 67, 0.14);

@@ -3,15 +3,14 @@ import { Link } from 'react-router-dom';
 import type { MoneyFlowCohort } from '@tcgtracker/shared';
 import { MONEY_FLOW_PSA10_MIN_PRICE, MONEY_FLOW_RAW_MIN_PRICE } from '@tcgtracker/shared';
 import { Artwork } from '../../../components/exchange/Artwork';
-import { cardPath } from '../../../components/exchange/paths';
 import type { MoneyFlowMember, MoneyFlowPayload } from '../../../services/moneyFlowApi';
 import {
   MOVE_SIZE_COPY,
   contributionOf,
   formatCents,
-  median,
   moveSizeOf,
   rankMoves,
+  segmentLines,
   shortDay,
   type Breadth,
   type Exclusions,
@@ -19,25 +18,46 @@ import {
   type RankBy,
   type Scope,
 } from '../lib/overview';
-import { SCOPE_COPY, SCOPE_PRINTS, artOf, finishText, type ImageIndex } from '../lib/rows';
+import {
+  SCOPE_COPY,
+  SCOPE_PRINTS,
+  artOf,
+  canTarget,
+  finishText,
+  researchPath,
+  type ImageIndex,
+  type TargetOutcome,
+} from '../lib/rows';
 import { cn } from '@/lib/utils';
 
 function Pct({ value, className }: { value: number | null; className?: string }) {
   if (value == null || !Number.isFinite(value)) {
     return <span className={cn('font-mono tabular-nums text-ink-muted', className)}>—</span>;
   }
+  // Signed and coloured only when the move survives rounding to one decimal.
+  const sign = Math.abs(value) < 0.05 ? 0 : Math.sign(value);
   return (
     <span
       className={cn(
         'font-mono tabular-nums',
-        value > 0 ? 'text-gain' : value < 0 ? 'text-loss' : 'text-ink-secondary',
+        sign > 0 ? 'text-gain' : sign < 0 ? 'text-loss' : 'text-ink-secondary',
         className
       )}
     >
-      {value > 0 ? '+' : value < 0 ? '−' : ''}
+      {sign > 0 ? '+' : sign < 0 ? '−' : ''}
       {Math.abs(value).toFixed(1)}%
     </span>
   );
+}
+
+/** What the wishlist now holds for a print the user targeted from this page. */
+function targetText(outcome: TargetOutcome): string {
+  if (outcome.cents == null) return 'On your wishlist';
+  const amount =
+    outcome.currency === 'USD'
+      ? formatCents(outcome.cents, { exact: true })
+      : `¥${outcome.cents.toLocaleString('en-US')}`;
+  return outcome.kind === 'set' ? `Target set at ${amount}` : `Already targeted at ${amount}`;
 }
 
 /* ------------------------------------------------------------------ lead */
@@ -66,7 +86,7 @@ export function Lead({
   images: ImageIndex;
   scale: MoveScale;
   onTarget: (row: MoneyFlowMember) => void;
-  targeted: ReadonlySet<string>;
+  targeted: ReadonlyMap<string, TargetOutcome>;
 }) {
   const span =
     baselineDate && asOfDate
@@ -127,7 +147,7 @@ function Featured({
   scale: MoveScale;
   baselineDate: string | null;
   onTarget: (row: MoneyFlowMember) => void;
-  targeted: ReadonlySet<string>;
+  targeted: ReadonlyMap<string, TargetOutcome>;
 }) {
   const up = row.moveCents > 0;
   const size = MOVE_SIZE_COPY[moveSizeOf(row, scale)];
@@ -252,29 +272,29 @@ export function RowActions({
 }: {
   row: MoneyFlowMember;
   onTarget: (row: MoneyFlowMember) => void;
-  targeted: ReadonlySet<string>;
+  targeted: ReadonlyMap<string, TargetOutcome>;
   className?: string;
 }) {
   if (!row.cardId) return null;
-  const done = targeted.has(row.cardId);
+  const done = targeted.get(row.key);
   return (
     <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]', className)}>
       <Link
-        to={cardPath(row.cardId)}
+        to={researchPath({ ...row, cardId: row.cardId })}
         className="inline-flex min-h-[44px] items-center text-accent hover:underline sm:min-h-0"
       >
         Research {row.name}
         <span className="sr-only"> ({finishText(row)})</span>
       </Link>
-      {row.moveCents > 0 ? (
+      {canTarget(row) ? (
         <button
           type="button"
           onClick={() => onTarget(row)}
-          disabled={done}
+          disabled={Boolean(done)}
           className="inline-flex min-h-[44px] items-center text-accent hover:underline disabled:text-ink-muted disabled:no-underline sm:min-h-0"
         >
           {done
-            ? `Target set at ${formatCents(row.previousCents, { exact: true })}`
+            ? targetText(done)
             : `Target ${formatCents(row.previousCents, { exact: true })}, the start price`}
         </button>
       ) : null}
@@ -284,13 +304,6 @@ export function RowActions({
 
 /* -------------------------------------------------------------- segments */
 
-interface SegmentLine {
-  cohort: MoneyFlowCohort;
-  count: number;
-  netCents: number;
-  medianPct: number | null;
-}
-
 /**
  * Era-and-finish segments and special groups as ranked bars of their summed
  * price change, each opening onto the exact prints behind it.
@@ -298,6 +311,7 @@ interface SegmentLine {
 export function SegmentBars({
   data,
   rows,
+  serverTotals,
   images,
   scale,
   onTarget,
@@ -306,26 +320,18 @@ export function SegmentBars({
 }: {
   data: MoneyFlowPayload;
   rows: MoneyFlowMember[];
+  /** The rows are only the largest moves of the whole read: size the bars from the server's totals. */
+  serverTotals: boolean;
   images: ImageIndex;
   scale: MoveScale;
   onTarget: (row: MoneyFlowMember) => void;
-  targeted: ReadonlySet<string>;
+  targeted: ReadonlyMap<string, TargetOutcome>;
   days: number;
 }) {
-  const lines = useMemo<SegmentLine[]>(() => {
-    return [...data.eraFinishes, ...data.specials]
-      .map((cohort) => {
-        const c = contributionOf(rows, cohort);
-        return {
-          cohort,
-          count: c.count,
-          netCents: c.netCents,
-          medianPct: median(c.rows.map((r) => r.changePercent)),
-        };
-      })
-      .filter((l) => l.count > 0)
-      .sort((a, b) => b.netCents - a.netCents || a.cohort.id.localeCompare(b.cohort.id));
-  }, [data, rows]);
+  const lines = useMemo(
+    () => segmentLines([...data.eraFinishes, ...data.specials], rows, serverTotals),
+    [data, rows, serverTotals]
+  );
   const [open, setOpen] = useState<string | null>(null);
   const max = Math.max(1, ...lines.map((l) => Math.abs(l.netCents)));
 
@@ -345,7 +351,8 @@ export function SegmentBars({
         <ul className="mt-1">
           {lines.map((l) => {
             const expanded = open === l.cohort.id;
-            const up = l.netCents >= 0;
+            const up = l.netCents > 0;
+            const down = l.netCents < 0;
             const width = (Math.abs(l.netCents) / max) * 50;
             return (
               <li key={l.cohort.id} className="border-b border-rule">
@@ -364,7 +371,7 @@ export function SegmentBars({
                       <span className="font-mono tabular-nums">
                         {l.medianPct == null
                           ? '—'
-                          : `${l.medianPct > 0 ? '+' : ''}${l.medianPct.toFixed(1)}%`}
+                          : `${l.medianPct > 0 ? '+' : l.medianPct < 0 ? '−' : ''}${Math.abs(l.medianPct).toFixed(1)}%`}
                       </span>
                     </span>
                   </span>
@@ -373,7 +380,7 @@ export function SegmentBars({
                     <span
                       className={cn(
                         'absolute inset-y-0.5 rounded-[2px]',
-                        up ? 'left-1/2 bg-gain' : 'right-1/2 bg-loss'
+                        down ? 'right-1/2 bg-loss' : 'left-1/2 bg-gain'
                       )}
                       style={{ width: `${width}%` }}
                     />
@@ -381,15 +388,17 @@ export function SegmentBars({
                   <span
                     className={cn(
                       'text-right font-mono text-[12.5px] tabular-nums',
-                      up ? 'text-gain' : 'text-loss'
+                      up ? 'text-gain' : down ? 'text-loss' : 'text-ink-secondary'
                     )}
                   >
-                    {up ? '↗' : '↘'} {formatCents(l.netCents, { signed: true })}
+                    {up ? '↗ ' : down ? '↘ ' : ''}
+                    {formatCents(l.netCents, { signed: true })}
                   </span>
                 </button>
                 {expanded ? (
                   <Contributors
                     rows={rows}
+                    total={l.count}
                     cohort={l.cohort}
                     images={images}
                     scale={scale}
@@ -412,6 +421,7 @@ export function SegmentBars({
 
 function Contributors({
   rows,
+  total,
   cohort,
   images,
   scale,
@@ -419,11 +429,13 @@ function Contributors({
   targeted,
 }: {
   rows: MoneyFlowMember[];
+  /** Prints in the whole segment; more than the listed rows when the list is partial. */
+  total: number;
   cohort: MoneyFlowCohort;
   images: ImageIndex;
   scale: MoveScale;
   onTarget: (row: MoneyFlowMember) => void;
-  targeted: ReadonlySet<string>;
+  targeted: ReadonlyMap<string, TargetOutcome>;
 }) {
   const c = useMemo(() => contributionOf(rows, cohort), [rows, cohort]);
   const [limit, setLimit] = useState(6);
@@ -440,7 +452,10 @@ function Contributors({
         </span>
         , net{' '}
         <span className="font-mono tabular-nums">{formatCents(c.netCents, { signed: true })}</span>{' '}
-        across {c.count} {c.count === 1 ? 'print' : 'prints'}.
+        across {c.count} {c.count === 1 ? 'print' : 'prints'}
+        {total > c.count
+          ? `, the largest moves of its ${total.toLocaleString()}; shares are of these listed prints.`
+          : '.'}
       </p>
       <ol className="mt-2">
         {c.rows.slice(0, limit).map((r) => (
@@ -477,23 +492,27 @@ function TargetButton({
 }: {
   row: MoneyFlowMember;
   onTarget: (row: MoneyFlowMember) => void;
-  targeted: ReadonlySet<string>;
+  targeted: ReadonlyMap<string, TargetOutcome>;
 }) {
-  if (!row.cardId || row.moveCents <= 0) return null;
-  const done = targeted.has(row.cardId);
+  if (!canTarget(row)) return null;
+  const done = targeted.get(row.key);
   return (
     <button
       type="button"
       onClick={() => onTarget(row)}
-      disabled={done}
+      disabled={Boolean(done)}
       aria-label={
         done
-          ? `Wishlist target set for ${row.name} at ${formatCents(row.previousCents, { exact: true })}`
-          : `Set a wishlist target for ${row.name} at ${formatCents(row.previousCents, { exact: true })}, its start-of-window price`
+          ? `${row.name}, ${finishText(row)}: ${targetText(done)}`
+          : `Set a wishlist target for ${row.name}, ${finishText(row)}, at ${formatCents(row.previousCents, { exact: true })}, its start-of-window price`
       }
       className="inline-flex min-h-[44px] items-center text-[12.5px] text-accent hover:underline disabled:text-ink-muted disabled:no-underline sm:min-h-0"
     >
-      {done ? 'Target set' : `Target ${formatCents(row.previousCents, { exact: true })}`}
+      {done
+        ? done.kind === 'set'
+          ? 'Target set'
+          : 'Already targeted'
+        : `Target ${formatCents(row.previousCents, { exact: true })}`}
     </button>
   );
 }
@@ -511,7 +530,7 @@ export function MoveRow({
   scale: MoveScale;
   share?: number;
   onTarget: (row: MoneyFlowMember) => void;
-  targeted: ReadonlySet<string>;
+  targeted: ReadonlyMap<string, TargetOutcome>;
 }) {
   const up = row.moveCents > 0;
   const size = MOVE_SIZE_COPY[moveSizeOf(row, scale)];
@@ -538,7 +557,7 @@ export function MoveRow({
     <li className="flex items-start gap-3 border-t border-rule py-2.5 first:border-t-0">
       {row.cardId ? (
         <Link
-          to={cardPath(row.cardId)}
+          to={researchPath({ ...row, cardId: row.cardId })}
           className={cn(identityClass, 'hover:bg-surface-hover')}
           aria-label={`Research ${row.name}, ${finishText(row)}`}
         >
@@ -583,7 +602,7 @@ function MoveColumn({
   images: ImageIndex;
   scale: MoveScale;
   onTarget: (row: MoneyFlowMember) => void;
-  targeted: ReadonlySet<string>;
+  targeted: ReadonlyMap<string, TargetOutcome>;
   className?: string;
 }) {
   const [limit, setLimit] = useState(10);
@@ -641,7 +660,7 @@ export function MoveList({
   images: ImageIndex;
   scale: MoveScale;
   onTarget: (row: MoneyFlowMember) => void;
-  targeted: ReadonlySet<string>;
+  targeted: ReadonlyMap<string, TargetOutcome>;
   days: number;
   scope: Scope;
 }) {
@@ -743,7 +762,7 @@ export function MeasureNote({
             {MONEY_FLOW_RAW_MIN_PRICE} or more, PSA 10 at ${MONEY_FLOW_PSA10_MIN_PRICE} or more).{' '}
             {complete
               ? ''
-              : `This server listed ${listed.toLocaleString()} of the ${total.toLocaleString()} prints; segment and scope figures use the listed ones.`}
+              : `${listed.toLocaleString()} of the ${total.toLocaleString()} prints are listed here, largest moves first. Breadth and segment totals cover all ${total.toLocaleString()}; your collector views, opened segments and the ranked lists use the listed prints.`}
           </p>
         </div>
         <dl className="space-y-4 text-[13px]">
@@ -787,9 +806,17 @@ export function MeasureNote({
           <div>
             <dt className="font-medium text-ink-primary">Overview floors</dt>
             <dd className="mt-1 text-ink-secondary">
-              {exclusions.belowOverviewFloor != null
-                ? `${exclusions.belowOverviewFloor.toLocaleString()} compared prints are under $${MONEY_FLOW_RAW_MIN_PRICE} raw or $${MONEY_FLOW_PSA10_MIN_PRICE} PSA 10 and are not in the read. `
-                : 'How many compared prints sit under the overview floors is not known for this read. '}
+              {exclusions.exact
+                ? `${exclusions.exact.belowFloorRaw.toLocaleString()} raw ${exclusions.exact.belowFloorRaw === 1 ? 'print' : 'prints'} under $${MONEY_FLOW_RAW_MIN_PRICE} and ${exclusions.exact.belowFloorPsa10.toLocaleString()} PSA 10 series under $${MONEY_FLOW_PSA10_MIN_PRICE} had comparable prices but are not in the read. `
+                : exclusions.belowOverviewFloor != null
+                  ? `${exclusions.belowOverviewFloor.toLocaleString()} compared prints are under $${MONEY_FLOW_RAW_MIN_PRICE} raw or $${MONEY_FLOW_PSA10_MIN_PRICE} PSA 10, or repeat a print already counted, and are not in the read. `
+                  : 'How many compared prints sit under the overview floors is not known for this read. '}
+              {exclusions.exact && exclusions.exact.slabFinishesMerged > 0
+                ? `${exclusions.exact.slabFinishesMerged.toLocaleString()} more PSA 10 ${exclusions.exact.slabFinishesMerged === 1 ? 'series was' : 'series were'} another finish of a card already counted; each card keeps its largest move. `
+                : ''}
+              {exclusions.exact && exclusions.exact.duplicates > 0
+                ? `${exclusions.exact.duplicates.toLocaleString()} repeated ${exclusions.exact.duplicates === 1 ? 'series was' : 'series were'} counted once. `
+                : ''}
               {exclusions.bulkDropped > 0
                 ? `${exclusions.bulkDropped.toLocaleString()} bulk or low-rarity prints were also left out. `
                 : ''}

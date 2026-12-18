@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { deviceMoneyFlowCache, type MoneyFlowPayload } from '../moneyFlowApi';
+import {
+  SAVED_MEMBER_LIMIT,
+  deviceMoneyFlowCache,
+  type MoneyFlowMember,
+  type MoneyFlowPayload,
+} from '../moneyFlowApi';
 
 const exemplar = (imageSmall: string | null) => ({
   productName: 'Umbreon VMAX',
@@ -83,5 +88,41 @@ describe('device copy of the overview', () => {
     expect(deviceMoneyFlowCache.read('pokemon:30')).toBeNull();
     localStorage.setItem('tcg_money_flow_v1:pokemon:30', JSON.stringify({ savedAt: 3 }));
     expect(deviceMoneyFlowCache.read('pokemon:30')).toBeNull();
+  });
+
+  it('keeps the largest moves of a long read and its true total, so the page knows it is partial', () => {
+    const member = (i: number): MoneyFlowMember => ({
+      key: `raw:p${String(i).padStart(4, '0')}`,
+      cardId: `swsh7-${i}`,
+      name: `Print ${i}`,
+      setId: 'swsh7',
+      setName: 'Evolving Skies',
+      finish: 'raw',
+      variant: 'Holofoil',
+      era: 'modern',
+      specials: [],
+      previousCents: 10_000,
+      // Alternating rises and falls; the size grows with i, with one tie at the cut.
+      currentCents: 10_000 + (i % 2 ? i : -i),
+      moveCents: i % 2 ? i : -i,
+      changePercent: i / 100,
+    });
+    const members = Array.from({ length: SAVED_MEMBER_LIMIT + 300 }, (_, i) => member(i + 1));
+    // Served out of order: the saved copy must not depend on it.
+    const shuffled = [...members].reverse();
+    shuffled.push({ ...member(800), key: 'raw:a-tie' });
+    deviceMoneyFlowCache.write('pokemon:30', {
+      data: { ...payload('https://images.example/a.png'), members: shuffled, membersTotal: 801 },
+      market: null,
+      savedAt: '2026-12-18T17:00:00Z',
+    });
+    const saved = deviceMoneyFlowCache.read('pokemon:30')!.data;
+    expect(saved.members).toHaveLength(SAVED_MEMBER_LIMIT);
+    expect(saved.membersTotal).toBe(801);
+    const sizes = saved.members!.map((m) => Math.abs(m.moveCents));
+    expect(sizes[0]).toBe(800);
+    expect(Math.min(...sizes)).toBe(800 - SAVED_MEMBER_LIMIT + 2);
+    // Equal moves list in key order, whatever order they arrived in.
+    expect(saved.members!.slice(0, 2).map((m) => m.key)).toEqual(['raw:a-tie', 'raw:p0800']);
   });
 });

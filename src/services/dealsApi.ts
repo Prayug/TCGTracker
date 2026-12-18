@@ -101,6 +101,16 @@ export async function saveDeal(deal: Deal, game: DealGame): Promise<SavedEbayDea
       discountPercentSnapshot: deal.discountPercent,
       matchConfidence: deal.matchConfidence,
       listingEndTime: deal.endDate,
+      // What it was compared with, so a saved slab is never set against the raw price later.
+      basis: {
+        condition: deal.dealCondition,
+        grader: deal.grader,
+        grade: deal.grade,
+        variantKey: deal.variantKey,
+        cardName: deal.cardName,
+        listingTitle: deal.listingTitle,
+        shippingKnown: deal.shippingKnown !== false,
+      },
     },
     { withCredentials: true }
   );

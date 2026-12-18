@@ -24,6 +24,13 @@ export const MONEY_FLOW_SLOW_MS = 5_000;
 export const MONEY_FLOW_REFRESH_POLL_MS = 5_000;
 export const MONEY_FLOW_REFRESH_POLLS = 12;
 
+/**
+ * A page left open (overnight, in a background tab) asks again when it is
+ * looked at after this long, so a new market day replaces the old one. The
+ * figures on screen stay, dated, until the new answer arrives.
+ */
+export const MONEY_FLOW_RECHECK_MS = 15 * 60_000;
+
 export interface MoneyFlowState {
   /** The game and window this state answers. Never another query's data. */
   key: string;
@@ -103,6 +110,8 @@ export function useMoneyFlow(
   nowRef.current = options.now ?? Date.now;
   const cacheRef = useRef(options.cache === undefined ? deviceMoneyFlowCache : options.cache);
   cacheRef.current = options.cache === undefined ? deviceMoneyFlowCache : options.cache;
+  /** When the current query last got an answer; null while none has arrived. */
+  const answeredAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -111,6 +120,7 @@ export function useMoneyFlow(
     let refreshPolls = 0;
     const startedAt = nowRef.current();
     const saved = cacheRef.current?.read(key) ?? null;
+    answeredAtRef.current = null;
 
     setState((prev) =>
       prev.key === key && prev.data
@@ -149,6 +159,7 @@ export function useMoneyFlow(
             ? { kind: 'timeout', status: 202, retryAfterMs: null }
             : result.failure;
           clearTimeout(slowTimer);
+          answeredAtRef.current = nowRef.current();
           if (result.data) {
             cacheRef.current?.write(key, {
               data: result.data,
@@ -193,6 +204,24 @@ export function useMoneyFlow(
   }, [days, game, key, attempt]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+
+  // Coming back to a page that answered long ago asks again (a new day, a repaired one).
+  useEffect(() => {
+    const recheck = () => {
+      if (document.visibilityState !== 'visible') return;
+      const answeredAt = answeredAtRef.current;
+      if (answeredAt != null && nowRef.current() - answeredAt >= MONEY_FLOW_RECHECK_MS) {
+        answeredAtRef.current = null;
+        setAttempt((n) => n + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', recheck);
+    window.addEventListener('focus', recheck);
+    return () => {
+      document.removeEventListener('visibilitychange', recheck);
+      window.removeEventListener('focus', recheck);
+    };
+  }, []);
 
   // The render right after a switch still holds the old query's state: hide it.
   if (state.key !== key) return { ...blank(key), retry };

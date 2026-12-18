@@ -403,7 +403,25 @@ export interface SavedEbayDeal {
   status: 'active' | 'ended' | 'sold' | 'dismissed';
   createdAt: string;
   updatedAt: string;
+  /**
+   * Today's market on the saved row's own basis: the raw price for a raw copy,
+   * the same company and grade for a slab. Null when there is none, or when the
+   * row was saved before its basis was recorded.
+   */
   currentMarketValue: number | null;
+  /** What the listing was compared with when saved; null for rows saved before it was recorded. */
+  basis?: SavedDealBasis | null;
+}
+
+export interface SavedDealBasis {
+  condition: DealCondition;
+  grader: string | null;
+  grade: string | null;
+  variantKey: string | null;
+  cardName: string | null;
+  listingTitle: string | null;
+  /** False when eBay did not state shipping and the saved shipping is an allowance. */
+  shippingKnown: boolean | null;
 }
 
 export interface DealFiltersState {

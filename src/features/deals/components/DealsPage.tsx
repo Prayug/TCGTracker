@@ -58,6 +58,7 @@ export function DealsPage() {
     savedIds,
     loading: savedLoading,
     failed: savedFailed,
+    actionError: savedActionError,
     toggleSave,
     remove: removeSaved,
     dismiss,
@@ -309,11 +310,19 @@ export function DealsPage() {
                 step={0.05}
                 defaultValue={taxRate ?? ''}
                 placeholder="Not included"
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') event.currentTarget.blur();
+                }}
                 onBlur={(event) => {
-                  const value =
+                  const typed =
                     event.target.value.trim() === '' ? null : Number(event.target.value);
-                  if (value !== taxRate)
-                    setTaxRate(value != null && Number.isFinite(value) ? value : null);
+                  // Only a rate the totals can use is kept; the box always shows the rate applied.
+                  const applied =
+                    typed != null && Number.isFinite(typed) && typed > 0 && typed <= 25
+                      ? typed
+                      : null;
+                  if (applied !== taxRate) setTaxRate(applied);
+                  event.target.value = applied == null ? '' : String(applied);
                 }}
                 className="input h-11 w-32 sm:h-9"
               />
@@ -329,6 +338,13 @@ export function DealsPage() {
 
       <div id="deals-panel" role="tabpanel" aria-labelledby={`deals-tab-${tab}`}>
         <h2 className="sr-only">{TABS.find((item) => item.id === tab)?.label} listings</h2>
+        <p role="status">
+          {savedActionError ? (
+            <span className="mb-3 block border-l-2 border-warn pl-3 text-[13px] text-ink-primary">
+              {savedActionError}
+            </span>
+          ) : null}
+        </p>
         {tab === 'saved' ? (
           <SavedDeals
             saved={saved}

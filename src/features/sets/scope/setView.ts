@@ -1,3 +1,4 @@
+import { pricing } from '@tcgtracker/shared';
 import type { OnePieceCard } from '../../../types/onepiece';
 import type { SetTrackerCard } from '../../../services/setTrackerService';
 import {
@@ -7,6 +8,7 @@ import {
   slotsFromCatalogCards,
   slotsFromPrints,
   type ScopeSlot,
+  type SlotStatus,
 } from './setScope';
 
 /** A slot with the card to draw for it. */
@@ -36,7 +38,10 @@ export function buildPokemonSlotViews(cards: SetTrackerCard[]): SetSlotViews {
     return {
       slot,
       card: cardById.get(slot.cardId)!,
-      tag: slot.role === 'primary' ? null : (label ?? 'Reverse holo'),
+      tag:
+        slot.role === 'primary'
+          ? null
+          : (label ?? (slot.role === 'reverse' ? 'Reverse holo' : 'Other finish')),
       variantKey:
         finish?.catalogKey ??
         (slot.role === 'reverse' ? 'reverseHolofoil' : (finish?.finish ?? null)),
@@ -119,4 +124,25 @@ export function slotDisplayName(view: Pick<SetSlotView, 'card' | 'tag'>): string
   }
   if (name.toLowerCase().includes(tag.toLowerCase())) return name;
   return `${name} (${tag})`;
+}
+
+/**
+ * The feed behind every priced slot of a scope, as receipts name it ("TCGplayer
+ * daily export"), or null when the priced slots carry more than one feed or a
+ * price arrived with no quote behind it. Unpriced slots do not count.
+ */
+export function scopePriceSource(
+  statuses: readonly SlotStatus[],
+  viewBySlot: ReadonlyMap<string, SetSlotView>
+): string | null {
+  let feed: string | null = null;
+  for (const status of statuses) {
+    if (status.slot.priceCents == null) continue;
+    const view = viewBySlot.get(status.slot.slotId);
+    const quoteFeed =
+      view?.card.finishes?.find((f) => f.slotId === status.slot.slotId)?.quote?.feed ?? null;
+    if (!quoteFeed || (feed != null && feed !== quoteFeed)) return null;
+    feed = quoteFeed;
+  }
+  return feed == null ? null : pricing.feedLabel(feed);
 }

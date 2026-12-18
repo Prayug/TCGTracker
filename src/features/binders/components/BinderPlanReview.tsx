@@ -302,7 +302,7 @@ const Pocket: React.FC<{ pocket: PlannedPocket; onToggleLock: () => void }> = ({
         <figcaption className="mt-1 min-w-0">
           <span
             className="block truncate font-display text-[13.5px] leading-snug text-ink-primary"
-            title={`${pocket.name} · ${pocket.setName} ${pocket.number}`}
+            title={`${pocket.name} · ${pocket.setName} ${pocket.number}${pocket.reason ? ` · ${pocket.reason}` : ''}`}
           >
             {pocket.name}
           </span>

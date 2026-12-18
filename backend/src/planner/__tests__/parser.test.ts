@@ -46,6 +46,21 @@ describe('planner prompt reader', () => {
     });
   });
 
+  it('reads One Piece alt art as the parallel prints the catalog marks', () => {
+    // The One Piece catalog marks alternate arts as parallels (_p1, "(Parallel)"),
+    // so an alt-art wish must become a treatment its cards can actually carry.
+    const op = parsePrompt('A one piece page in red, alt art', VOCAB);
+    expect(op.constraints.treatments).toEqual(['parallel']);
+    expect(op.items.find((i) => i.field === 'treatments')?.phrase).toBe('alt art');
+    const both = parsePrompt('one piece parallels and alternate arts', VOCAB);
+    expect(both.constraints.treatments).toEqual(['parallel']);
+    // Pokémon keeps alternate art; "parallel" is not a Pokémon treatment, so it is reported.
+    expect(parsePrompt('Umbreon alt art', VOCAB).constraints.treatments).toEqual(['alt_art']);
+    const pokemonParallel = parsePrompt('Umbreon parallel', VOCAB);
+    expect(pokemonParallel.constraints.treatments).toEqual([]);
+    expect(pokemonParallel.ignored).toContain('parallel');
+  });
+
   it('reads a One Piece crew from the catalog sub-types, short or in full', () => {
     const vocab = { ...VOCAB, crews: ['Straw Hat Crew', 'Whitebeard Pirates', 'Navy'] };
     const short = parsePrompt('A one piece page of straw hats in red, under $60', vocab);

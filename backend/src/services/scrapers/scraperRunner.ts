@@ -64,7 +64,12 @@ interface StoredSourceRow {
   is_copy: number;
 }
 
-const voiceOf = (source: { sourceType: string; authorKey: string | null; outlet: string; urlKey?: string }) =>
+const voiceOf = (source: {
+  sourceType: string;
+  authorKey: string | null;
+  outlet: string;
+  urlKey?: string;
+}) =>
   source.sourceType === 'social'
     ? (source.authorKey ?? source.urlKey ?? source.outlet)
     : (source.authorKey ?? source.outlet);
@@ -165,7 +170,11 @@ async function mergeStory(
     existing
       .filter((source) => !source.is_copy)
       .map((source) =>
-        voiceOf({ sourceType: source.source_type, authorKey: source.author_key, outlet: source.outlet })
+        voiceOf({
+          sourceType: source.source_type,
+          authorKey: source.author_key,
+          outlet: source.outlet,
+        })
       )
   );
   // The same words as the story already on file add a source, not a voice.
@@ -227,6 +236,8 @@ async function mergeStory(
 export interface StoreResult {
   newStories: number;
   mergedStories: number;
+  /** Stories that could not be written. Reported, never counted as stored. */
+  failed: number;
 }
 
 /**
@@ -242,6 +253,7 @@ export async function storeSignalStories(
   const nowIso = new Date(now).toISOString();
   let newStories = 0;
   let mergedStories = 0;
+  let failed = 0;
 
   for (const story of stories) {
     try {
@@ -269,10 +281,11 @@ export async function storeSignalStories(
         newStories += 1;
       }
     } catch (err) {
+      failed += 1;
       logger.warn(`Failed to store signal story: ${(err as Error).message}`);
     }
   }
-  return { newStories, mergedStories };
+  return { newStories, mergedStories, failed };
 }
 
 /** Removes stories that expired longer ago than the retention window. */
@@ -351,7 +364,8 @@ export async function runSignalScrape(options: SignalScrapeOptions = {}): Promis
   }
 
   const stories = clusterSignals(linked);
-  const { newStories, mergedStories } = await storeSignalStories(db, stories, now());
+  const { newStories, mergedStories, failed } = await storeSignalStories(db, stories, now());
+  if (failed > 0) errors.push(`${failed} of ${stories.length} stories could not be stored`);
   const pruned = await pruneExpiredSignals(db, now()).catch(() => 0);
   if (pruned > 0) logger.info(`Removed ${pruned} signals past retention`);
 

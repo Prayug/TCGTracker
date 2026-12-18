@@ -106,10 +106,14 @@ export const OpenPacksPage: React.FC<OpenPacksPageProps> = ({ service }) => {
           game. Switch games to use it, or open Pokémon play-money packs instead.
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn-primary" onClick={() => setGame('onepiece')}>
+          <button
+            type="button"
+            className="btn-primary h-11 sm:h-9"
+            onClick={() => setGame('onepiece')}
+          >
             Switch to One Piece
           </button>
-          <Link to="/packs" className="btn-secondary">
+          <Link to="/packs" className="btn-secondary h-11 sm:h-9">
             {playMoneyPacksLabel(false)}
           </Link>
         </div>
@@ -136,6 +140,8 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [pullsRefresh, setPullsRefresh] = useState(0);
   const [saveFailed, setSaveFailed] = useState(false);
+  /** Session packs already in the simulated collection, so none is saved twice. */
+  const [savedPackIds, setSavedPackIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedPack, setSelectedPack] = useState<OpenedPack | null>(null);
   const [bulkCount, setBulkCount] = useState(5);
   const [lastBulkCount, setLastBulkCount] = useState(5);
@@ -262,6 +268,27 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
       return saved;
     },
     [service]
+  );
+
+  /** Save the cards of these packs; only a save the browser accepted marks them kept. */
+  const saveOpenedPacks = useCallback(
+    (packs: OpenedPack[], cards: PullCard[], code: string, setName: string): boolean => {
+      const saved = handleSave(cards, code, setName);
+      if (saved) {
+        setSavedPackIds((prev) => {
+          const next = new Set(prev);
+          packs.forEach((p) => next.add(p.id));
+          return next;
+        });
+      }
+      return saved;
+    },
+    [handleSave]
+  );
+
+  const unsavedPacks = useMemo(
+    () => sessionPacks.filter((p) => !savedPackIds.has(p.id)),
+    [sessionPacks, savedPackIds]
   );
 
   const sessionCards = useMemo(
@@ -433,7 +460,7 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
                   Opening {describeOpening(rip.opening)}…
                   {rip.slow ? ' The card list is taking longer than usual.' : ''}
                 </span>
-                <button type="button" className="btn-ghost h-8" onClick={cancelOpening}>
+                <button type="button" className="btn-ghost h-11 sm:h-8" onClick={cancelOpening}>
                   <X className="h-4 w-4" aria-hidden />
                   Cancel
                 </button>
@@ -455,14 +482,14 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
                   {rip.error.retryable ? (
                     <button
                       type="button"
-                      className="btn-primary h-9"
+                      className="btn-primary h-11 sm:h-9"
                       onClick={() => void runOpening(rip.opening)}
                     >
                       <RotateCcw className="h-4 w-4" aria-hidden />
                       Try again
                     </button>
                   ) : null}
-                  <button type="button" className="btn-ghost h-9" onClick={cancelOpening}>
+                  <button type="button" className="btn-ghost h-11 sm:h-9" onClick={cancelOpening}>
                     Dismiss
                   </button>
                 </div>
@@ -567,9 +594,11 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
                 This session
               </span>
             </div>
-            <div className="flex items-center gap-4 text-sm">
-              <span className="tabular-nums text-ink-muted">{sessionCards.length} cards</span>
-              <span className="tabular-nums text-ink-secondary">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+              <span className="whitespace-nowrap tabular-nums text-ink-muted">
+                {sessionCards.length} cards
+              </span>
+              <span className="whitespace-nowrap tabular-nums text-ink-secondary">
                 {formatCurrency(sessionValue.sum)} market
                 {sessionValue.unpriced ? (
                   <span className="text-ink-muted"> · {sessionValue.unpriced} unpriced</span>
@@ -578,20 +607,31 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
               <button
                 type="button"
                 onClick={() => {
-                  const byCode = new Map<string, { cards: PullCard[]; setName: string }>();
-                  sessionPacks.forEach((p) => {
-                    const entry = byCode.get(p.code) ?? { cards: [], setName: p.setName };
+                  const byCode = new Map<
+                    string,
+                    { packs: OpenedPack[]; cards: PullCard[]; setName: string }
+                  >();
+                  unsavedPacks.forEach((p) => {
+                    const entry = byCode.get(p.code) ?? {
+                      packs: [],
+                      cards: [],
+                      setName: p.setName,
+                    };
+                    entry.packs.push(p);
                     entry.cards.push(...fanCardsForPack(p));
                     byCode.set(p.code, entry);
                   });
-                  byCode.forEach(({ cards, setName }, code) => {
-                    handleSave(cards, code, setName);
+                  byCode.forEach(({ packs, cards, setName }, code) => {
+                    saveOpenedPacks(packs, cards, code, setName);
                   });
                 }}
-                className="btn-secondary h-9"
+                disabled={unsavedPacks.length === 0}
+                className="btn-secondary h-11 sm:h-9"
               >
                 <BookOpen className="h-3.5 w-3.5" aria-hidden />
-                Save all to simulated collection
+                {unsavedPacks.length === 0
+                  ? 'All session pulls saved'
+                  : 'Save all to simulated collection'}
               </button>
             </div>
           </div>
@@ -659,7 +699,9 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
         pack={selectedPack}
         isOpen={packModalOpen}
         onClose={() => setPackModalOpen(false)}
-        onSave={handleSave}
+        onSave={(cards, code, setName) =>
+          saveOpenedPacks(selectedPack ? [selectedPack] : [], cards, code, setName)
+        }
         onOpenAnother={() => {
           setPackModalOpen(false);
           startOpening('pack');
@@ -669,13 +711,17 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
         session={boxSession}
         isOpen={boxModalOpen}
         onClose={() => setBoxModalOpen(false)}
-        onSave={handleSave}
+        onSave={(cards, code, setName) =>
+          saveOpenedPacks(boxSession?.packs ?? [], cards, code, setName)
+        }
       />
       <BulkOpenModal
         session={bulkSession}
         isOpen={bulkModalOpen}
         onClose={() => setBulkModalOpen(false)}
-        onSave={handleSave}
+        onSave={(cards, code, setName) =>
+          saveOpenedPacks(bulkSession?.boxes.flatMap((b) => b.packs) ?? [], cards, code, setName)
+        }
         onRipAgain={() => {
           setBulkModalOpen(false);
           startOpening('bulk', lastBulkCount);

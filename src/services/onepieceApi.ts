@@ -213,7 +213,7 @@ class OnePieceApiService {
   async searchCards(query?: string, setId?: string): Promise<OnePieceCard[]> {
     if (!query || query.trim().length < 2) return [];
 
-    const cacheKey = `op_search_v3_${query}_${setId || 'all'}`;
+    const cacheKey = `op_search_v4_${query}_${setId || 'all'}`;
     const cached = cacheService.get<OnePieceCard[]>(cacheKey);
     if (cached) return cached;
 
@@ -224,7 +224,8 @@ class OnePieceApiService {
         limit: '2000',
       });
       const cards = (response.data || []).filter((c) => c?.id);
-      cacheService.set(cacheKey, cards, 10 * 60 * 1000);
+      // Results carry the day's market mark; a minute keeps a row from trailing the card page.
+      cacheService.set(cacheKey, cards, 60 * 1000);
       return cards;
     } catch (err) {
       console.error('Backend One Piece search failed, falling back to full OPTCG catalog:', err);

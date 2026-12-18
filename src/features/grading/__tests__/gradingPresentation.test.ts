@@ -126,6 +126,23 @@ describe('categorySummary', () => {
   });
 });
 
+describe('a category with no named defect but a finding in its notes', () => {
+  // The service can describe wear in `details` and leave `defects` empty; the
+  // step summary must not then say there is nothing wrong.
+  const corners = { score: 8.5, details: 'Light whitening on one corner.', defects: [] };
+
+  it('summarises from the notes instead of claiming no issues', () => {
+    expect(categorySummary('corners', corners)).toBe('Light whitening on one corner');
+    expect(humanCategoryNarrative('corners', corners)).toBe('Light whitening on one corner.');
+  });
+
+  it('still says no issues when there are no notes either', () => {
+    expect(categorySummary('edges', { score: 9.5, details: '', defects: [] })).toBe(
+      'No edges issues'
+    );
+  });
+});
+
 describe('photoQualityCaption', () => {
   it('describes photo quality as a band, not a pipeline percentage', () => {
     expect(photoQualityCaption(0.76)).toMatch(/moderate/i);

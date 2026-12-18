@@ -5,7 +5,6 @@ import { PageHeader, PageShell } from '../../../components/layout/PageShell';
 import { useToast } from '../../../components/common/Toast';
 import { useGame } from '../../../contexts/GameContext';
 import type { IdentifyCandidate } from '../../../services/cardScannerApi';
-import { fetchGradedPrices } from '../../../services/gradedPricesApi';
 import {
   getGradingHistory,
   getGradingReport,
@@ -15,8 +14,6 @@ import {
   ReviewInput,
   saveGradingReview,
 } from '../../../services/gradingService';
-import { onePieceApi } from '../../../services/onepieceApi';
-import { pokemonApi } from '../../../services/pokemonApi';
 import {
   GradingHistoryEntry,
   GradingReport,
@@ -25,10 +22,11 @@ import {
 } from '../../../types/grading';
 import { PokemonCard } from '../../../types/pokemon';
 import { formatCurrency } from '../../../utils/cardDisplay';
-import { AnyCard, getCardPrice } from '../../../utils/cardPrice';
+import { getCardQuote } from '../../../utils/cardPrice';
 import { compressImage } from '../../../utils/imageCompress';
 import { AttemptFailure } from '../../capture/components/AttemptFailure';
 import { CaptureTask } from '../../capture/components/CaptureTask';
+import { PrintingChoice } from '../../capture/components/PrintingChoice';
 import { ReadinessNotice } from '../../capture/components/ReadinessNotice';
 import { capabilityLines, describeReadiness } from '../../capture/readiness';
 import { useCaptureDraft } from '../../capture/useCaptureDraft';
@@ -36,12 +34,8 @@ import { useReadiness } from '../../capture/useReadiness';
 import { useVisionAttempt } from '../../capture/useVisionAttempt';
 import { candidateLine } from '../../scanner/confidence';
 import { AddToVaultModal } from '../../vault/components/AddToVaultModal';
-import {
-  buildGradeDecision,
-  GradeMarket,
-  marketFromPrices,
-  vaultConditionFromDecision,
-} from '../gradingDecision';
+import { buildGradeDecision, vaultConditionFromDecision } from '../gradingDecision';
+import { useConfirmedPrintMarket } from '../useConfirmedPrintMarket';
 import {
   compareReturned,
   loadSubmissionQueue,
@@ -84,9 +78,6 @@ export const GradingPage: React.FC = () => {
 
   const [report, setReport] = useState<GradingReport | null>(null);
   const [history, setHistory] = useState<GradingHistoryEntry[]>([]);
-  const [exactCard, setExactCard] = useState<AnyCard | null>(null);
-  const [market, setMarket] = useState<GradeMarket | null>(null);
-  const [marketLoading, setMarketLoading] = useState(false);
   const [queue, setQueue] = useState<SubmissionQueueItem[]>(() => loadSubmissionQueue());
   const [picker, setPicker] = useState<null | 'identify' | 'vault'>(null);
   const [vaultOpen, setVaultOpen] = useState(false);
@@ -136,43 +127,12 @@ export const GradingPage: React.FC = () => {
   const pricedGame = report?.game ?? game;
   const pricedName = report?.cardName ?? '';
 
-  useEffect(() => {
-    setExactCard(null);
-    setMarket(null);
-    if (!pricedId) {
-      setMarketLoading(false);
-      return undefined;
-    }
-    let cancelled = false;
-    setMarketLoading(true);
-    void (async () => {
-      const card = await (
-        pricedGame === 'onepiece'
-          ? onePieceApi.getCardById(pricedId)
-          : pokemonApi.getCardById(pricedId)
-      ).catch(() => null);
-      if (cancelled) return;
-      setExactCard(card);
-      const pokemon = card && pricedGame === 'pokemon' ? (card as PokemonCard) : null;
-      const graded = await fetchGradedPrices({
-        cardId: pricedId,
-        cardName: pricedName,
-        setId: pokemon?.set?.id,
-        setName: pokemon?.set?.name,
-        cardNumber: pokemon?.number,
-        language: pokemon?.language,
-        matchName: pokemon?.matchName,
-        variant: pokemon?.preferredVariant,
-      }).catch(() => null);
-      if (cancelled) return;
-      const raw = card ? getCardPrice(card) : null;
-      setMarket(marketFromPrices(raw && raw > 0 ? raw : null, graded?.prices));
-      setMarketLoading(false);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [pricedId, pricedGame, pricedName]);
+  const {
+    card: exactCard,
+    printings,
+    market,
+    loading: marketLoading,
+  } = useConfirmedPrintMarket(pricedId, pricedGame, pricedName);
 
   const review = useCallback(
     (input: ReviewInput) => {
@@ -235,7 +195,10 @@ export const GradingPage: React.FC = () => {
     () => (graded ? buildGradeDecision(graded, { identified: Boolean(pricedId), market }) : null),
     [graded, pricedId, market]
   );
-  const vaultCard = exactCard && pricedGame === 'pokemon' ? (exactCard as PokemonCard) : null;
+  // The vault client takes either game's record; One Piece carries no finish key.
+  const vaultCard = exactCard as PokemonCard | null;
+  const vaultQuote = exactCard ? getCardQuote(exactCard) : null;
+  const vaultFinish = exactCard && pricedGame === 'pokemon' ? (vaultQuote?.finish ?? null) : null;
 
   return (
     <PageShell className="relative">
@@ -388,6 +351,18 @@ export const GradingPage: React.FC = () => {
           </div>
         )}
 
+        {report && printings && pricedId && (
+          <div className="mx-auto max-w-3xl border-l-2 border-warn py-1.5 pl-3">
+            <PrintingChoice
+              requestedId={pricedId}
+              candidates={printings}
+              onChoose={(choice) =>
+                review({ kind: 'identity', cardId: choice.catalogId, cardName: choice.cardName })
+              }
+            />
+          </div>
+        )}
+
         {graded && (
           <GradingResultView
             result={graded}
@@ -456,6 +431,8 @@ export const GradingPage: React.FC = () => {
           }
         }}
         game={pricedGame}
+        finish={vaultFinish}
+        marketReferenceCents={vaultQuote ? vaultQuote.cents : undefined}
         initialCondition={decision ? vaultConditionFromDecision(decision) : undefined}
         initialNotes={decision?.sellerCopy}
         gradingResult={

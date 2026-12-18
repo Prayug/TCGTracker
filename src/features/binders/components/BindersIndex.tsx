@@ -60,8 +60,7 @@ export const BindersIndex: React.FC = () => {
     if (signedIn) void load();
     else setLoaded(true);
     void fetchConstraints();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signedIn, previewToken]);
+  }, [signedIn, previewToken, load, fetchConstraints]);
 
   const go = (patch: Record<string, string | null>) =>
     setParams((prev) => {
@@ -327,11 +326,11 @@ function Album({ binder, onOpen }: { binder: Binder; onOpen: () => void }) {
           <PagePreview binder={binder} />
         </span>
         <span
-          className="binder-shell absolute inset-0 flex origin-left flex-col justify-between rounded-xl p-4 transition-transform duration-200 ease-out [transform-style:preserve-3d] motion-safe:group-hover:[transform:rotateY(-24deg)] motion-safe:group-focus-visible:[transform:rotateY(-24deg)]"
+          className="binder-shell absolute inset-0 flex origin-left flex-col justify-between rounded-xl p-3 transition-transform sm:p-4 duration-200 ease-out [transform-style:preserve-3d] motion-safe:group-hover:[transform:rotateY(-24deg)] motion-safe:group-focus-visible:[transform:rotateY(-24deg)]"
           style={{ background: cover.bg, color: cover.ink }}
         >
           <span aria-hidden className="absolute inset-y-0 left-0 w-4 rounded-l-xl bg-black/25" />
-          <span className="relative ml-3 font-mono text-[11px] opacity-80">
+          <span className="relative ml-3 font-mono text-[10.5px] leading-snug opacity-80 sm:text-[11px]">
             {LAYOUT_LABELS[layoutOf(binder)]} · {pages.length} page{pages.length === 1 ? '' : 's'}
           </span>
           {art ? (
@@ -346,7 +345,7 @@ function Album({ binder, onOpen }: { binder: Binder; onOpen: () => void }) {
           ) : (
             <span
               aria-hidden
-              className="relative mx-auto grid w-[46%] gap-1"
+              className={cn('relative mx-auto grid gap-1', dims.rows > 3 ? 'w-[36%]' : 'w-[46%]')}
               style={{ gridTemplateColumns: `repeat(${dims.cols}, minmax(0, 1fr))` }}
             >
               {Array.from({ length: dims.perPage }).map((_, i) => (
@@ -354,8 +353,8 @@ function Album({ binder, onOpen }: { binder: Binder; onOpen: () => void }) {
               ))}
             </span>
           )}
-          <span className="relative ml-3 rounded-lg bg-black/20 px-3 py-2">
-            <span className="block truncate font-display text-[18px] leading-tight">
+          <span className="relative ml-3 rounded-lg bg-black/20 px-2.5 py-2 sm:px-3">
+            <span className="line-clamp-2 font-display text-[16px] leading-tight [overflow-wrap:anywhere] sm:text-[18px]">
               {binder.name}
             </span>
             <span className="mt-0.5 block text-[12px] leading-snug opacity-80">

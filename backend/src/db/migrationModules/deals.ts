@@ -1,5 +1,6 @@
 import type { Database } from 'sqlite3';
 import type { Migration } from '../migrationTypes';
+import { missingBasisColumns } from '../../services/deals/savedDealColumns';
 
 const run = (db: Database, sql: string): Promise<void> =>
   new Promise((resolve, reject) => {
@@ -102,6 +103,25 @@ export const dealsMigrations: Migration[] = [
     },
     down: async () => {
       // Sightings are a cache, but down migrations never drop tables here.
+    },
+  },
+  {
+    id: 263,
+    name: 'saved_deal_basis',
+    up: async (db) => {
+      // What a saved listing was compared with (raw, or a company and grade)
+      // and its names, so a saved slab is never set against the raw price.
+      // Nullable columns only; rows saved earlier keep every value they had.
+      const columns = await new Promise<string[]>((resolve, reject) => {
+        db.all('PRAGMA table_info(saved_ebay_deals)', (err, rows: Array<{ name: string }>) =>
+          err ? reject(err) : resolve(rows.map((row) => row.name))
+        );
+      });
+      if (columns.length === 0) return;
+      for (const statement of missingBasisColumns(columns)) await run(db, statement);
+    },
+    down: async () => {
+      // Saved deals are user data: columns are never dropped.
     },
   },
 ];

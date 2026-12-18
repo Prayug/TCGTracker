@@ -200,6 +200,10 @@ export interface PlannerOptions {
   treatments: Treatment[];
   pokemonTypes: string[];
   onePieceColours: string[];
+  /** Sets the catalog carries (absent from older servers). */
+  sets?: Array<{ id: string; name: string; game: PlannerGame }>;
+  /** One Piece crews read from the catalog's sub-types; empty when it lists none. */
+  crews?: string[];
 }
 
 export interface PlanRequest {

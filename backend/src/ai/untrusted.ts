@@ -8,7 +8,8 @@
 /* eslint-disable-next-line no-control-regex */
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 /** Zero-width, bidi-override and tag characters used to hide instructions. */
-const INVISIBLE_CHARS = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]|\uDB40[\uDC00-\uDC7F]/g;
+const INVISIBLE_CHARS =
+  /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]|\uDB40[\uDC00-\uDC7F]/g;
 
 const INJECTION_PATTERNS: RegExp[] = [
   /\b(ignore|disregard|forget|override|bypass)\b[^.!?\n]{0,40}\b(instruction|prompt|rule|direction|guideline|context|above|previous|prior|earlier)s?\b/i,
@@ -32,6 +33,13 @@ export interface SanitizedText {
   suspicious: boolean;
 }
 
+/** Control, zero-width or bidi characters: what is displayed would differ from what is read. */
+export function hasHiddenCharacters(text: string): boolean {
+  CONTROL_CHARS.lastIndex = 0;
+  INVISIBLE_CHARS.lastIndex = 0;
+  return CONTROL_CHARS.test(text) || INVISIBLE_CHARS.test(text);
+}
+
 export function looksLikeInjection(text: string): boolean {
   return INJECTION_PATTERNS.some((pattern) => pattern.test(text));
 }
@@ -42,10 +50,7 @@ export function looksLikeInjection(text: string): boolean {
  */
 export function sanitizeUntrusted(input: unknown, maxLength = 280): SanitizedText {
   const raw = typeof input === 'string' ? input : '';
-  const normalized = raw
-    .normalize('NFKC')
-    .replace(CONTROL_CHARS, ' ')
-    .replace(INVISIBLE_CHARS, '');
+  const normalized = raw.normalize('NFKC').replace(CONTROL_CHARS, ' ').replace(INVISIBLE_CHARS, '');
   // Judge the text before markup is stripped, so a hidden tag still counts.
   const suspicious = looksLikeInjection(normalized);
   const cleaned = normalized

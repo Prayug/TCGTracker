@@ -18,7 +18,12 @@ import type {
   SubjectRef,
   WithheldCode,
 } from './types';
-import { hasUnsafeOutput, sharesWordRun } from './untrusted';
+import { hasHiddenCharacters, hasUnsafeOutput, sharesWordRun } from './untrusted';
+
+/** The form of a claim that is checked and, if accepted, displayed. */
+export function normalizeClaimText(text: string): string {
+  return text.normalize('NFKC').trim();
+}
 
 export interface ClaimCheckContext {
   subject: SubjectRef;
@@ -94,7 +99,10 @@ function maskPhrases(text: string, phrases: string[]): string {
     (a, b) => b.length - a.length
   );
   for (const phrase of ordered) {
-    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(phrase)}(?![\\p{L}\\p{N}])`, 'giu');
+    const pattern = new RegExp(
+      `(?<![\\p{L}\\p{N}])${escapeRegExp(phrase)}(?![\\p{L}\\p{N}])`,
+      'giu'
+    );
     out = out.replace(pattern, (match) => ' '.repeat(match.length));
   }
   return out;
@@ -125,14 +133,20 @@ function extractDates(text: string): { tokens: DateToken[]; rest: string } {
   };
 
   take(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m) => ({ kind: 'full', iso: `${m[1]}-${m[2]}-${m[3]}` }));
-  take(new RegExp(`\\b${MONTH_PATTERN}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi'), (m) => ({
-    kind: 'full',
-    iso: `${m[3]}-${pad(monthIndex(m[1]))}-${pad(Number(m[2]))}`,
-  }));
-  take(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_PATTERN}\\s+(\\d{4})\\b`, 'gi'), (m) => ({
-    kind: 'full',
-    iso: `${m[3]}-${pad(monthIndex(m[2]))}-${pad(Number(m[1]))}`,
-  }));
+  take(
+    new RegExp(`\\b${MONTH_PATTERN}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi'),
+    (m) => ({
+      kind: 'full',
+      iso: `${m[3]}-${pad(monthIndex(m[1]))}-${pad(Number(m[2]))}`,
+    })
+  );
+  take(
+    new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_PATTERN}\\s+(\\d{4})\\b`, 'gi'),
+    (m) => ({
+      kind: 'full',
+      iso: `${m[3]}-${pad(monthIndex(m[2]))}-${pad(Number(m[1]))}`,
+    })
+  );
   take(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g, (m) => ({
     kind: 'full',
     iso: `${m[3]}-${pad(Number(m[1]))}-${pad(Number(m[2]))}`,
@@ -186,6 +200,19 @@ const RATIO_WORDS: Array<{ pattern: RegExp; value: number }> = [
   { pattern: /\b(halv\w+|half)\b/gi, value: 0.5 },
 ];
 
+const SPELLED_NUMBER =
+  '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|dozen)';
+/**
+ * An amount, a percentage or an "N in M" written in words. Figures are copied
+ * from the evidence in digits, so a spelled-out one never matches a fact.
+ */
+const SPELLED_FIGURE = new RegExp(
+  `\\b${SPELLED_NUMBER}(?:[\\s-]+(?:and[\\s-]+)?${SPELLED_NUMBER})*\\s+(?:dollars?|bucks|cents?|usd|grand|percent(?:age)?|pct|points?)\\b|\\b${SPELLED_NUMBER}\\s+(?:in|out\\s+of)\\s+${SPELLED_NUMBER}\\b`,
+  'i'
+);
+/** Decimal digits outside ASCII (after NFKC) are not read by the number checks. */
+const NON_ASCII_DIGIT = /(?![0-9])\p{Nd}/u;
+
 function extractNumbers(text: string): NumberToken[] {
   const tokens: NumberToken[] = [];
   let rest = text;
@@ -199,7 +226,10 @@ function extractNumbers(text: string): NumberToken[] {
   };
 
   take(
-    new RegExp(`${SIGN}\\$\\s?${NUM}\\s?(k|m|mil|thousand|million|grand)?(?![\\p{L}\\p{N}])`, 'giu'),
+    new RegExp(
+      `${SIGN}\\$\\s?${NUM}\\s?(k|m|mil|thousand|million|grand)?(?![\\p{L}\\p{N}])`,
+      'giu'
+    ),
     (m) => ({
       kind: 'money',
       ...parseNumber(m[2]),
@@ -207,12 +237,15 @@ function extractNumbers(text: string): NumberToken[] {
       scale: m[3] ? SCALES[m[3].toLowerCase()] : 1,
     })
   );
-  take(new RegExp(`${SIGN}${NUM}\\s?(k|thousand|million)?\\s?(?:dollars|bucks|usd)\\b`, 'gi'), (m) => ({
-    kind: 'money',
-    ...parseNumber(m[2]),
-    sign: signOf(m[1]),
-    scale: m[3] ? SCALES[m[3].toLowerCase()] : 1,
-  }));
+  take(
+    new RegExp(`${SIGN}${NUM}\\s?(k|thousand|million)?\\s?(?:dollars|bucks|usd)\\b`, 'gi'),
+    (m) => ({
+      kind: 'money',
+      ...parseNumber(m[2]),
+      sign: signOf(m[1]),
+      scale: m[3] ? SCALES[m[3].toLowerCase()] : 1,
+    })
+  );
   take(new RegExp(`${SIGN}${NUM}\\s?cents\\b`, 'gi'), (m) => {
     const parsed = parseNumber(m[2]);
     return { kind: 'money', value: parsed.value / 100, decimals: 2, sign: signOf(m[1]), scale: 1 };
@@ -228,9 +261,20 @@ function extractNumbers(text: string): NumberToken[] {
     scale: 1,
   }));
   for (const { pattern, value } of RATIO_WORDS) {
-    take(pattern, () => ({ kind: 'ratio', value, decimals: value === 0.5 ? 1 : 0, sign: null, scale: 1 }));
+    take(pattern, () => ({
+      kind: 'ratio',
+      value,
+      decimals: value === 0.5 ? 1 : 0,
+      sign: null,
+      scale: 1,
+    }));
   }
-  take(new RegExp(NUM, 'g'), (m) => ({ kind: 'plain', ...parseNumber(m[1]), sign: null, scale: 1 }));
+  take(new RegExp(NUM, 'g'), (m) => ({
+    kind: 'plain',
+    ...parseNumber(m[1]),
+    sign: null,
+    scale: 1,
+  }));
   take(
     new RegExp(`\\b(${Object.keys(NUMBER_WORDS).join('|')})\\s+(?:${COUNTED_UNITS})\\b`, 'gi'),
     (m) => ({
@@ -256,7 +300,8 @@ function matchNumber(token: NumberToken, fact: Fact): Verdict {
     const absCents = Math.abs(fact.cents);
     let matches: boolean;
     if (token.scale > 1) {
-      matches = token.value > 0 && roundTo(absCents / 100 / token.scale, token.decimals) === token.value;
+      matches =
+        token.value > 0 && roundTo(absCents / 100 / token.scale, token.decimals) === token.value;
     } else if (token.decimals > 2) {
       return Math.round(roundTo(token.value, 2) * 100) === absCents ? 'false_precision' : 'no';
     } else if (token.decimals === 0) {
@@ -330,6 +375,21 @@ const VARIANT_TERMS: Array<{ term: string; pattern: RegExp }> = [
   { term: 'english', pattern: /\benglish\b/gi },
   { term: 'korean', pattern: /\bkorean\b/gi },
   { term: 'chinese', pattern: /\bchinese\b/gi },
+  // Modern Pokemon and One Piece prints of the same card that price differently.
+  { term: 'special illustration', pattern: /\bspecial[\s-]+illustration(?:\s+rare)?\b/gi },
+  { term: 'illustration rare', pattern: /\billustration\s+rare\b/gi },
+  { term: 'alternate art', pattern: /\b(?:alternate|alt)[\s.-]*art\b/gi },
+  { term: 'full art', pattern: /\bfull[\s-]?art\b/gi },
+  { term: 'parallel', pattern: /\bparallel\b/gi },
+  { term: 'manga', pattern: /\bmanga\b/gi },
+  { term: 'secret', pattern: /\bsecret\b/gi },
+  { term: 'gold', pattern: /\bgold\b/gi },
+  { term: 'rainbow', pattern: /\brainbow\b/gi },
+  { term: 'shiny', pattern: /\bshiny\b/gi },
+  { term: 'promo', pattern: /\bpromo(?:s|tional)?\b/gi },
+  { term: 'stamped', pattern: /\bstamp(?:ed|s)?\b/gi },
+  { term: 'master ball', pattern: /\bmaster[\s-]?ball\b/gi },
+  { term: 'poke ball', pattern: /\bpok[eé][\s-]?ball\b/gi },
 ];
 const GRADE_PATTERN = /\b(psa|bgs|cgc|sgc|tag|ace|beckett)\s?(\d{1,2}(?:\.5)?)\b/gi;
 
@@ -364,7 +424,8 @@ const DIRECTION_IDIOMS =
 const COMPARISON_WORDS =
   /\b(?:more|less|higher|lower|cheaper|pricier|greater|smaller|bigger|better|worse|faster|slower)\s+than\b|\bcompared\s+(?:to|with)\b|\bversus\b|\bvs\.?(?=\s)|\b(?:out|under)perform\w*|\b(?:above|below|over|under)\s+(?:its|the|their)\s+(?:\w+\s+)?(?:average|median|norm|usual|typical|fair value)\b|\b(?:record|all-time)\s+(?:high|low)\b|\b(?:highest|lowest|cheapest|priciest)\b/i;
 
-const PROBABILITY_WORDS = /\b(chances?|odds|probabilit(?:y|ies)|likelihood|likely|unlikely|probably)\b/i;
+const PROBABILITY_WORDS =
+  /\b(chances?|odds|probabilit(?:y|ies)|likelihood|likely|unlikely|probably)\b/i;
 const PREDICTION_WORDS =
   /\b(will|won't|going to|gonna|(?:is|are|looks?) set to|bound to|poised to|should (?:rise|fall|climb|drop|increase|decrease|grow|gain|recover|rebound|hold|keep|continue)|expect(?:s|ed|ing|ation|ations)?|forecast(?:s|ed|ing)?|predict(?:s|ed|ing|ion|ions)?|project(?:s|ed|ion|ions)?|outlook|estimate(?:s|d)?)\b/i;
 const CERTAINTY_WORDS =
@@ -411,9 +472,10 @@ export function contestedGroups(evidence: Iterable<EvidenceItem>): Set<string> {
 
 function hasWord(text: string, phrase: string): boolean {
   if (phrase.length < 2) return false;
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(phrase.toLowerCase())}(?![\\p{L}\\p{N}])`, 'u').test(
-    text
-  );
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])${escapeRegExp(phrase.toLowerCase())}(?![\\p{L}\\p{N}])`,
+    'u'
+  ).test(text);
 }
 
 function labelValues(item: EvidenceItem): string[] {
@@ -435,12 +497,15 @@ function sameEntity(a: SubjectRef['entity'], b: EvidenceItem['entity']): boolean
 export function checkClaim(claim: Claim, ctx: ClaimCheckContext): ClaimCheckResult {
   const codes = new Set<WithheldCode>();
   const dropped: Array<{ id: string; code: WithheldCode }> = [];
-  const text = claim.text.trim();
+  // Full-width digits and signs become plain ones, so they are checked like any other.
+  const text = normalizeClaimText(claim.text);
 
   if (text.length === 0 || text.length > ctx.maxClaimLength || /[\r\n]/.test(text)) {
     codes.add('too_long');
   }
-  if (hasUnsafeOutput(text)) codes.add('unsafe_content');
+  // Hidden characters make the sentence on screen differ from the one checked.
+  if (hasUnsafeOutput(text) || hasHiddenCharacters(text)) codes.add('unsafe_content');
+  if (NON_ASCII_DIGIT.test(text)) codes.add('unsupported_number');
   for (const item of ctx.evidence.values()) {
     if (item.suspicious && item.untrustedText && sharesWordRun(text, item.untrustedText)) {
       codes.add('copied_untrusted_text');
@@ -478,6 +543,7 @@ export function checkClaim(claim: Claim, ctx: ClaimCheckContext): ClaimCheckResu
 
   let working = maskPhrases(text, allowedLabels);
   working = variantTerms(working).masked;
+  if (SPELLED_FIGURE.test(working)) codes.add('unsupported_number');
 
   ID_LIKE.lastIndex = 0;
   for (const match of working.matchAll(ID_LIKE)) {
@@ -515,13 +581,17 @@ export function checkClaim(claim: Claim, ctx: ClaimCheckContext): ClaimCheckResu
 
   if (RELATIVE_TIME.test(working)) {
     const dated = facts.some(
-      ({ fact }) => fact.kind === 'date' || (fact.kind === 'count' && /day|week|month|year/.test(fact.unit ?? ''))
+      ({ fact }) =>
+        fact.kind === 'date' ||
+        (fact.kind === 'count' && /day|week|month|year/.test(fact.unit ?? ''))
     );
     if (!dated) codes.add('unsupported_date');
   }
 
   if (COMPARISON_WORDS.test(working)) {
-    const computed = facts.some(({ fact }) => fact.kind === 'ratio' || factDirection(fact) !== null);
+    const computed = facts.some(
+      ({ fact }) => fact.kind === 'ratio' || factDirection(fact) !== null
+    );
     if (!computed) codes.add('unsupported_comparison');
   }
 

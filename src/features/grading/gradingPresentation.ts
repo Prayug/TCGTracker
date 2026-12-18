@@ -232,11 +232,19 @@ export function categorySummary(key: CategoryKey, data: CategoryDetails): string
   }
   const defects = data.defects || [];
   if (defects.length === 0) {
+    // Wear described only in the notes is still wear: never summarise it as none.
+    const notes = plainNotes(data.details);
+    if (notes) return notes.replace(/\.$/, '');
     if (key === 'centering') return 'No centering issues';
     return `No ${key} issues`;
   }
-  if (defects.length === 1) return defects[0];
   return defects[0];
+}
+
+/** The service's notes when they read as one plain sentence, else null. */
+function plainNotes(details: string | undefined): string | null {
+  const text = (details || '').trim();
+  return text && !SPECIALIST_JARGON.test(text) && text.length < 160 ? text : null;
 }
 
 export function humanCategoryNarrative(key: CategoryKey, data: CategoryDetails): string {
@@ -248,6 +256,8 @@ export function humanCategoryNarrative(key: CategoryKey, data: CategoryDetails):
   const defects = data.defects || [];
   const details = (data.details || '').trim();
   if (defects.length === 0) {
+    const notes = plainNotes(details);
+    if (notes) return notes;
     if (key === 'centering') return 'No centering issues.';
     return `No ${key} issues.`;
   }

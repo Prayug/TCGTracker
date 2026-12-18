@@ -121,7 +121,9 @@ function parseSignals(raw: string): RawSignal[] {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((entry): entry is RawSignal => entry !== null && typeof entry === 'object');
+    return parsed.filter(
+      (entry): entry is RawSignal => entry !== null && typeof entry === 'object'
+    );
   } catch {
     return [];
   }
@@ -186,7 +188,8 @@ function signalEvidence(raw: string): EvidenceItem[] {
 function signalNouns(items: EvidenceItem[]): string[] {
   const nouns: string[] = [];
   for (const item of items) {
-    const kind = Object.values(SIGNAL_KINDS).find((entry) => entry.title === item.title) ?? OTHER_SIGNAL;
+    const kind =
+      Object.values(SIGNAL_KINDS).find((entry) => entry.title === item.title) ?? OTHER_SIGNAL;
     if (!nouns.includes(kind.noun)) nouns.push(kind.noun);
   }
   return nouns;
@@ -226,12 +229,21 @@ export function buildPredictionExplanationTask(input: PredictionExplanationInput
   ]
     .map((h) => ({
       ...h,
-      change: returnFact(`return_${h.key}`, `Central estimate of price change over ${h.days} days`, h.value),
+      change: returnFact(
+        `return_${h.key}`,
+        `Central estimate of price change over ${h.days} days`,
+        h.value
+      ),
     }))
     .filter((h): h is typeof h & { change: NonNullable<typeof h.change> } => h.change !== null);
   const setAge =
     input.setAgeDays != null && input.setAgeDays >= 0
-      ? countFact('set_age_days', 'Days since the set was released', Math.round(input.setAgeDays), 'days')
+      ? countFact(
+          'set_age_days',
+          'Days since the set was released',
+          Math.round(input.setAgeDays),
+          'days'
+        )
       : null;
   const signals = signalEvidence(input.externalSignals);
   const usableSignals = signals.filter((item) => !item.suspicious);
@@ -266,7 +278,13 @@ export function buildPredictionExplanationTask(input: PredictionExplanationInput
       title: "The prediction model's central estimates of price change",
       facts: horizons.flatMap((h) => [
         h.change,
-        { kind: 'count', key: `horizon_${h.key}`, label: 'Horizon', value: h.days, unit: 'days' } as Fact,
+        {
+          kind: 'count',
+          key: `horizon_${h.key}`,
+          label: 'Horizon',
+          value: h.days,
+          unit: 'days',
+        } as Fact,
       ]),
       topics: ['estimate', 'estimates', 'forecast', 'model', 'expects', 'expected', 'horizon'],
     });
@@ -371,7 +389,9 @@ export function buildPredictionExplanationTask(input: PredictionExplanationInput
     notes: () => {
       const notes: string[] = [];
       if (contestedGroups(evidence).has('outside_signals')) {
-        notes.push('Outside sources on file lean in different directions, so they are not a settled read.');
+        notes.push(
+          'Outside sources on file lean in different directions, so they are not a settled read.'
+        );
       }
       return notes;
     },

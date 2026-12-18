@@ -218,7 +218,7 @@ function OutcomeRowView({
           label={`${row.label} sale price`}
           value={price}
           placeholder={
-            row.priceSource === 'comps' && row.priceCents != null ? plain(row.priceCents) : 'None'
+            row.priceSource === 'comps' && row.priceCents != null ? plain(row.priceCents) : 'Price'
           }
           invalid={row.priceInvalid}
           onChange={onPrice}

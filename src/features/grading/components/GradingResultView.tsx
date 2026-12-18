@@ -103,7 +103,8 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
   savedToVault = false,
 }) => {
   const rows = useMemo(() => rankedCategories(result), [result]);
-  const unidentified = isUnidentifiedCard(result.cardName);
+  // A name the collector has not confirmed is not a print: no prices, no outcome chart.
+  const unidentified = isUnidentifiedCard(result.cardName) || result.cardConfirmed === false;
   const initialRow = rows.find((r) => r.limiting) ?? rows[0];
   const [side, setSide] = useState<'front' | 'back'>('front');
   const [category, setCategory] = useState<CategoryKey>(initialRow?.key ?? 'surface');

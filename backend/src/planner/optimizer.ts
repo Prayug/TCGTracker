@@ -718,7 +718,7 @@ export function explain(input: ExplainInput): PlanExplanation {
     return {
       feasible: false,
       binding: 'budget',
-      message: `The cheapest way to fill the ${need} open pocket${need === 1 ? '' : 's'} costs ${formatCents(fill.cents)}; ${formatCents(Math.max(0, ctx.budget))} is left in the budget.`,
+      message: `Filling ${need === constraints.pockets ? `all ${need} pockets` : `the ${need} unlocked pocket${need === 1 ? '' : 's'}`} as cheaply as the rules allow costs ${formatCents(fill.cents)}; ${formatCents(Math.max(0, ctx.budget))} is left in the budget.`,
       emptyPockets,
       relaxations,
     };

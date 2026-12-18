@@ -5,6 +5,7 @@ import type { MoneyFlowCohort } from '@tcgtracker/shared';
 import type { MoneyFlowMember, MoneyFlowPayload } from '../../../../services/moneyFlowApi';
 import { cardWishlistService } from '../../../../services/cardWishlistService';
 import { vaultService } from '../../../../services/vaultService';
+import { vaultClient } from '../../../vault/sync';
 import { useMoneyFlow } from '../../hooks/useMoneyFlow';
 import { MoneyFlowPage } from '../MoneyFlowPage';
 
@@ -16,14 +17,16 @@ const member = (
   previousCents: number,
   currentCents: number,
   era: 'vintage' | 'modern',
-  finish: 'raw' | 'psa10'
+  finish: 'raw' | 'psa10',
+  variant: string | null = null
 ): MoneyFlowMember => ({
-  key: `${finish}:${cardId}`,
+  key: `${finish}:${cardId}${variant ? `|${variant}` : ''}`,
   cardId,
   name,
   setId: cardId.split('-')[0],
   setName: cardId.startsWith('base1') ? 'Base' : 'Evolving Skies',
   finish,
+  variant,
   era,
   specials: [],
   previousCents,
@@ -36,7 +39,7 @@ const MEMBERS = [
   member('base1-4', 'Charizard', 1475000, 1166400, 'vintage', 'psa10'),
   member('base1-2', 'Blastoise', 198000, 169200, 'vintage', 'psa10'),
   member('base1-16', 'Zapdos', 40436, 42300, 'vintage', 'psa10'),
-  member('swsh7-215', 'Umbreon VMAX', 108035, 148200, 'modern', 'raw'),
+  member('swsh7-215', 'Umbreon VMAX', 108035, 148200, 'modern', 'raw', 'Holofoil'),
   member('swsh7-110', 'Rayquaza V', 3801, 5191, 'modern', 'raw'),
 ];
 
@@ -167,11 +170,126 @@ describe('MoneyFlowPage', () => {
     const risers = screen.getByRole('list', { name: 'Risers' });
     fireEvent.click(
       within(risers).getByRole('button', {
-        name: /Set a wishlist target for Umbreon VMAX at \$1,080\.35/,
+        name: /Set a wishlist target for Umbreon VMAX, Holofoil · Raw, at \$1,080\.35/,
       })
     );
-    expect(cardWishlistService.getItem('swsh7-215', 'pokemon')?.targetPrice).toBe(1080.35);
+    const want = cardWishlistService.getItem('swsh7-215', 'pokemon');
+    expect(want?.targetPrice).toBe(1080.35);
+    expect(want?.targetCents).toBe(108035);
+    // The want names the exact print the start price belongs to.
+    expect(want?.finish).toBe('holofoil');
+    expect(want?.origin?.kind).toBe('market');
     expect(within(risers).getAllByText('Target set').length).toBeGreaterThan(0);
+  });
+
+  it('never offers a PSA 10 start price as a target for a raw want', () => {
+    renderAt('/money-flow?days=30');
+    const risers = screen.getByRole('list', { name: 'Risers' });
+    const zapdos = within(risers)
+      .getAllByRole('listitem')
+      .find((li) => li.textContent?.includes('Zapdos'));
+    expect(zapdos).toBeDefined();
+    expect(zapdos).toHaveTextContent('PSA 10');
+    expect(within(zapdos as HTMLElement).queryByRole('button')).toBeNull();
+  });
+
+  it('keeps a target the print already has and says so, without touching other finishes', () => {
+    cardWishlistService.add({ id: 'swsh7-215', name: 'Umbreon VMAX' } as never, {
+      game: 'pokemon',
+      finish: 'holofoil',
+      targetCents: 90000,
+    });
+    cardWishlistService.add({ id: 'swsh7-215', name: 'Umbreon VMAX' } as never, {
+      game: 'pokemon',
+      finish: 'reverseHolofoil',
+    });
+    renderAt('/money-flow?days=30');
+    const risers = screen.getByRole('list', { name: 'Risers' });
+    fireEvent.click(
+      within(risers).getByRole('button', { name: /Set a wishlist target for Umbreon VMAX/ })
+    );
+    const wants = cardWishlistService.getItems('pokemon').filter((w) => w.card.id === 'swsh7-215');
+    expect(wants).toHaveLength(2);
+    expect(wants.find((w) => w.finish === 'holofoil')?.targetCents).toBe(90000);
+    expect(wants.find((w) => w.finish === 'reverseHolofoil')?.targetCents ?? null).toBeNull();
+    expect(
+      within(risers).getByRole('button', { name: /Already targeted at \$900\.00/ })
+    ).toBeDisabled();
+  });
+
+  it('opens research on the row’s own finish', () => {
+    renderAt('/money-flow?days=30');
+    const risers = screen.getByRole('list', { name: 'Risers' });
+    expect(
+      within(risers).getByRole('link', { name: 'Research Umbreon VMAX, Holofoil · Raw' })
+    ).toHaveAttribute('href', '/card/swsh7-215?finish=holofoil');
+  });
+
+  it('counts My cards by the exact print held, not every print of the card', () => {
+    const lots = vi.spyOn(vaultClient, 'getLots').mockReturnValue([
+      { cardId: 'swsh7-215', variant: 'holofoil', grade: null },
+      { cardId: 'base1-4', variant: 'holofoil', grade: null },
+      { cardId: 'base1-2', variant: null, grade: { company: 'PSA', grade: '10' } },
+    ] as never);
+    try {
+      renderAt('/money-flow?days=30&scope=holdings');
+      // Raw Umbreon and the PSA 10 Blastoise are held; a raw Charizard is not its PSA 10.
+      expect(screen.getByRole('heading', { level: 1, name: '1 rose, 1 fell' })).toBeInTheDocument();
+      const text = document.body.textContent ?? '';
+      expect(text).toContain('Blastoise');
+      expect(text).not.toContain('Charizard');
+    } finally {
+      lots.mockRestore();
+    }
+  });
+
+  it('takes breadth and segment totals from the whole read when only its largest moves are listed', () => {
+    serve({
+      data: {
+        ...PAYLOAD,
+        membersTotal: 400,
+        summary: {
+          ...PAYLOAD.summary,
+          risingCount: 190,
+          fallingCount: 170,
+          flatCount: 40,
+          trackedCount: 400,
+        },
+        breadthBuckets: [],
+        eraFinishes: [
+          {
+            ...PAYLOAD.eraFinishes[0],
+            sampleSize: 150,
+            netDollarMove: -4120.5,
+            medianReturnPct: -2.5,
+          },
+          {
+            ...PAYLOAD.eraFinishes[1],
+            sampleSize: 250,
+            netDollarMove: 812.25,
+            medianReturnPct: 1.2,
+          },
+        ],
+      },
+    });
+    renderAt('/money-flow?days=30');
+    expect(
+      screen.getByRole('heading', { level: 1, name: '190 rose, 170 fell' })
+    ).toBeInTheDocument();
+    const segments = screen.getByRole('heading', { name: 'Where prices moved' }).closest('section');
+    const vintage = within(segments as HTMLElement).getByRole('button', {
+      name: /Vintage · PSA 10/,
+    });
+    expect(vintage).toHaveTextContent('150 prints');
+    expect(vintage).toHaveTextContent('−$4,121');
+    expect(vintage).toHaveTextContent('median −2.5%');
+    fireEvent.click(vintage);
+    expect(
+      within(segments as HTMLElement).getByText(
+        /the largest moves of its 150; shares are of these listed prints/
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText(/5 of the 400 prints are listed here/)).toBeInTheDocument();
   });
 
   it('explains an empty collector scope instead of showing a flat market', () => {

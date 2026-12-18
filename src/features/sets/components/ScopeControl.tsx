@@ -115,7 +115,7 @@ export function ScopeControl({
                   <label
                     key={role}
                     className={cn(
-                      'inline-flex items-center gap-1.5 text-[13px]',
+                      'inline-flex min-h-11 items-center gap-1.5 text-[13px] sm:min-h-0',
                       only ? 'text-ink-muted' : 'text-ink-primary'
                     )}
                   >
@@ -150,7 +150,8 @@ export function ScopeControl({
                       aria-pressed={on}
                       onClick={() => toggleRarity(rarity)}
                       className={cn(
-                        'h-7 rounded-full border px-2.5 text-[12.5px]',
+                        // filter-chip: 44 px tall on a phone or touch screen.
+                        'filter-chip h-7 rounded-full border px-2.5 text-[12.5px]',
                         on
                           ? 'border-ink-primary bg-ink-primary text-surface-base'
                           : 'border-border-strong text-ink-secondary hover:text-ink-primary'

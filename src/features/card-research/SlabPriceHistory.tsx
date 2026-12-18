@@ -126,7 +126,12 @@ export function SlabPriceHistory({
       </div>
       <div className="mt-4">
         {enough ? (
-          <StepPriceChart title={`${cardName} slab prices, ${range}`} series={plotted} />
+          // Slab sales are sparse: a gap is marked after three weeks without one.
+          <StepPriceChart
+            title={`${cardName} slab prices, ${range}`}
+            series={plotted}
+            gapDays={21}
+          />
         ) : (
           <Unavailable title="Not enough slab history to chart">
             The selected grades have a single recorded day in this range. A trend needs at least

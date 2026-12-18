@@ -1967,7 +1967,7 @@ async function rawPricePlateau(
   return { startedAt, days: startedAt ? daysBetween(startedAt) : null };
 }
 
-async function resolveGradedMarket(
+export async function resolveGradedMarket(
   card: CatalogCardRef,
   grader: string,
   grade: string

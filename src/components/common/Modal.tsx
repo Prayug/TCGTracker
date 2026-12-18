@@ -235,8 +235,9 @@ export const Modal: React.FC<ModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className={`absolute right-3 top-3 z-30 cursor-pointer rounded-md bg-surface-overlay text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary ${
-                    isPack ? 'p-1.5' : 'p-2'
+                  // 44 px to tap on a phone; the compact size from sm up.
+                  className={`absolute right-3 top-3 z-30 inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-md bg-surface-overlay text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary sm:h-auto sm:w-auto ${
+                    isPack ? 'sm:p-1.5' : 'sm:p-2'
                   }`}
                   aria-label="Close dialog"
                 >

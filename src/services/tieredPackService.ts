@@ -25,7 +25,8 @@ import {
 
 const PACK_HISTORY_KEY = 'tcg_tiered_pack_history';
 const PACK_HISTORY_KEY_OP = 'tcg_tiered_pack_history_onepiece';
-const HISTORY_LIMIT = 100;
+/** Openings kept in this browser's history; older ones drop off. */
+export const PACK_HISTORY_LIMIT = 100;
 /** The server accepts this many already-pulled identities per draw. */
 const SESSION_PULL_LIMIT = 2000;
 
@@ -376,7 +377,7 @@ export class TieredPackService {
       pulls.unshift(pull);
       this.deps
         .storage()
-        ?.setItem(this.historyKey(game), JSON.stringify(pulls.slice(0, HISTORY_LIMIT)));
+        ?.setItem(this.historyKey(game), JSON.stringify(pulls.slice(0, PACK_HISTORY_LIMIT)));
     } catch {
       // History is a convenience; a full or blocked store must not fail a rip.
     }

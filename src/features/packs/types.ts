@@ -38,6 +38,12 @@ export interface CatalogMode {
   expectedValueCents: number | null;
   beatCostPercent: number | null;
   net: { p10Cents: number; p50Cents: number; p90Cents: number } | null;
+  /**
+   * The cheapest and dearest card the pool can deliver, not bracket edges.
+   * Null while the pool is unknown; absent from servers that predate them.
+   */
+  lowestCents?: number | null;
+  highestCents?: number | null;
 }
 
 export interface CatalogPack {

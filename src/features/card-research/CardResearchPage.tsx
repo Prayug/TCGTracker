@@ -596,14 +596,18 @@ export function CardResearchPage() {
           />
 
           <div className="mt-8 space-y-14">
-            <section id="sheet" aria-labelledby="sheet-h" className="scroll-mt-32">
+            <section id="sheet" aria-labelledby="sheet-h" className="scroll-mt-40 md:scroll-mt-32">
               <SectionHeading id="sheet" title="The sheet" />
               <div className="mt-4">
                 <ResearchSheet card={card} finishKey={r.isOP ? null : r.finish} onPick={onPick} />
               </div>
             </section>
 
-            <section id="seller" aria-labelledby="seller-h" className="scroll-mt-32">
+            <section
+              id="seller"
+              aria-labelledby="seller-h"
+              className="scroll-mt-40 md:scroll-mt-32"
+            >
               <SectionHeading id="seller" title="Is the seller’s price good for this copy?" />
               <div className="mt-4">
                 <SellerCheck
@@ -622,7 +626,11 @@ export function CardResearchPage() {
             </section>
             <ExtensionSlot placement="after-seller" context={extContext} />
 
-            <section id="history" aria-labelledby="history-h" className="scroll-mt-32">
+            <section
+              id="history"
+              aria-labelledby="history-h"
+              className="scroll-mt-40 md:scroll-mt-32"
+            >
               <SectionHeading id="history" title="Observed prices">
                 <div className="segmented" role="group" aria-label="Time range">
                   {PRICE_RANGES.map((k) => (
@@ -702,7 +710,11 @@ export function CardResearchPage() {
             </section>
             <ExtensionSlot placement="after-history" context={extContext} />
 
-            <section id="grading" aria-labelledby="grading-h" className="scroll-mt-32">
+            <section
+              id="grading"
+              aria-labelledby="grading-h"
+              className="scroll-mt-40 md:scroll-mt-32"
+            >
               <SectionHeading id="grading" title="Grading economics">
                 <Link to="/grading" className="text-[13px] text-accent hover:underline">
                   Estimate your copy’s grade from photos
@@ -756,7 +768,7 @@ export function CardResearchPage() {
               </div>
             </section>
 
-            <section id="sales" aria-labelledby="sales-h" className="scroll-mt-32">
+            <section id="sales" aria-labelledby="sales-h" className="scroll-mt-40 md:scroll-mt-32">
               <SectionHeading id="sales" title="Sales and other figures" />
               <p className="mt-2 text-meta text-ink-muted">
                 Sold-guide prices and the most recent recorded sale per grade, with the raw copy’s
@@ -873,7 +885,11 @@ export function CardResearchPage() {
             <ExtensionSlot placement="after-evidence" context={extContext} />
 
             {!r.isOP ? (
-              <section id="research" aria-labelledby="research-h" className="scroll-mt-32">
+              <section
+                id="research"
+                aria-labelledby="research-h"
+                className="scroll-mt-40 md:scroll-mt-32"
+              >
                 <SectionHeading id="research" title="Recommendation" />
                 <InvestmentResearch
                   thesis={r.thesis}
@@ -886,7 +902,11 @@ export function CardResearchPage() {
               </section>
             ) : null}
 
-            <section id="details" aria-labelledby="details-h" className="scroll-mt-32">
+            <section
+              id="details"
+              aria-labelledby="details-h"
+              className="scroll-mt-40 md:scroll-mt-32"
+            >
               <SectionHeading id="details" title="Details" />
               <dl className="mt-4 grid gap-x-10 gap-y-2 text-[13.5px] sm:grid-cols-2 lg:grid-cols-3">
                 {detailRows.map(([k, v]) => (

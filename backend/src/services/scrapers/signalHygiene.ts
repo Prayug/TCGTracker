@@ -12,7 +12,8 @@ import type { ScrapedSignal } from './types';
 
 const TRACKING_PARAMS =
   /^(utm_\w+|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|igshid|ref|ref_src|ref_url|source|share|share_id|si|feature|cmpid|ocid|ncid|sr_share|context|rdt|s|t|pp)$/i;
-const SECRET_PARAMS = /^(token|access_token|auth|key|api_key|apikey|session|sessionid|sid|sig|signature|password)$/i;
+const SECRET_PARAMS =
+  /^(token|access_token|auth|key|api_key|apikey|session|sessionid|sid|sig|signature|password)$/i;
 const TWO_LEVEL_TLDS = /\.(co|com|org|net|ne|or|ac|gov)\.[a-z]{2}$/;
 
 export interface CanonicalUrl {
@@ -255,7 +256,8 @@ function buildStory(members: Member[]): SignalStory {
   for (const { signal, canonical } of ordered) {
     const authorKey = hashAuthor(signal.sourceType, signal.author);
     const outlet = canonical?.outlet ?? 'unknown';
-    const urlKey = canonical?.key ?? hash(`${signal.sourceType}:${signal.title}:${authorKey ?? ''}`);
+    const urlKey =
+      canonical?.key ?? hash(`${signal.sourceType}:${signal.title}:${authorKey ?? ''}`);
     if (authorKey) postsPerAuthor.set(authorKey, (postsPerAuthor.get(authorKey) ?? 0) + 1);
     if (seenUrls.has(urlKey)) continue;
     seenUrls.add(urlKey);
@@ -287,9 +289,13 @@ function buildStory(members: Member[]): SignalStory {
       ? Math.round(voices.reduce((sum, voice) => sum + voice.sentiment, 0) / voices.length)
       : toScore(primary.sentiment);
   const dated = ordered.find(({ signal }) => signal.publishedAt);
-  const expiries = ordered.map(({ signal }) => signal.expiresAt).filter((v): v is string => Boolean(v));
+  const expiries = ordered
+    .map(({ signal }) => signal.expiresAt)
+    .filter((v): v is string => Boolean(v));
   const repeatedAuthor = [...postsPerAuthor.values()].some((count) => count >= 3);
-  const copiedSocial = sources.filter((source) => source.isCopy && source.sourceType === 'social').length;
+  const copiedSocial = sources.filter(
+    (source) => source.isCopy && source.sourceType === 'social'
+  ).length;
 
   return {
     storyKey: hash(`${primary.entityKey}|${headlineKey(primary.title)}`),

@@ -180,7 +180,9 @@ export function dateFact(
 }
 
 export function daysBetween(fromIsoDay: string, toIsoDay_: string): number {
-  return Math.round((Date.parse(`${toIsoDay_}T00:00:00Z`) - Date.parse(`${fromIsoDay}T00:00:00Z`)) / DAY_MS);
+  return Math.round(
+    (Date.parse(`${toIsoDay_}T00:00:00Z`) - Date.parse(`${fromIsoDay}T00:00:00Z`)) / DAY_MS
+  );
 }
 
 export function daysBetweenFact(
@@ -206,7 +208,11 @@ export function ratioFact(
   return { kind: 'ratio', key, label, value: roundTo(numerator / denominator, decimals), decimals };
 }
 
-export function labelFact(key: string, label: string, value: string | null | undefined): LabelFact | null {
+export function labelFact(
+  key: string,
+  label: string,
+  value: string | null | undefined
+): LabelFact | null {
   const trimmed = value?.trim();
   return trimmed ? { kind: 'label', key, label, value: trimmed } : null;
 }

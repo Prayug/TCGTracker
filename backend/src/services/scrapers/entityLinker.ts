@@ -72,7 +72,12 @@ const NAME_SUFFIX = /^\s+(vmax|vstar|v-union|gx|ex|v)\b/i;
 const GENERIC_SET_NAMES = new Set(['base', 'promo', 'promos', 'gym', 'legends', 'energy', 'gold']);
 
 export function normalizeName(text: string): string {
-  return (text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(' ');
+  return (
+    text
+      .normalize('NFKC')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  ).join(' ');
 }
 
 function escapeRegExp(text: string): string {
@@ -128,10 +133,14 @@ function link(
   };
 }
 
-export async function linkSignal(signal: ScrapedSignal, catalog: EntityCatalog): Promise<LinkedSignal> {
+export async function linkSignal(
+  signal: ScrapedSignal,
+  catalog: EntityCatalog
+): Promise<LinkedSignal> {
   const text = `${signal.title} ${signal.summary ?? ''}`;
   const set =
-    (signal.setName && catalog.sets.find((name) => normalizeName(name) === normalizeName(signal.setName!))) ||
+    (signal.setName &&
+      catalog.sets.find((name) => normalizeName(name) === normalizeName(signal.setName!))) ||
     findSet(text, catalog.sets);
 
   // A release is about the set itself, even when the headline names a mascot.
@@ -146,11 +155,11 @@ export async function linkSignal(signal: ScrapedSignal, catalog: EntityCatalog):
   if (named) {
     const collectorNumber = /(?<![\d/])(\d{1,3})\s?\/\s?\d{1,3}(?![\d/])/.exec(text)?.[1] ?? null;
     let cards = await catalog.findCards(named.phrase, set || null);
-    if (cards.length > 1 && collectorNumber) {
-      const byNumber = cards.filter(
-        (card) => card.cardNumber?.replace(/^0+/, '') === collectorNumber.replace(/^0+/, '')
-      );
-      if (byNumber.length > 0) cards = byNumber;
+    if (collectorNumber) {
+      // A number that matches no candidate means a print we do not hold was
+      // meant (a secret rare of the same name, say), not the one we do.
+      const wanted = collectorNumber.replace(/^0+/, '');
+      cards = cards.filter((card) => card.cardNumber?.replace(/^0+/, '') === wanted);
     }
     // One exact match, anchored by a set or a number, is a card. Anything
     // looser would be a guess about which printing was meant.

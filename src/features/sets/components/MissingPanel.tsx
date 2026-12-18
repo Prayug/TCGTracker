@@ -17,7 +17,7 @@ import {
   type SlotStatus,
 } from '../scope/setScope';
 import { binderDraftForScope, missingLine, moneyText } from '../scope/handoff';
-import { wishKey, type SetSlotView } from '../scope/setView';
+import { slotDisplayName, wishKey, type SetSlotView } from '../scope/setView';
 import { BudgetPlanPanel, CompletionValuePanel, RarestGapsPanel } from './GapPanels';
 
 const TARGETS = [25, 50, 75, 90, 100];
@@ -132,13 +132,13 @@ export function MissingPanel({
       {summary.missing > 0 ? (
         <>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" className="btn-secondary h-9" onClick={onShowMissing}>
+            <button type="button" className="btn-secondary h-11 sm:h-9" onClick={onShowMissing}>
               <ListFilter className="h-4 w-4" aria-hidden />
               Show the {summary.missing} missing
             </button>
             <button
               type="button"
-              className="btn-ghost h-9"
+              className="btn-ghost h-11 sm:h-9"
               disabled={unwanted.length === 0}
               onClick={() => {
                 onWantAll(unwanted);
@@ -153,7 +153,7 @@ export function MissingPanel({
             </button>
             <button
               type="button"
-              className="btn-ghost h-9"
+              className="btn-ghost h-11 sm:h-9"
               disabled={savingBinder}
               onClick={() => void startBinder()}
               title={`One pocket per slot: ${summary.required} pockets`}
@@ -161,13 +161,13 @@ export function MissingPanel({
               <BookOpen className="h-4 w-4" aria-hidden />
               {savingBinder ? 'Saving the binder' : `Binder of ${summary.required} pockets`}
             </button>
-            <button type="button" className="btn-ghost h-9" onClick={onExportMissing}>
+            <button type="button" className="btn-ghost h-11 sm:h-9" onClick={onExportMissing}>
               <Download className="h-4 w-4" aria-hidden />
               Export missing
             </button>
           </div>
 
-          <div className="mt-5 grid gap-x-10 gap-y-6 md:grid-cols-2">
+          <div className="mt-5 grid grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-2">
             <div>
               <h3 className="text-h3">Cheapest way forward</h3>
               <p className="text-meta text-ink-muted">
@@ -225,18 +225,17 @@ export function MissingPanel({
                     return (
                       <li
                         key={status.slot.slotId}
-                        className="flex items-baseline justify-between gap-3 py-2"
+                        className="flex items-baseline justify-between gap-3 sm:py-2"
                       >
                         <button
                           type="button"
                           onClick={() => onOpen(view)}
-                          className="min-w-0 truncate text-left text-[13.5px] hover:underline"
+                          className="min-w-0 truncate text-left text-[13.5px] leading-[2.75rem] hover:underline sm:leading-normal"
                         >
                           <span className="font-mono text-[12px] text-ink-muted">
                             {view.card.number}
                           </span>{' '}
-                          {view.card.name}
-                          {view.tag ? <span className="text-ink-muted"> · {view.tag}</span> : null}
+                          {slotDisplayName(view)}
                         </button>
                         <Price value={centsToDollars(status.slot.priceCents ?? 0)} size="sm" />
                       </li>
@@ -247,7 +246,7 @@ export function MissingPanel({
             ) : null}
           </div>
 
-          <div className="mt-6 grid gap-x-10 gap-y-6 md:grid-cols-2">
+          <div className="mt-6 grid grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-2">
             <RarestGapsPanel
               summary={summary}
               scopeText={label}

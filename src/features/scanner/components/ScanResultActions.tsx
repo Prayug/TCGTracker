@@ -1,17 +1,29 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, Heart } from 'lucide-react';
+import { BookOpen, Check, Heart } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { markOnboardingStep } from '../../../components/common/OnboardingChecklist';
 import { cardPath } from '../../../components/exchange/paths';
 import { Price } from '../../../components/exchange/Price';
 import type { IdentifyCandidate } from '../../../services/cardScannerApi';
 import { cardWishlistService } from '../../../services/cardWishlistService';
-import { onePieceApi } from '../../../services/onepieceApi';
+import {
+  OnePieceAmbiguousIdError,
+  OnePiecePrintCandidate,
+  onePieceApi,
+} from '../../../services/onepieceApi';
 import { pokemonApi } from '../../../services/pokemonApi';
 import { setWishlistService } from '../../../services/setWishlistService';
 import { PokemonCard } from '../../../types/pokemon';
-import { AnyCard, getCardPrice } from '../../../utils/cardPrice';
+import {
+  AnyCard,
+  defaultFinishKey,
+  getCardQuote,
+  isPokemonCard,
+  orderedFinishKeys,
+} from '../../../utils/cardPrice';
+import { PrintingChoice } from '../../capture/components/PrintingChoice';
 import { AddToVaultModal } from '../../vault/components/AddToVaultModal';
+import { finishName } from '../../vault/lots/lotModel';
 import { candidateLine } from '../confidence';
 import { MatchCompare } from './ScanVisuals';
 
@@ -20,6 +32,8 @@ type Catalog =
   | { state: 'found'; card: AnyCard }
   /** The print is not in the price catalog. Nothing else is substituted for it. */
   | { state: 'missing' }
+  /** Several printings share the matched id: the collector picks one by catalog id. */
+  | { state: 'ambiguous'; candidates: OnePiecePrintCandidate[] }
   | { state: 'failed' };
 
 /** Look a print up by its exact id. A near match is never used in its place. */
@@ -37,31 +51,46 @@ export function ConfirmedPrint({
   candidate,
   photo,
   onChange,
+  onResolve,
   onEstimate,
   onScanAnother,
 }: {
   candidate: IdentifyCandidate;
   photo: string | null;
   onChange: () => void;
+  /** The collector chose one of several printings; the draft now carries its catalog id. */
+  onResolve: (next: IdentifyCandidate) => void;
   onEstimate: () => void;
   onScanAnother: () => void;
 }) {
   const [catalog, setCatalog] = useState<Catalog>({ state: 'loading' });
+  const [finish, setFinish] = useState<string | null>(null);
   const [vaultOpen, setVaultOpen] = useState(false);
+  const [savedToVault, setSavedToVault] = useState(false);
   const [wishlisted, setWishlisted] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setCatalog({ state: 'loading' });
+    setFinish(null);
+    // A different print is a different copy: it has not been saved yet.
+    setSavedToVault(false);
+    setMessage(null);
     exactCard(candidate).then(
       (card) => {
         if (cancelled) return;
         setCatalog(card ? { state: 'found', card } : { state: 'missing' });
+        if (card && isPokemonCard(card)) setFinish(defaultFinishKey(card));
         if (card) markOnboardingStep('scan');
       },
-      () => {
-        if (!cancelled) setCatalog({ state: 'failed' });
+      (err: unknown) => {
+        if (cancelled) return;
+        setCatalog(
+          err instanceof OnePieceAmbiguousIdError && err.candidates.length > 0
+            ? { state: 'ambiguous', candidates: err.candidates }
+            : { state: 'failed' }
+        );
       }
     );
     return () => {
@@ -70,7 +99,21 @@ export function ConfirmedPrint({
   }, [candidate]);
 
   const card = catalog.state === 'found' ? catalog.card : null;
-  const price = card ? getCardPrice(card) : null;
+  const pokemon = card && isPokemonCard(card) ? card : null;
+  const finishes = pokemon ? orderedFinishKeys(pokemon) : [];
+  // One Piece records carry one price, so no finish is named for them.
+  const quote = card ? getCardQuote(card, pokemon ? finish : null) : null;
+  const vaultFinish = pokemon ? (quote?.finish ?? null) : null;
+
+  const choosePrinting = (choice: OnePiecePrintCandidate) =>
+    onResolve({
+      ...candidate,
+      cardId: choice.catalogId,
+      name: choice.cardName,
+      setCode: choice.setId,
+      setName: choice.setName,
+      number: choice.cardSetId,
+    });
 
   return (
     <section data-confirmed-print={candidate.cardId} className="space-y-4">
@@ -93,30 +136,74 @@ export function ConfirmedPrint({
         />
 
         <div className="space-y-3">
-          <div>
-            <p className="text-meta text-ink-muted">Market price, ungraded</p>
-            {catalog.state === 'loading' ? (
-              <span className="skeleton mt-1 block h-6 w-24 rounded-sm" />
-            ) : card ? (
-              <Price value={price} size="lg" unavailableLabel="No price on record" />
-            ) : (
-              <p className="text-[13px] text-ink-secondary">
-                {catalog.state === 'missing'
-                  ? 'This print is not in the price catalog, so no price is shown. You can still estimate its condition.'
-                  : 'The catalog did not answer, so no price is shown.'}
+          {catalog.state === 'ambiguous' ? (
+            <PrintingChoice
+              requestedId={candidate.cardId}
+              candidates={catalog.candidates}
+              onChoose={choosePrinting}
+            />
+          ) : (
+            <div>
+              <p className="text-meta text-ink-muted">
+                Market price, ungraded
+                {vaultFinish ? ` · ${finishName(vaultFinish)}` : ''}
               </p>
-            )}
-          </div>
+              {catalog.state === 'loading' ? (
+                <span className="skeleton mt-1 block h-6 w-24 rounded-sm" />
+              ) : card ? (
+                <Price value={quote?.value ?? null} size="lg" unavailableLabel="No price on record" />
+              ) : (
+                <p className="text-[13px] text-ink-secondary">
+                  {catalog.state === 'missing'
+                    ? 'This print is not in the price catalog, so no price is shown. You can still estimate its condition.'
+                    : 'The catalog did not answer, so no price is shown.'}
+                </p>
+              )}
+            </div>
+          )}
+
+          {finishes.length > 1 && (
+            <fieldset data-finish-choice>
+              <legend className="text-meta text-ink-muted">Which finish is your copy?</legend>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {finishes.map((key) => (
+                  <label
+                    key={key}
+                    className={`inline-flex h-11 cursor-pointer items-center rounded-md border border-border-control px-3 text-[13px] has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[var(--focus-ring)] sm:h-9 ${
+                      vaultFinish === key
+                        ? 'bg-ink-primary text-surface-base'
+                        : 'bg-surface-raised text-ink-secondary hover:bg-surface-hover'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name={`finish-${candidate.cardId}`}
+                      value={key}
+                      className="sr-only"
+                      checked={vaultFinish === key}
+                      disabled={savedToVault}
+                      onChange={() => setFinish(key)}
+                    />
+                    {finishName(key)}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
 
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={!card}
+              disabled={!card || savedToVault}
               onClick={() => setVaultOpen(true)}
               className="btn-primary"
             >
-              <BookOpen className="h-4 w-4" aria-hidden />
-              Add to vault
+              {savedToVault ? (
+                <Check className="h-4 w-4" aria-hidden />
+              ) : (
+                <BookOpen className="h-4 w-4" aria-hidden />
+              )}
+              {savedToVault ? 'In your vault' : 'Add to vault'}
             </button>
             <button
               type="button"
@@ -140,7 +227,7 @@ export function ConfirmedPrint({
 
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
             {card ? (
-              <Link to={cardPath(candidate.cardId)} className="text-accent hover:underline">
+              <Link to={cardPath(card.id)} className="text-accent hover:underline">
                 Open the card page
               </Link>
             ) : null}
@@ -163,10 +250,14 @@ export function ConfirmedPrint({
       <AddToVaultModal
         card={card as PokemonCard | null}
         game={candidate.game}
-        isOpen={vaultOpen}
+        finish={vaultFinish}
+        marketReferenceCents={quote ? quote.cents : undefined}
+        isOpen={vaultOpen && !savedToVault}
         onClose={() => setVaultOpen(false)}
         onSuccess={() => {
           setVaultOpen(false);
+          // This photo is one copy: it is saved once. Scan another card to add more.
+          setSavedToVault(true);
           setMessage('Added to vault');
           markOnboardingStep('vault');
           if (card && 'set' in card && card.set?.id) {

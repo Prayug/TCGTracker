@@ -1,7 +1,12 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MoneyFlowWindowDays } from '@tcgtracker/shared';
-import { MONEY_FLOW_REFRESH_POLL_MS, MONEY_FLOW_SLOW_MS, useMoneyFlow } from '../useMoneyFlow';
+import {
+  MONEY_FLOW_RECHECK_MS,
+  MONEY_FLOW_REFRESH_POLL_MS,
+  MONEY_FLOW_SLOW_MS,
+  useMoneyFlow,
+} from '../useMoneyFlow';
 import type {
   MoneyFlowCache,
   MoneyFlowQuery,
@@ -110,6 +115,78 @@ describe('useMoneyFlow', () => {
     calls[1].resolve(ready(30, '2026-03-20'));
     await flush();
     expect(result.current.data?.days).toBe(90);
+  });
+
+  it('switches game mid-flight without showing the old game, its late answer or its saved copy', async () => {
+    const store = new Map<string, SavedMoneyFlow>([
+      [
+        'pokemon:7',
+        {
+          data: overview(7, '2026-12-17') as SavedMoneyFlow['data'],
+          market: null,
+          savedAt: '2026-12-17T21:00:00.000Z',
+        },
+      ],
+    ]);
+    const cache: MoneyFlowCache = {
+      read: (key) => store.get(key) ?? null,
+      write: (key, value) => store.set(key, value),
+    };
+    const { calls, fetcher } = deferredFetcher();
+    const { result, rerender } = renderHook(
+      ({ game }: { game: string }) => useMoneyFlow(7, game, { fetcher, cache }),
+      { initialProps: { game: 'pokemon' } }
+    );
+    await flush();
+    expect(result.current.saved?.data.date).toBe('2026-12-17');
+
+    rerender({ game: 'onepiece' });
+    // The very render after the switch already belongs to the new game.
+    expect(result.current.key).toBe('onepiece:7');
+    expect(result.current.saved).toBeNull();
+    expect(result.current.data).toBeNull();
+    expect(calls[0].signal?.aborted).toBe(true);
+    expect(calls[1].query).toEqual({ days: 7, game: 'onepiece' });
+
+    // The Pokémon answer arrives late, after One Piece answered: it is ignored and not saved.
+    await act(async () =>
+      calls[1].resolve({ ...building, computing: false, unsupported: true, retryAfterMs: null })
+    );
+    vi.setSystemTime(new Date('2026-12-18T17:00:00.000Z'));
+    await act(async () => calls[0].resolve(ready(7, '2026-12-18')));
+    expect(result.current.unsupported).toBe(true);
+    expect(result.current.data).toBeNull();
+    expect(store.get('pokemon:7')?.savedAt).toBe('2026-12-17T21:00:00.000Z');
+  });
+
+  it('asks again when a page left open is looked at on a later day, keeping the old read dated meanwhile', async () => {
+    vi.setSystemTime(new Date('2026-12-17T23:50:00.000Z'));
+    const { calls, fetcher } = deferredFetcher();
+    const { result } = renderHook(() =>
+      useMoneyFlow(7, 'pokemon', { fetcher, cache: null, now: () => Date.now() })
+    );
+    await act(async () => calls[0].resolve(ready(7, '2026-12-17')));
+    expect(result.current.data?.date).toBe('2026-12-17');
+
+    // A glance soon after does not refetch.
+    vi.setSystemTime(new Date('2026-12-17T23:55:00.000Z'));
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(calls).toHaveLength(1);
+
+    // Back the next morning: the old day stays on screen while the new one loads.
+    vi.setSystemTime(new Date('2026-12-18T08:00:00.000Z'));
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(calls).toHaveLength(2);
+    expect(result.current.data?.date).toBe('2026-12-17');
+    expect(result.current.refreshing).toBe(true);
+    await act(async () => calls[1].resolve(ready(7, '2026-12-18')));
+    expect(result.current.data?.date).toBe('2026-12-18');
+    expect(result.current.refreshing).toBe(false);
+    expect(MONEY_FLOW_RECHECK_MS).toBeLessThan(9 * 60 * 60_000);
   });
 
   it('keeps the last overview and says why when a refresh of the same window fails', async () => {

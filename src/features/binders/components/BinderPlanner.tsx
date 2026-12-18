@@ -13,6 +13,7 @@ import type {
   PlannerPlan,
   PlanVerification,
   SavedPlan,
+  Treatment,
 } from '../planner/types';
 
 interface BinderPlannerProps {
@@ -52,6 +53,26 @@ const COLOUR_LABEL: Record<PaletteColour, string> = {
   gold: 'Gold',
 };
 const ONE_PIECE_PALETTE: PaletteColour[] = ['red', 'green', 'blue', 'purple', 'dark', 'yellow'];
+/** The art treatments each catalog can tell apart (One Piece marks alternate arts as parallels). */
+const TREATMENTS_FOR: Record<'pokemon' | 'onepiece', Treatment[]> = {
+  pokemon: ['holo', 'full_art', 'alt_art', 'secret', 'rainbow'],
+  onepiece: ['parallel', 'secret', 'leader', 'holo'],
+};
+const TREATMENT_LABEL: Record<Treatment, string> = {
+  holo: 'Holo',
+  full_art: 'Full art',
+  alt_art: 'Alternate art',
+  secret: 'Secret rare',
+  rainbow: 'Rainbow',
+  parallel: 'Parallel art',
+  leader: 'Leader',
+};
+const chipClass = (on: boolean) =>
+  `filter-chip h-8 rounded-full border px-3 text-[13px] font-medium ${
+    on
+      ? 'border-ink-primary bg-ink-primary text-surface-base'
+      : 'border-border-strong text-ink-secondary hover:border-ink-muted hover:text-ink-primary'
+  }`;
 
 const centsText = (cents: number | null) => (cents == null ? '' : (cents / 100).toFixed(2));
 
@@ -167,6 +188,14 @@ const Reading: React.FC<{ constraints: PlanConstraints; loading: boolean }> = ({
   const items = session.interpretation?.items ?? [];
   const ignored = session.interpretation?.ignored ?? [];
   const palette = draft.game === 'onepiece' ? ONE_PIECE_PALETTE : PALETTE;
+  const treatments = [
+    ...TREATMENTS_FOR[draft.game],
+    ...draft.treatments.filter((t) => !TREATMENTS_FOR[draft.game].includes(t)),
+  ];
+  const gameSets = (session.options?.sets ?? []).filter((set) => set.game === draft.game);
+  const setName = (id: string) => gameSets.find((set) => set.id === id)?.name ?? id;
+  const crews = draft.game === 'onepiece' ? (session.options?.crews ?? []) : [];
+  const draftCrews = draft.crews ?? [];
 
   const budgetCents = budgetText.trim() === '' ? null : parseMoney(budgetText);
   const capCents = capText.trim() === '' ? null : parseMoney(capText);
@@ -188,14 +217,22 @@ const Reading: React.FC<{ constraints: PlanConstraints; loading: boolean }> = ({
         : [...draft.palette, colour].slice(0, 6),
     });
 
+  const toggleTreatment = (treatment: Treatment) =>
+    patch({
+      treatments: draft.treatments.includes(treatment)
+        ? draft.treatments.filter((t) => t !== treatment)
+        : [...draft.treatments, treatment],
+    });
+
   const apply = () => {
     if (budgetInvalid || capInvalid) return;
     void session.replan({ ...draft, budgetCents, maxCardCents: capCents, pins: draft.pins });
   };
 
   const removable = (
-    field: 'characters' | 'crews' | 'sets' | 'types' | 'bans' | 'treatments',
-    label: string
+    field: 'characters' | 'crews' | 'sets' | 'types' | 'bans',
+    label: string,
+    display: (value: string) => string = (value) => value.replace(/_/g, ' ')
   ) =>
     draft[field]?.length ? (
       <div>
@@ -209,9 +246,9 @@ const Reading: React.FC<{ constraints: PlanConstraints; loading: boolean }> = ({
                   patch({ [field]: (draft[field] as string[]).filter((v) => v !== value) })
                 }
                 className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-border-strong px-3 text-[13px] text-ink-primary hover:border-ink-muted"
-                aria-label={`Remove ${value.replace(/_/g, ' ')}`}
+                aria-label={`Remove ${display(value)}`}
               >
-                {value.replace(/_/g, ' ')}
+                {display(value)}
                 <X className="h-3.5 w-3.5 text-ink-muted" aria-hidden />
               </button>
             </li>
@@ -344,11 +381,7 @@ const Reading: React.FC<{ constraints: PlanConstraints; loading: boolean }> = ({
                   type="button"
                   aria-pressed={draft.palette.includes(colour)}
                   onClick={() => toggleColour(colour)}
-                  className={`filter-chip h-8 rounded-full border px-3 text-[13px] font-medium ${
-                    draft.palette.includes(colour)
-                      ? 'border-ink-primary bg-ink-primary text-surface-base'
-                      : 'border-border-strong text-ink-secondary hover:border-ink-muted hover:text-ink-primary'
-                  }`}
+                  className={chipClass(draft.palette.includes(colour))}
                 >
                   {COLOUR_LABEL[colour]}
                 </button>
@@ -360,6 +393,77 @@ const Reading: React.FC<{ constraints: PlanConstraints; loading: boolean }> = ({
                 : 'Matched on energy type: water reads blue, darkness reads dark.'}
             </p>
           </div>
+
+          <div>
+            <span className="text-meta text-ink-secondary">Art</span>
+            <div className="mt-1 flex flex-wrap gap-1.5" role="group" aria-label="Art">
+              {treatments.map((treatment) => (
+                <button
+                  key={treatment}
+                  type="button"
+                  aria-pressed={draft.treatments.includes(treatment)}
+                  onClick={() => toggleTreatment(treatment)}
+                  className={chipClass(draft.treatments.includes(treatment))}
+                >
+                  {TREATMENT_LABEL[treatment]}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-[12px] text-ink-muted">
+              Preferred, not required: read from the rarity the catalog lists.
+            </p>
+          </div>
+
+          {gameSets.length || (crews.length && draftCrews.length < 6) ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {gameSets.length ? (
+                <label className="block text-meta text-ink-secondary">
+                  Only these sets
+                  <select
+                    className="input mt-1 h-11"
+                    value=""
+                    disabled={draft.sets.length >= 12}
+                    onChange={(e) => {
+                      if (e.target.value) patch({ sets: [...draft.sets, e.target.value] });
+                    }}
+                  >
+                    <option value="">{draft.sets.length ? 'Add another set' : 'Every set'}</option>
+                    {gameSets
+                      .filter((set) => !draft.sets.includes(set.id))
+                      .map((set) => (
+                        <option key={set.id} value={set.id}>
+                          {set.name} · {set.id}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              ) : null}
+              {crews.length && draftCrews.length < 6 ? (
+                <label className="block text-meta text-ink-secondary">
+                  Crew
+                  <select
+                    className="input mt-1 h-11"
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) patch({ crews: [...draftCrews, e.target.value] });
+                    }}
+                  >
+                    <option value="">{draftCrews.length ? 'Add another crew' : 'Any crew'}</option>
+                    {crews
+                      .filter((crew) => !draftCrews.includes(crew))
+                      .map((crew) => (
+                        <option key={crew} value={crew}>
+                          {crew}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+
+          {removable('sets', 'Sets', setName)}
+          {removable('crews', 'Crews')}
 
           <div className="grid gap-3 sm:grid-cols-2">
             {draft.game === 'pokemon' ? (
@@ -406,10 +510,7 @@ const Reading: React.FC<{ constraints: PlanConstraints; loading: boolean }> = ({
           </label>
 
           {removable('characters', 'Featured characters')}
-          {removable('crews', 'Crews')}
           {removable('types', 'Types')}
-          {removable('sets', 'Sets')}
-          {removable('treatments', 'Art')}
           {removable('bans', 'Never use')}
 
           <button
@@ -440,6 +541,11 @@ function summaryOf(c: PlanConstraints): string {
         : 'buy every card',
   ];
   if (c.maxCardCents != null) parts.push(`no card over ${formatCents(c.maxCardCents)}`);
+  if (c.treatments.length)
+    parts.push(c.treatments.map((t) => TREATMENT_LABEL[t].toLowerCase()).join(' or '));
+  if (c.crews?.length) parts.push(c.crews.join(' or '));
+  if (c.sets.length)
+    parts.push(c.sets.length === 1 ? `${c.sets[0]} only` : `${c.sets.length} sets`);
   if (c.pins.length) parts.push(`${c.pins.length} locked`);
   return parts.join(' · ');
 }

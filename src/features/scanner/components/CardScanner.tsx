@@ -119,6 +119,7 @@ export const CardScanner: React.FC = () => {
             candidate={confirmed}
             photo={draft.front}
             onChange={() => setCandidate(draft.candidate, false)}
+            onResolve={(next) => setCandidate(next, true)}
             onEstimate={toGrading}
             onScanAnother={startOver}
           />

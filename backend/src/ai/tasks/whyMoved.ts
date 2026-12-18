@@ -134,7 +134,12 @@ export function buildWhyMovedTask(input: PriceMoveInput): Built {
   const fromPrice = moneyFact('from_price', 'Price at the start of the window', input.from.cents)!;
   const toPrice = moneyFact('to_price', 'Price at the end of the window', input.to.cents)!;
   const delta = moneyDeltaFact('change', 'Change in price', input.from.cents, input.to.cents)!;
-  const pct = pctChangeFact('change_pct', 'Change in price, percent', input.from.cents, input.to.cents);
+  const pct = pctChangeFact(
+    'change_pct',
+    'Change in price, percent',
+    input.from.cents,
+    input.to.cents
+  );
   const fromDate = dateFact('from_date', 'Start of the window', fromDay)!;
   const toDate = dateFact('to_date', 'End of the window', toDay)!;
   const span = daysBetweenFact('window_days', 'Length of the window', fromDay, toDay)!;
@@ -153,7 +158,11 @@ export function buildWhyMovedTask(input: PriceMoveInput): Built {
   const drivers: Array<{ id: string; claim: Claim }> = [];
 
   const observations = input.observations;
-  if (observations != null && observations >= 0 && observations <= WHY_MOVED_RULES.thinObservations) {
+  if (
+    observations != null &&
+    observations >= 0 &&
+    observations <= WHY_MOVED_RULES.thinObservations
+  ) {
     const fact = countFact(
       'observations',
       'Sales or quotes behind the latest price',
@@ -267,24 +276,26 @@ export function buildWhyMovedTask(input: PriceMoveInput): Built {
   }
   inWindow.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
 
-  const eventItems: EvidenceItem[] = inWindow.slice(0, WHY_MOVED_RULES.maxEvents).map(({ event, day }, i) => {
-    const text = sanitizeUntrusted(event.title, 200);
-    const label = sanitizeUntrusted(event.label, 60);
-    return {
-      id: `evt.${i + 1}`,
-      source: 'external_signal',
-      tags: ['context'],
-      title: label.suspicious || !label.text ? 'Outside item' : label.text,
-      facts: [dateFact('date', 'Date given by the source', day)!],
-      topics: ['item', 'outside', 'reported', 'news', 'posted', 'announced'],
-      stance: event.stance,
-      disagreementGroup: 'events',
-      untrustedText: text.text || undefined,
-      suspicious: text.suspicious,
-      occurredAt: event.occurredAt,
-      url: safeHttpUrl(event.url),
-    } satisfies EvidenceItem;
-  });
+  const eventItems: EvidenceItem[] = inWindow
+    .slice(0, WHY_MOVED_RULES.maxEvents)
+    .map(({ event, day }, i) => {
+      const text = sanitizeUntrusted(event.title, 200);
+      const label = sanitizeUntrusted(event.label, 60);
+      return {
+        id: `evt.${i + 1}`,
+        source: 'external_signal',
+        tags: ['context'],
+        title: label.suspicious || !label.text ? 'Outside item' : label.text,
+        facts: [dateFact('date', 'Date given by the source', day)!],
+        topics: ['item', 'outside', 'reported', 'news', 'posted', 'announced'],
+        stance: event.stance,
+        disagreementGroup: 'events',
+        untrustedText: text.text || undefined,
+        suspicious: text.suspicious,
+        occurredAt: event.occurredAt,
+        url: safeHttpUrl(event.url),
+      } satisfies EvidenceItem;
+    });
   const usableEvents = eventItems.filter((item) => !item.suspicious);
   const eventCount = countFact(
     'events_in_window',
@@ -304,7 +315,11 @@ export function buildWhyMovedTask(input: PriceMoveInput): Built {
   evidence.push(...eventItems);
 
   const verdict: WhyMovedVerdict =
-    drivers.length > 0 ? 'measured_driver' : usableEvents.length > 0 ? 'contemporaneous_only' : 'unknown';
+    drivers.length > 0
+      ? 'measured_driver'
+      : usableEvents.length > 0
+        ? 'contemporaneous_only'
+        : 'unknown';
 
   const deterministic = (): Claim[] => {
     const claims: Claim[] = [];

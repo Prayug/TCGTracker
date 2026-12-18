@@ -47,6 +47,7 @@ import { lotsFromVault } from '../scope/holdings';
 import {
   buildOnePieceSlotViews,
   buildPokemonSlotViews,
+  scopePriceSource,
   slotDisplayName,
   wishKey,
   type SetSlotView,
@@ -208,6 +209,11 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
   }, [slots, cards, vaultEntries, catalogSetId, setName]);
 
   const summary = useMemo(() => summarizeScope(slots, lots, scope), [slots, lots, scope]);
+  // Named only when every priced slot of the scope was quoted from the same feed.
+  const priceSource = useMemo(
+    () => scopePriceSource(summary.statuses, viewBySlot),
+    [summary.statuses, viewBySlot]
+  );
   const everything = useMemo(() => summarizeScope(slots, lots, MASTER_SCOPE), [slots, lots]);
   const roleCounts = useMemo(() => {
     const counts: Partial<Record<SlotRole, number>> = {};
@@ -360,6 +366,29 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
     );
   }
 
+  if (!loading && cards.length === 0) {
+    // A set code this game's catalog does not hold (often a set page left open across a
+    // game switch): say so, rather than drawing an empty set as complete.
+    const gameName = isOnePiece ? 'One Piece' : 'Pokémon';
+    return (
+      <div className="space-y-4">
+        <BackLink onBack={onBack} />
+        <Unavailable
+          title={`The ${gameName} catalog has no cards for ${setId.toUpperCase()}`}
+          action={
+            <button
+              type="button"
+              onClick={onBack}
+              className="btn-secondary h-11 sm:h-9"
+            >{`See all ${gameName} sets`}</button>
+          }
+        >
+          {`If ${setId.toUpperCase()} belongs to the other game, switch the game at the top of the page.`}
+        </Unavailable>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-8">
       <div>
@@ -400,7 +429,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
         ) : null}
       </div>
 
-      <ScopeFigures summary={summary} label={label} priceSource={isOnePiece ? null : 'TCGplayer'} />
+      <ScopeFigures summary={summary} label={label} priceSource={priceSource} />
 
       <ScopeHistory setId={catalogSetId} setName={setName} game={game} summary={summary} />
 
@@ -442,7 +471,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
               id="set-sort"
               value={sort}
               onChange={(e) => setParam('sort', e.target.value, 'number')}
-              className="input h-9 w-auto text-[13px]"
+              className="input h-11 w-auto text-[13px] sm:h-9"
             >
               {(Object.keys(SORT_LABEL) as SetCardSort[]).map((s) => (
                 <option key={s} value={s}>
@@ -466,7 +495,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
             <button
               type="button"
               onClick={() => exportCsv(show === 'missing')}
-              className="btn-ghost h-9"
+              className="btn-ghost h-11 sm:h-9"
               title={`${label}, with its totals`}
             >
               <Download className="h-4 w-4" aria-hidden />
@@ -495,7 +524,8 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
                 )
               }
               className={cn(
-                'h-8 rounded-full border px-3 text-[13px] font-medium',
+                // filter-chip: 44 px tall on a phone or touch screen, compact with a mouse.
+                'filter-chip h-8 rounded-full border px-3 text-[13px] font-medium',
                 picked.size === 0 && show === s
                   ? 'border-ink-primary bg-ink-primary text-surface-base'
                   : 'border-border-strong text-ink-secondary hover:text-ink-primary'
@@ -768,24 +798,33 @@ function ScopeFigures({
         </div>
         <div>
           <FigureLabel title="Cost to complete" scope={label} />
-          <p className="mt-1">
+          {/* "at least" stays beside the figure when there is room and sits above it on a phone. */}
+          <p className="mt-1 flex flex-wrap items-baseline gap-x-1.5">
             {!summary.costIsComplete && summary.missingPricedCount > 0 ? (
-              <span className="mr-1.5 whitespace-nowrap text-[13px] text-ink-muted">at least</span>
+              <span className="whitespace-nowrap text-[13px] text-ink-muted">at least</span>
             ) : null}
             <Price
               value={
                 summary.missingPricedCount > 0 ? centsToDollars(summary.missingCostCents) : null
               }
               size="lg"
-              unavailableLabel={summary.missing > 0 ? 'Unknown' : 'Complete'}
+              unavailableLabel={
+                summary.required === 0
+                  ? 'Nothing asked'
+                  : summary.missing > 0
+                    ? 'Unknown'
+                    : 'Complete'
+              }
             />
           </p>
           <p className="mt-1.5 text-[12px] text-ink-muted">
-            {summary.missing === 0
-              ? 'Nothing left to buy'
-              : summary.missingUnpricedCount > 0
-                ? `${summary.missingUnpricedCount} missing ${summary.missingUnpricedCount === 1 ? 'slot has' : 'slots have'} no price and ${summary.missingUnpricedCount === 1 ? 'is' : 'are'} not included`
-                : `${summary.missing} missing slots at market, before fees`}
+            {summary.required === 0
+              ? 'This scope asks for nothing in this set'
+              : summary.missing === 0
+                ? 'Nothing left to buy'
+                : summary.missingUnpricedCount > 0
+                  ? `${summary.missingUnpricedCount} missing ${summary.missingUnpricedCount === 1 ? 'slot has' : 'slots have'} no price and ${summary.missingUnpricedCount === 1 ? 'is' : 'are'} not included`
+                  : `${summary.missing} missing slots at market, before fees`}
           </p>
         </div>
       </div>
@@ -828,7 +867,7 @@ function BackLink({ onBack }: { onBack: () => void }) {
     <button
       type="button"
       onClick={onBack}
-      className="inline-flex items-center gap-1.5 text-[13px] text-ink-muted hover:text-ink-primary"
+      className="inline-flex min-h-11 items-center gap-1.5 text-[13px] text-ink-muted hover:text-ink-primary sm:min-h-0"
     >
       <ArrowLeft className="h-4 w-4" aria-hidden />
       All sets

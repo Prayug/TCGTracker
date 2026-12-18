@@ -7,7 +7,7 @@
  * then checked on its own. Rejected claims are counted, never displayed.
  */
 import { z } from 'zod';
-import { checkClaim, contestedGroups } from './claimCheck';
+import { checkClaim, contestedGroups, normalizeClaimText } from './claimCheck';
 import type {
   Claim,
   EvidenceItem,
@@ -70,7 +70,10 @@ export type ValidationOutcome =
 export const DEFAULT_CAUSAL_TAGS: readonly EvidenceTag[] = ['basis', 'proved_driver'];
 
 function normalizeForCompare(text: string): string {
-  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
 }
 
 export function validateClaims(
@@ -95,7 +98,7 @@ export function validateClaims(
       maxClaimLength: MAX_CLAIM_LENGTH,
       contested,
     });
-    const key = normalizeForCompare(claim.text);
+    const key = normalizeForCompare(normalizeClaimText(claim.text));
     if (result.accepted && seen.has(key)) {
       withheld.push({ index, codes: ['duplicate'] });
       return;
@@ -105,7 +108,11 @@ export function validateClaims(
       return;
     }
     seen.add(key);
-    accepted.push({ text: claim.text.trim(), evidence: result.evidence, role: claim.role });
+    accepted.push({
+      text: normalizeClaimText(claim.text),
+      evidence: result.evidence,
+      role: claim.role,
+    });
   });
 
   return { accepted, withheld };
@@ -137,7 +144,12 @@ export function validateModelOutput(raw: unknown, policy: ValidationPolicy): Val
 
   const { accepted, withheld } = validateClaims(shaped.data.claims, policy);
   const cannotExplain = shaped.data.cannot_explain === true;
-  if (accepted.length < (policy.minAcceptedClaims ?? 1) && !cannotExplain) {
+  // "Cannot explain" still has to say something checkable; with nothing left
+  // to show, the deterministic copy (which states what is known) is used.
+  if (
+    accepted.length === 0 ||
+    (accepted.length < (policy.minAcceptedClaims ?? 1) && !cannotExplain)
+  ) {
     return {
       ok: false,
       reason: shaped.data.claims.length === 0 ? 'empty_output' : 'validation_failed',

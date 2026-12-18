@@ -168,9 +168,13 @@ export function VaultShelf({
                   ? `Market value of ${quoted} of ${count(copies, 'copy', 'copies')} so far; looking up today’s price for ${waiting} more.`
                   : `Looking up today’s price for ${waiting} of ${count(copies, 'copy', 'copies')}.`
                 : quoted === copies
-                  ? `Market value of all ${count(copies, 'copy', 'copies')}.`
+                  ? copies === 1
+                    ? 'Market value of this copy.'
+                    : `Market value of all ${count(copies, 'copy', 'copies')}.`
                   : quoted === 0
-                    ? `None of the ${count(copies, 'copy', 'copies')} has a quote; none is counted as $0.`
+                    ? copies === 1
+                      ? 'This copy has no quote; it is not counted as $0.'
+                      : `None of the ${count(copies, 'copy', 'copies')} has a quote; none is counted as $0.`
                     : `Market value of ${quoted} of ${count(copies, 'copy', 'copies')} with a quote; the rest are not counted.`}
           </p>
           {!privacy.values && failedQuotes ? (

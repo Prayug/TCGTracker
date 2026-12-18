@@ -98,7 +98,7 @@ function observationSummary(
 export function StepPriceChart({
   series,
   height = 240,
-  gapDays = 21,
+  gapDays = 7,
   unitLabel = 'USD',
   title,
   className,

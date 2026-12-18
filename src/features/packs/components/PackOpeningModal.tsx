@@ -72,6 +72,23 @@ function glamourLevel(pull: ResolvedPull): 'normal' | 'good' | 'amazing' | 'lege
   return 'normal';
 }
 
+/** The pull in words for a live region: the arrow and colour of the visible label are not read. */
+function pullAnnouncement(pull: ResolvedPull): string {
+  const versus = versusPrice(pull);
+  const difference = formatCurrency(Math.abs(versus.cents) / 100);
+  const against =
+    versus.tone === 'gain'
+      ? `${difference} more than the pack price`
+      : versus.tone === 'loss'
+        ? `${difference} less than the pack price`
+        : 'the same as the pack price';
+  const what =
+    pull.kind === 'slab'
+      ? `${pull.card.name}, ${pull.grader ?? 'PSA'} ${pull.grade ?? '10'}`
+      : pull.card.name;
+  return `${what}, worth ${formatCurrency(pull.valueCents / 100)}, ${against}.`;
+}
+
 function warmingMessage(pool: PoolSummary | null): string {
   const progress = pool?.progress;
   const percent =
@@ -123,6 +140,7 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
   const { game } = useGame();
   const [boosted, setBoosted] = useState(initialBoosted);
   const [saved, setSaved] = useState(false);
+  const [saveRefused, setSaveRefused] = useState(false);
 
   // Decided when the modal opens: WebGL gets the 3D scene, everything else
   // (no WebGL, reduced motion) gets the 2D reveal.
@@ -156,6 +174,7 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
 
   useEffect(() => {
     setSaved(revealedKey ? collection.has(revealedKey) : false);
+    setSaveRefused(false);
   }, [revealedKey, collection]);
 
   if (!pack || !catalog) return null;
@@ -171,9 +190,13 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
   };
 
   const handleSave = () => {
-    if (!revealedPull) return;
-    collection.add([fromResolvedPull(revealedPull)]);
-    setSaved(true);
+    if (!revealedPull || !revealedKey) return;
+    // add() counts only new entries and returns 0 when the browser refuses the
+    // write, so the collection itself says whether the pull is now kept.
+    const kept =
+      collection.add([fromResolvedPull(revealedPull)]) > 0 || collection.has(revealedKey);
+    setSaved(kept);
+    setSaveRefused(!kept);
   };
 
   const footer =
@@ -194,7 +217,12 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
         ) : null}
       </div>
     ) : phase.name === 'results' ? (
-      <div className="mx-auto flex w-full max-w-lg flex-col gap-2 sm:flex-row sm:items-stretch">
+      <div className="mx-auto flex w-full max-w-lg flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-stretch">
+        {saveRefused ? (
+          <p role="alert" className="w-full text-[12.5px] text-loss sm:basis-full">
+            This browser refused the save, so the pull was not kept.
+          </p>
+        ) : null}
         <button
           type="button"
           onClick={handleSave}
@@ -378,12 +406,12 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
               {phase.error.retryable ? (
-                <button type="button" onClick={opening.retry} className="btn-primary">
+                <button type="button" onClick={opening.retry} className="btn-primary h-11 sm:h-9">
                   <RotateCcw className="h-4 w-4" aria-hidden />
                   Try again
                 </button>
               ) : null}
-              <button type="button" onClick={opening.cancel} className="btn-secondary">
+              <button type="button" onClick={opening.cancel} className="btn-secondary h-11 sm:h-9">
                 Back to the pack
               </button>
             </div>
@@ -397,6 +425,7 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
                 {revealedPull.kind === 'slab'
                   ? `${revealedPull.grader || 'PSA'} ${revealedPull.grade || '10'} slab pulled`
                   : 'You pulled'}
+                <span className="sr-only">: {pullAnnouncement(revealedPull)}</span>
               </h3>
               <button
                 type="button"
@@ -476,6 +505,7 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
           <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto">
             <PackPullSheet pull={revealedPull} />
             <p className="shrink-0 text-[12.5px] text-ink-muted" role="status" aria-live="polite">
+              <span className="sr-only">You pulled {pullAnnouncement(revealedPull)} </span>
               Rolled the{' '}
               <span className="font-mono tabular-nums">
                 {formatBracketRange(revealedPull.bracket.minCents, revealedPull.bracket.maxCents)}

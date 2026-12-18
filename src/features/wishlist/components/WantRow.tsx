@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell, Check, ChevronDown, RotateCcw, Trash2 } from 'lucide-react';
 import { Artwork } from '../../../components/exchange/Artwork';
+import { finishLabel } from '../finishLabel';
 import { Delta, Price } from '../../../components/exchange/Price';
 import { PriceReceipt } from '../../../components/exchange/PriceReceipt';
 import { cardPath } from '../../../components/exchange/paths';
@@ -57,7 +58,7 @@ function identityLine(row: Row): string {
   const w = row.want;
   return [
     w.number ? `No. ${w.number}` : null,
-    w.finish ? finishName(w.finish) : 'Any finish',
+    finishLabel(w.game, w.finish),
     w.condition ? `${w.condition} or better` : null,
     w.setName,
   ]
@@ -272,7 +273,14 @@ export function WantRow({
               'No price on file when added'
             )}
           </span>
-          {row.sinceAdded && !acquired ? (
+          {row.sinceAdded && row.sinceAdded.deltaCents === 0 && !acquired ? (
+            // Added today at today's price: nothing has moved yet, so say nothing.
+            added && shortDate(added.asOf) !== shortDate(new Date().toISOString()) ? (
+              <span className="block text-[11.5px] leading-tight text-ink-muted">
+                Unchanged since added
+              </span>
+            ) : null
+          ) : row.sinceAdded && !acquired ? (
             <Delta
               pct={row.sinceAdded.pct}
               amount={row.sinceAdded.deltaCents / 100}

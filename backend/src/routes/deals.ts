@@ -8,6 +8,7 @@ import {
   getDeals,
   getDealsForCard,
   listSavedDeals,
+  resolveGradedMarket,
   saveDeal,
   unsaveDeal,
   type DealGame,
@@ -16,12 +17,38 @@ import {
 } from '../services/ebayDealService';
 import { taxRatePpmFromPercent } from '../services/deals/dealMoney';
 import {
+  recordSavedDealBasis,
+  withSavedDealBasis,
+  type GradedMarketLookup,
+} from '../services/deals/savedDealBasis';
+import {
   INCORRECT_MATCH_REASONS,
   matchPrecisionReport,
   recordMatchFeedback,
 } from '../services/deals/matchFeedback';
 
 const router = Router();
+
+/** Today's price for one company and grade of a print, as the deal feed prices slabs. */
+const gradedMarketNow: GradedMarketLookup = async (cardId, variantKey, grader, grade) => {
+  const quote = await resolveGradedMarket(
+    { cardId, variantKey: variantKey ?? 'normal' } as Parameters<typeof resolveGradedMarket>[0],
+    grader,
+    grade
+  );
+  return quote?.value ?? null;
+};
+
+/** What the listing was compared with when saved; optional for older clients. */
+const savedBasisSchema = z.object({
+  condition: z.enum(['raw', 'graded']),
+  grader: z.string().max(40).nullable(),
+  grade: z.string().max(40).nullable(),
+  variantKey: z.string().max(80).nullable(),
+  cardName: z.string().max(200).nullable(),
+  listingTitle: z.string().max(300).nullable(),
+  shippingKnown: z.boolean().nullable(),
+});
 
 const gameSchema = z.enum(['pokemon', 'onepiece']);
 const sortSchema = z.enum(['best', 'discount_pct', 'savings', 'price', 'market', 'ending']);
@@ -95,7 +122,8 @@ router.get(
     if (game && game !== 'pokemon' && game !== 'onepiece') {
       return fail(res, 'Invalid game', 400);
     }
-    const deals = await listSavedDeals(req.user!.id, game as DealGame | undefined);
+    const rows = await listSavedDeals(req.user!.id, game as DealGame | undefined);
+    const deals = await withSavedDealBasis(req.user!.id, rows, gradedMarketNow);
     return ok(res, { deals });
   })
 );
@@ -127,10 +155,14 @@ router.post(
         discountPercentSnapshot: z.number(),
         matchConfidence: z.number().min(0).max(1),
         listingEndTime: z.string().nullable().optional(),
+        basis: savedBasisSchema.optional(),
       })
       .parse(req.body);
-    const saved = await saveDeal(req.user!.id, listingId, body);
-    return ok(res, { deal: saved }, 201);
+    const { basis, ...snapshot } = body;
+    const saved = await saveDeal(req.user!.id, listingId, snapshot);
+    if (basis) await recordSavedDealBasis(req.user!.id, listingId, basis);
+    const [deal] = await withSavedDealBasis(req.user!.id, [saved], gradedMarketNow);
+    return ok(res, { deal }, 201);
   })
 );
 

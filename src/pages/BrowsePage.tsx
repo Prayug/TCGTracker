@@ -30,6 +30,7 @@ import {
 } from '../features/catalog/catalogFilters';
 import { useIncrementalReveal } from '../features/catalog/useIncrementalReveal';
 import { recordRecentSearch } from '../features/catalog/recentSearches';
+import { resultQuote } from '../features/catalog/resultQuote';
 import { queryContainsCjk } from '../utils/scriptDetection';
 import { cn } from '@/lib/utils';
 
@@ -170,6 +171,19 @@ function CatalogSearch({
  * Filters are available before any search: with no query they narrow the
  * whole catalog, and every count describes all matching cards, not a page.
  */
+
+/** The finish a result row's price describes: the mark's finish, else the record's own. */
+function addingFinish(card: AnyCard): string | null {
+  const mark = (card as { marketQuote?: { variantKey?: string | null } }).marketQuote;
+  return mark?.variantKey ?? (card as { preferredVariant?: string }).preferredVariant ?? null;
+}
+
+/** That row's figure in integer cents; null when no price is on file. */
+function addingReferenceCents(card: AnyCard): number | null {
+  const price = resultQuote(card).price;
+  return price != null ? Math.round(price * 100) : null;
+}
+
 export function BrowsePage() {
   const { game, isPokemon, isOnePiece } = useGame();
   const { openCard } = useCardModal();
@@ -795,6 +809,10 @@ export function BrowsePage() {
         onClose={() => setAdding(null)}
         onSuccess={() => setAdding(null)}
         game={game}
+        // The row's price describes one finish: record that finish and its
+        // figure, never another. One Piece prints are separate catalog ids.
+        finish={adding && isPokemon ? addingFinish(adding) : null}
+        marketReferenceCents={adding ? addingReferenceCents(adding) : null}
       />
     </PageShell>
   );

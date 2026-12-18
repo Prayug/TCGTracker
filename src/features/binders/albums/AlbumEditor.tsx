@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
@@ -68,7 +75,7 @@ function SaveIndicator({ save, onDismiss }: { save: SaveState; onDismiss: () => 
         'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-[13px]',
         save.status === 'conflict'
           ? 'border-border-strong bg-surface-raised'
-          : 'border-loss/40 bg-surface-raised'
+          : 'border-loss bg-surface-raised'
       )}
     >
       <span className={save.status === 'error' ? 'text-loss' : 'text-ink-primary'}>
@@ -100,8 +107,42 @@ function PageStrip({
 }) {
   const pages = layoutPages(binder);
   const dims = dimsOf(binder);
+  const navRef = useRef<HTMLElement>(null);
+
+  // Keep the open page in view when the strip scrolls sideways (phones),
+  // without scrolling the window.
+  useEffect(() => {
+    const nav = navRef.current;
+    const el = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !el) return;
+    const n = nav.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    if (r.left < n.left) nav.scrollLeft -= n.left - r.left + 16;
+    else if (r.right > n.right) nav.scrollLeft += r.right - n.right + 16;
+  }, [spread]);
+
+  // One tab stop for the strip; arrows, Home and End move between pages.
+  const onKey = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const buttons = Array.from(navRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? []);
+    const at = buttons.indexOf(e.currentTarget);
+    if (at < 0) return;
+    e.preventDefault();
+    const next =
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+          ? buttons.length - 1
+          : Math.max(0, Math.min(buttons.length - 1, at + (e.key === 'ArrowRight' ? 1 : -1)));
+    buttons[next]?.focus();
+  };
+
   return (
-    <nav aria-label="Pages" className="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
+    <nav
+      ref={navRef}
+      aria-label="Pages"
+      className="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0"
+    >
       <ol className="flex gap-3 sm:flex-wrap">
         {pages.map((page, i) => {
           const filled = page.filter((p) => p.slot && pocketKind(p.slot) !== 'vacant').length;
@@ -110,7 +151,9 @@ function PageStrip({
             <li key={i} className="shrink-0">
               <button
                 type="button"
+                tabIndex={i === Math.min(spread * per, pages.length - 1) ? 0 : -1}
                 onClick={() => onSpread(Math.floor(i / per))}
+                onKeyDown={onKey}
                 aria-current={active ? 'page' : undefined}
                 aria-label={`Page ${i + 1}: ${filled} of ${dims.perPage} pockets filled`}
                 className={cn(
@@ -710,6 +753,7 @@ function Checklist({ binder }: { binder: Binder }) {
   return (
     <div id="album-checklist" className="hidden text-black print:block">
       <style>{`@media print {
+        html, body { background: white !important; }
         body * { visibility: hidden !important; }
         #album-checklist, #album-checklist * { visibility: visible !important; }
         #album-checklist { position: absolute; top: 0; left: 0; right: 0; box-sizing: border-box; padding: 0; background: white; }
@@ -910,7 +954,10 @@ export function AlbumEditor({
   const [filling, setFilling] = useState<Pocket | null>(null);
   const [zoom, setZoom] = useState<Pocket | null>(null);
   const [layoutTarget, setLayoutTarget] = useState<AlbumLayout | null>(null);
-  const [coverId, setCoverId] = useState(() => coverFor(binder.id).id);
+  const [coverId, setCoverId] = useState(() => coverFor(binder.id, binder.cover).id);
+  useEffect(() => {
+    setCoverId(coverFor(binder.id, binder.cover).id);
+  }, [binder.id, binder.cover]);
   const dims = dimsOf(binder);
   const layout = layoutOf(binder);
   const allPockets = useMemo(() => layoutPages(binder).flat(), [binder]);
@@ -964,8 +1011,10 @@ export function AlbumEditor({
         await binderService.updateAlbum(binder.id, { cover: { kind: 'swatch', id } }),
         'Cover'
       );
-    } catch {
-      /* the swatch is still kept in this browser */
+    } catch (e) {
+      // Show the cover the album really has; this browser keeps the choice for albums without one.
+      setCoverId(coverFor(binder.id, binder.cover).id);
+      editor.setSave({ status: 'error', message: `Cover not saved. ${(e as Error).message}` });
     }
   };
 

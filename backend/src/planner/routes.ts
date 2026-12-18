@@ -19,6 +19,7 @@ import {
   savePlan,
   savePlanSchema,
 } from './store';
+import { loadVocabulary } from './catalog';
 import { PALETTE_COLOURS, POCKET_COUNTS, TREATMENTS } from './types';
 
 /**
@@ -71,6 +72,8 @@ export function createPlannerRouter(
   router.get(
     '/plan/constraints',
     handle(async (_req, res) => {
+      // Sets and crews come from the catalog, so the settings offer only what it carries.
+      const vocabulary = await loadVocabulary(getDb(), clock);
       res.json({
         pockets: POCKET_COUNTS,
         palette: PALETTE_COLOURS,
@@ -93,6 +96,8 @@ export function createPlannerRouter(
         ownership: ['owned_first', 'ignore', 'owned_only'],
         missingPrice: ['exclude', 'allow_unbudgeted'],
         order: ['best_fit', 'number', 'price_low_high', 'price_high_low'],
+        sets: vocabulary.sets,
+        crews: vocabulary.crews ?? [],
       });
     })
   );

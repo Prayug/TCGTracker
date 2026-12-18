@@ -191,6 +191,12 @@ export interface PackOdds {
   beatCostChance: number | null;
   /** Pull value minus pack price at the 10th, 50th and 90th percentile. */
   net: { p10Cents: number; p50Cents: number; p90Cents: number } | null;
+  /**
+   * The cheapest and the most valuable card a fresh session can pull: real
+   * pool values, not bracket edges. Null when the pack cannot be opened.
+   */
+  lowestCents: number | null;
+  highestCents: number | null;
 }
 
 /** Chance of each candidate inside its bracket: even across bands, then even within a band. */
@@ -255,6 +261,8 @@ export function computePackOdds(
       expectedValueCents: null,
       beatCostChance: null,
       net: null,
+      lowestCents: null,
+      highestCents: null,
     };
   }
 
@@ -281,6 +289,8 @@ export function computePackOdds(
     expectedValueCents,
     beatCostChance,
     net: { p10Cents: quantile(0.1), p50Cents: quantile(0.5), p90Cents: quantile(0.9) },
+    lowestCents: distribution[0].valueCents,
+    highestCents: distribution[distribution.length - 1].valueCents,
   };
 }
 

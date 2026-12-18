@@ -22,7 +22,8 @@ function riskTypeOf(text: string): string {
   if (/\b(ban|banned|errata)\b/.test(text)) return 'ban_list';
   if (/\b(tournament|regionals?|competitive)\b/.test(text)) return 'tournament_meta';
   if (/\b(reprint|reprinted|reprints)\b/.test(text)) return 'reprint';
-  if (/\bprice\b/.test(text) && /\b(drop|dropped|crash|crashed)\b/.test(text)) return 'manipulation';
+  if (/\bprice\b/.test(text) && /\b(drop|dropped|crash|crashed)\b/.test(text))
+    return 'manipulation';
   return 'character_hype';
 }
 

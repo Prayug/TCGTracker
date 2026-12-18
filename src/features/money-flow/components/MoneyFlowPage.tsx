@@ -19,12 +19,20 @@ import {
   overviewNotice,
   rankMoves,
   scopeRows,
+  summaryBreadth,
   type Scope,
   type ScopeSets,
 } from '../lib/overview';
 import { gameMarketLabel } from '../lib/format';
 import { Lead, MeasureNote, MoveList, SegmentBars } from './OverviewParts';
-import { SCOPE_COPY, SCOPE_PRINTS, SCOPE_SHORT, addTarget, imageIndex } from '../lib/rows';
+import {
+  SCOPE_COPY,
+  SCOPE_PRINTS,
+  SCOPE_SHORT,
+  addTarget,
+  imageIndex,
+  type TargetOutcome,
+} from '../lib/rows';
 
 const WINDOWS: MoneyFlowWindowDays[] = [7, 30, 90];
 const SCOPES: Scope[] = ['all', 'holdings', 'wishlist', 'missing'];
@@ -173,17 +181,20 @@ function Overview({
   const all = useMemo(() => flowRows(data), [data]);
   const scale = MOVE_SCALE;
   const rows = useMemo(() => scopeRows(all.rows, scope, scopeSets), [all, scope, scopeSets]);
+  // When only the largest moves are on hand, the whole read's figures come from its own totals.
+  const serverTotals = scope === 'all' && !all.complete;
   const breadth = useMemo(
-    () => breadthOf(rows, scope === 'all' ? all.unlistedFlat : 0),
-    [rows, scope, all]
+    () =>
+      serverTotals ? summaryBreadth(data) : breadthOf(rows, scope === 'all' ? all.unlistedFlat : 0),
+    [serverTotals, data, rows, scope, all]
   );
   const images = useMemo(() => imageIndex(data), [data]);
   const exclusions = useMemo(() => exclusionsOf(data, market), [data, market]);
-  const [targeted, setTargeted] = useState<ReadonlySet<string>>(() => new Set());
+  const [targeted, setTargeted] = useState<ReadonlyMap<string, TargetOutcome>>(() => new Map());
   const onTarget = useCallback(
     (row: MoneyFlowMember) => {
-      addTarget(row, game);
-      if (row.cardId) setTargeted((prev) => new Set(prev).add(row.cardId as string));
+      const outcome = addTarget(row, game);
+      if (outcome) setTargeted((prev) => new Map(prev).set(row.key, outcome));
     },
     [game]
   );
@@ -227,6 +238,7 @@ function Overview({
           <SegmentBars
             data={data}
             rows={rows}
+            serverTotals={serverTotals}
             images={images}
             scale={scale}
             onTarget={onTarget}

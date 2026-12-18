@@ -51,7 +51,10 @@ async function pokemon(
   days = 7,
   extra: Partial<{ limit: number; minPrice: number }> = {}
 ): Promise<MoversResponse> {
-  return getMovers({ game: 'pokemon', basis: 'raw', days, limit: extra.limit ?? 50, ...extra }, deps);
+  return getMovers(
+    { game: 'pokemon', basis: 'raw', days, limit: extra.limit ?? 50, ...extra },
+    deps
+  );
 }
 
 function excludedTotal(response: MoversResponse): number {
@@ -284,7 +287,8 @@ describe('games and bases', () => {
       20,
       300,
       // A sparse feed: only some days are captured.
-      (date) => !['2026-03-20', '2026-03-19', '2026-03-17', '2026-03-12', '2026-03-05'].includes(date)
+      (date) =>
+        !['2026-03-20', '2026-03-19', '2026-03-17', '2026-03-12', '2026-03-05'].includes(date)
     );
     const keys = Object.keys(books[END]);
     for (const key of keys.slice(1)) {
@@ -296,7 +300,9 @@ describe('games and bases', () => {
     }
     // The first series has no catalog row at all, and it is made the biggest gainer.
     const noArt = keys[0];
-    await writeOnePieceDay(END, { [noArt]: Math.round(books['2026-03-12'][noArt] * 1.3 * 100) / 100 });
+    await writeOnePieceDay(END, {
+      [noArt]: Math.round(books['2026-03-12'][noArt] * 1.3 * 100) / 100,
+    });
     await writeOnePieceDay('2026-03-17', {
       [noArt]: Math.round(books['2026-03-12'][noArt] * 1.15 * 100) / 100,
     });
@@ -327,7 +333,13 @@ describe('games and bases', () => {
     const slabBook = Object.fromEntries(
       Object.entries(start).map(([key, price]) => [key, price * 10])
     ) as PriceBook;
-    const books = await writeGenuineDays((date, book) => writeSlabDay(date, book), slabBook, END, 15, 500);
+    const books = await writeGenuineDays(
+      (date, book) => writeSlabDay(date, book),
+      slabBook,
+      END,
+      15,
+      500
+    );
     // Eighteen days later the feed writes the same prices again.
     await writeSlabDay('2026-04-07', books[END]);
     const response = await getMovers(
@@ -340,14 +352,46 @@ describe('games and bases', () => {
     expect(response.market.status).toBe('stale');
     expect(response.market.window).toMatchObject({ baselineDate: '2026-03-13', elapsedDays: 7 });
     expect(response.gainers.length + response.losers.length).toBeGreaterThan(0);
-    expect(response.gainers.concat(response.losers).every((m) => m.priceKind === 'sale')).toBe(true);
+    expect(response.gainers.concat(response.losers).every((m) => m.priceKind === 'sale')).toBe(
+      true
+    );
+  });
+
+  it('keeps One Piece slabs out of the Pokémon PSA 10 feed, even on a newer day', async () => {
+    const slabBook = Object.fromEntries(
+      Object.entries(makeBook('slab', 60, 5)).map(([key, price]) => [key, price * 10])
+    ) as PriceBook;
+    await writeGenuineDays((date, book) => writeSlabDay(date, book), slabBook, END, 15, 500);
+    // One Piece slabs share the table under catalog ids, move hard, and have
+    // two days the Pokémon rows do not.
+    const onePieceSlab = 'OP05::OP05-119::Monkey.D.Luffy';
+    for (let i = 14; i >= -2; i--) {
+      await writeSlabDay(addDays(END, -i), { [onePieceSlab]: 100 + (14 - i) * 40 });
+    }
+    const response = await getMovers(
+      { game: 'pokemon', basis: 'psa10', days: 7, limit: 50 },
+      clock(`${addDays(END, 2)}T15:00:00Z`)
+    );
+    expect(response.date).toBe(END);
+    const ids = response.gainers
+      .concat(response.losers)
+      .map((m) => `${m.uniqueIdentifier} ${m.cardId ?? ''}`);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids.some((id) => id.includes('OP05'))).toBe(false);
+    expect(response.market.counts!.denominator).toBe(60);
   });
 
   it('leaves unverified slab matches out of the ranking', async () => {
     const slabBook = Object.fromEntries(
       Object.entries(makeBook('slab', 60, 5)).map(([key, price]) => [key, price * 10])
     ) as PriceBook;
-    await writeGenuineDays((date, book) => writeSlabDay(date, book, { verified: 0 }), slabBook, END, 15, 500);
+    await writeGenuineDays(
+      (date, book) => writeSlabDay(date, book, { verified: 0 }),
+      slabBook,
+      END,
+      15,
+      500
+    );
     const response = await getMovers(
       { game: 'pokemon', basis: 'psa10', days: 7, limit: 50 },
       clock('2026-03-21T15:00:00Z')
@@ -394,12 +438,20 @@ describe('storage, refresh and the clock', () => {
     await seedPokemon();
     const deps = clock('2026-03-22T03:59:00Z');
     const before = await pokemon(deps);
-    expect(before.market.freshness).toMatchObject({ marketDay: '2026-03-21', ageDays: 1, state: 'current' });
+    expect(before.market.freshness).toMatchObject({
+      marketDay: '2026-03-21',
+      ageDays: 1,
+      state: 'current',
+    });
 
     // Two minutes later it is past midnight in New York.
     deps.set('2026-03-22T04:01:00Z');
     const after = await pokemon(deps);
-    expect(after.market.freshness).toMatchObject({ marketDay: '2026-03-22', ageDays: 2, state: 'current' });
+    expect(after.market.freshness).toMatchObject({
+      marketDay: '2026-03-22',
+      ageDays: 2,
+      state: 'current',
+    });
     expect(after.market.refresh.inProgress).toBe(false);
     expect(after.market.computedAt).toBe(before.market.computedAt);
 
@@ -454,7 +506,9 @@ describe('storage, refresh and the clock', () => {
     await tcgdex(END, { [key]: Math.round(books[END][key] * 100 + 1) / 100 });
 
     // Inside the interval the stored version stands.
-    deps.set(new Date(Date.parse('2026-03-21T15:00:00Z') + MOVER_CHECK_TTL_MS - 1000).toISOString());
+    deps.set(
+      new Date(Date.parse('2026-03-21T15:00:00Z') + MOVER_CHECK_TTL_MS - 1000).toISOString()
+    );
     expect((await pokemon(deps)).market.refresh.inProgress).toBe(false);
 
     deps.set(new Date(Date.parse('2026-03-21T15:00:00Z') + MOVER_CHECK_TTL_MS).toISOString());
@@ -480,7 +534,11 @@ describe('storage, refresh and the clock', () => {
   it('attaches catalog details when the card is mapped', async () => {
     const books = await seedPokemon();
     for (const key of Object.keys(books[END])) {
-      await mapRawCard(key, { cardId: `card-${key}`, name: 'Mapped Card', image: 'https://img.test/a.png' });
+      await mapRawCard(key, {
+        cardId: `card-${key}`,
+        name: 'Mapped Card',
+        image: 'https://img.test/a.png',
+      });
     }
     const response = await pokemon(clock('2026-03-21T15:00:00Z'));
     const mover = response.gainers[0] ?? response.losers[0];

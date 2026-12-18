@@ -12,8 +12,69 @@ import { buildOnePieceCatalogId, isOnePieceCatalogId } from '../services/onePiec
 import { enrichOnePieceApiCards } from '../services/onePiecePriceResolver';
 import { mapRawToApiCard, mapRowToApiCard, OnePieceCatalogRow } from '../services/onePieceMapper';
 import { rankOnePieceCatalog } from '../search/onePiece';
+import { getCardQuotes, summarize, type QuoteClock } from '../pricing/quoteService';
 
 const router = Router();
+
+/** Read at request time only; quote resolution below never reads the system clock itself. */
+const REQUEST_CLOCK: QuoteClock = { now: () => new Date() };
+
+/**
+ * The market mark a search result shows: the same quote the card page resolves
+ * for the print's default finish that day (GET /api/quotes/card/:id), with its
+ * receipt reference. The Pokemon catalog query attaches the same shape.
+ */
+interface ResultMark {
+  price: number | null;
+  variantKey: string | null;
+  kind: string;
+  feed: string;
+  freshness: string;
+  observedDay: string | null;
+  traceRef: string | null;
+}
+
+/**
+ * Attaches `marketQuote` to each result so a row's price, basis line and
+ * receipt match the card page. When the price store cannot be read the cards
+ * go out unmarked and the client falls back to the record's own figure.
+ */
+async function attachResultMarks<T extends { id: string }>(
+  cards: T[],
+  clock: QuoteClock = REQUEST_CLOCK
+): Promise<Array<T & { marketQuote?: ResultMark }>> {
+  if (cards.length === 0) return cards;
+  try {
+    const results = await getCardQuotes(
+      cards.map((card) => ({
+        game: 'onepiece' as const,
+        cardId: card.id,
+        purpose: 'market_mark' as const,
+      })),
+      clock
+    );
+    return cards.map((card, index) => {
+      const result = results[index];
+      if (!result) return card;
+      const summary = summarize(result);
+      const marketQuote: ResultMark = {
+        price: summary.price,
+        variantKey: summary.finish,
+        kind: summary.kind ?? 'market_mark',
+        feed: summary.feed ?? '',
+        freshness: summary.freshness ?? 'stale',
+        observedDay: summary.observedDay,
+        traceRef: summary.traceRef,
+      };
+      return { ...card, marketQuote };
+    });
+  } catch (error) {
+    logger.warn('One Piece search marks unavailable; rows carry their record figures', {
+      error: (error as Error).message,
+    });
+    return cards;
+  }
+}
 
 /** The printing fields shown to a caller who must choose; the same shape `/api/quotes` uses. */
 interface PrintLike {
@@ -100,7 +161,9 @@ router.get('/onepiece', async (req, res) => {
       ...mapRawToApiCard(card),
       searchMatch: match,
     }));
-    const cards = await enrichOnePieceApiCards(apiCards.slice(0, searchLimit));
+    const cards = await attachResultMarks(
+      await enrichOnePieceApiCards(apiCards.slice(0, searchLimit))
+    );
 
     logger.info(
       `One Piece search: ${cards.length}/${apiCards.length} results for "${sanitizedQuery}" (${allCards.length} catalog)`

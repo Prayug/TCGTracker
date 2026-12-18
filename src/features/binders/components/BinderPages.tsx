@@ -173,14 +173,19 @@ export function BinderPages({
   const [dragFrom, setDragFrom] = useState<Pocket | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
   const [announce, setAnnounce] = useState('');
-  const [cover, setCoverState] = useState<BinderCover>(() => coverFor(binder.id));
+  // The album's stored cover wins; this browser's choice covers albums saved before covers were stored.
+  const [cover, setCoverState] = useState<BinderCover>(() => coverFor(binder.id, binder.cover));
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  // Touch swipe to turn pages (thumb navigation).
+  const swipe = useRef<{ x: number; y: number; id: number } | null>(null);
+  const swipedAt = useRef(-Infinity);
 
   useEffect(() => {
-    const sync = () => setCoverState(coverFor(binder.id));
+    const sync = () => setCoverState(coverFor(binder.id, binder.cover));
+    sync();
     window.addEventListener('tcg:binder-cover', sync);
     return () => window.removeEventListener('tcg:binder-cover', sync);
-  }, [binder.id]);
+  }, [binder.id, binder.cover]);
   useEffect(() => {
     if (spread > spreads - 1) onSpread(spreads - 1);
   }, [spread, spreads, onSpread]);
@@ -363,7 +368,11 @@ export function BinderPages({
                     onFocus={() => setFocus(gridPos)}
                     onKeyDown={(e) => onKey(e, gridPos)}
                     onDoubleClick={() => p.card && onZoom?.(p)}
-                    onClick={() => activate(p)}
+                    onClick={(e) => {
+                      // A swipe that ends on a card turns the page; it does not pick the card up.
+                      if (e.timeStamp - swipedAt.current < 450) return;
+                      activate(p);
+                    }}
                     aria-pressed={selectMode ? isSelected : isHeld}
                     aria-label={`${pocketLabel(p, dims.perPage)}${isHeld ? ', picked up' : ''}${isSelected ? ', selected' : ''}`}
                     className={cn(
@@ -435,7 +444,7 @@ export function BinderPages({
         'flex items-center justify-between gap-3',
         where === 'top' && 'mb-4 hidden lg:flex',
         where === 'thumb' &&
-          'sticky bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-20 mt-4 rounded-full border border-border-subtle bg-surface-raised/95 p-1.5 shadow-sm backdrop-blur lg:hidden'
+          'sticky bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-20 mt-4 rounded-full border border-border-subtle bg-surface-raised p-1.5 shadow-sm lg:hidden'
       )}
     >
       <button
@@ -486,8 +495,25 @@ export function BinderPages({
           role="grid"
           aria-label={`${binder.name}, ${per === 2 ? `pages ${current * 2 + 1} and ${current * 2 + 2}` : `page ${current + 1}`}`}
           aria-busy={busy}
-          className="relative grid [perspective:2200px]"
+          className="relative grid touch-pan-y touch-pinch-zoom [perspective:2200px]"
           style={{ gridTemplateColumns: per === 2 ? '1fr 1fr' : '1fr' }}
+          onPointerDown={(e) => {
+            if (e.pointerType === 'touch' && e.isPrimary)
+              swipe.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+          }}
+          onPointerUp={(e) => {
+            const start = swipe.current;
+            swipe.current = null;
+            if (!start || start.id !== e.pointerId) return;
+            const dx = e.clientX - start.x;
+            const dy = e.clientY - start.y;
+            if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+            swipedAt.current = e.timeStamp;
+            goSpread(dx < 0 ? current + 1 : current - 1);
+          }}
+          onPointerCancel={() => {
+            swipe.current = null;
+          }}
         >
           {per === 2 ? (
             <>
@@ -553,9 +579,21 @@ export function BinderPages({
       {nav('thumb')}
 
       <p className="mx-auto mt-4 max-w-[46rem] text-center text-[12.5px] text-ink-muted">
-        {selectMode
-          ? 'Tap cards to select them, then choose what to do with them.'
-          : 'Drag a card to another pocket, or tap a card and then a pocket. Keyboard: Enter picks up and puts down, arrows move, L locks, M opens a pocket’s actions.'}
+        {selectMode ? (
+          'Tap cards to select them, then choose what to do with them.'
+        ) : (
+          <>
+            {per === 1
+              ? 'Tap a card and then a pocket to move it. Swipe sideways to turn the page.'
+              : 'Drag a card to another pocket, or tap a card and then a pocket.'}
+            {/* Touch-only screens have no keyboard to describe. */}
+            <span className="[@media(hover:none)]:hidden">
+              {' '}
+              Keyboard: Enter picks up and puts down, arrows move, L locks, M opens a pocket’s
+              actions.
+            </span>
+          </>
+        )}
       </p>
       <div aria-live="polite" className="sr-only">
         {announce}

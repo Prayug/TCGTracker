@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronDown, Trash2 } from 'lucide-react';
-import { tieredPackService, TieredPackService } from '../../../services/tieredPackService';
+import {
+  PACK_HISTORY_LIMIT,
+  tieredPackService,
+  TieredPackService,
+} from '../../../services/tieredPackService';
 import { useGame } from '../../../contexts/GameContext';
 import { PackOpeningModal } from './PackOpeningModal';
 import { PackOddsTable } from './PackOddsTable';
@@ -151,20 +155,21 @@ export const PackShop: React.FC<PackShopProps> = ({
 
       {history.packsOpened > 0 ? (
         <p className="text-[14px] text-ink-secondary">
-          You’ve opened{' '}
+          {/* The history keeps only the latest openings, so a full one says so. */}
+          {history.packsOpened >= PACK_HISTORY_LIMIT ? 'Your last ' : 'You’ve opened '}
           <span className="font-medium text-ink-primary">
             {history.packsOpened} simulated pack{history.packsOpened === 1 ? '' : 's'}
           </span>
           : <span className="font-mono tabular-nums">{formatCurrency(history.totalSpent)}</span> in
           play money for{' '}
           <span className="font-mono tabular-nums">{formatCurrency(history.totalValue)}</span> of
-          pulls, a{' '}
+          pulls, net{' '}
           <span
             className={`font-mono tabular-nums ${history.totalProfit >= 0 ? 'text-gain' : 'text-loss'}`}
           >
             {formatCurrency(history.totalProfit, { signed: true })}
-          </span>{' '}
-          session.
+          </span>
+          .
         </p>
       ) : null}
 
@@ -247,20 +252,24 @@ export const PackShop: React.FC<PackShopProps> = ({
                         <div>
                           <dt className="text-ink-muted">Lowest pull</dt>
                           <dd className="font-mono tabular-nums">
-                            {formatCurrency(summary.floorCents / 100)}
+                            {mode.lowestCents != null
+                              ? formatCurrency(mode.lowestCents / 100)
+                              : '—'}
                           </dd>
                         </div>
                         <div>
                           <dt className="text-ink-muted">Top pull</dt>
                           <dd className="font-mono tabular-nums">
-                            {formatCurrency(summary.topCents / 100)}
+                            {mode.highestCents != null
+                              ? formatCurrency(mode.highestCents / 100)
+                              : '—'}
                           </dd>
                         </div>
                       </dl>
 
                       <label
                         htmlFor={`boost-${pack.id}`}
-                        className="flex cursor-pointer items-center justify-between gap-3 text-[13px]"
+                        className="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-[13px]"
                       >
                         <span className="font-medium">
                           Boosted odds
@@ -285,7 +294,7 @@ export const PackShop: React.FC<PackShopProps> = ({
                       </label>
 
                       <details className="group/odds border-t border-rule pt-3">
-                        <summary className="flex cursor-pointer list-none items-center justify-between text-[13px] font-medium text-ink-secondary hover:text-ink-primary [&::-webkit-details-marker]:hidden">
+                        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-[13px] font-medium text-ink-secondary hover:text-ink-primary sm:min-h-0 [&::-webkit-details-marker]:hidden">
                           All pull rates{boosted ? ' (boosted)' : ''}
                           {summary.emptyBrackets > 0 ? (
                             <span className="ml-2 mr-auto text-[12px] font-normal text-warn">

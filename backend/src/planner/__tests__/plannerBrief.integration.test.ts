@@ -325,6 +325,10 @@ describe('planner: the brief story', () => {
     // Locked centre $18.50 + the cheapest way to fill the other eight pockets:
     // three owned copies ($0) + $0.30 + $0.45 + $0.95 + $1.20 + $6.50.
     expect(raise?.cents).toBe(1850 + 940);
+    expect(raise?.label).toBe('Raise the budget by $0.90 to $27.90');
+    expect(tight.explanation.message).toBe(
+      'Filling the 8 unlocked pockets as cheaply as the rules allow costs $9.40; $8.50 is left in the budget.'
+    );
 
     const enough = await plan({ ...base, budgetCents: 2790 });
     expect(enough.subtotals.filled).toBe(9);
@@ -437,5 +441,16 @@ describe('planner: One Piece crews from the catalog sub-types', () => {
       'Supernovas',
       'Straw Hat Crew',
     ]);
+
+    // The settings offer the same crews and the catalog's sets, so every reading can be set by hand.
+    const options = await request(app).get('/api/binders/plan/constraints');
+    expect(options.status).toBe(200);
+    expect(options.body.crews).toEqual(['Straw Hat Crew', 'Supernovas', 'Whitebeard Pirates']);
+    expect(options.body.sets).toEqual(
+      expect.arrayContaining([{ id: 'opt', name: 'Test Tide', game: 'onepiece' }])
+    );
+    expect((options.body.sets as Array<{ game: string }>).some((s) => s.game === 'pokemon')).toBe(
+      true
+    );
   });
 });

@@ -69,6 +69,16 @@ vi.mock('../../../services/watchlistSyncService', () => ({
   syncListTypeWipe: vi.fn(async () => undefined),
 }));
 
+const createCardAlert = vi.fn();
+vi.mock('../../alerts', () => ({
+  createCardAlert: (...args: unknown[]) => createCardAlert(...args),
+}));
+const signedIn = { user: null as null | { id: string } };
+vi.mock('../../../services/authService', () => ({
+  authService: { getUser: () => signedIn.user, getToken: () => null },
+}));
+
+import { AxiosError, AxiosHeaders } from 'axios';
 import { WishlistView } from '../components/WishlistView';
 
 const card = {
@@ -145,4 +155,104 @@ describe('WishlistView acquired flow', () => {
       ['w-any', null],
     ]);
   });
+});
+
+describe('WishlistView alert from a target', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    toast.mockClear();
+    createCardAlert.mockReset();
+    signedIn.user = { id: 'u1' };
+    localStorage.setItem(
+      'tcg_card_wishlist_pokemon',
+      JSON.stringify([
+        want('w-rev', { finish: 'reverseHolofoil', targetCents: 100, targetCurrency: 'USD' }),
+      ])
+    );
+  });
+
+  const openAlert = async () => {
+    render(
+      <MemoryRouter>
+        <WishlistView />
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Open details for Sprigatito' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Alert me at $1.00' }));
+  };
+  const storedAlert = () =>
+    (
+      JSON.parse(localStorage.getItem('tcg_card_wishlist_pokemon') ?? '[]')[0] as {
+        alert?: { id: string; thresholdCents: number } | null;
+      }
+    ).alert ?? null;
+
+  it('a refused alert shows the server reason and links nothing to the want', async () => {
+    createCardAlert.mockRejectedValue(
+      new AxiosError('Bad Request', '400', undefined, undefined, {
+        status: 400,
+        statusText: 'Bad Request',
+        headers: {},
+        config: { headers: new AxiosHeaders() },
+        data: { error: 'That alert kind is not available yet.' },
+      })
+    );
+    await openAlert();
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith('That alert kind is not available yet.', 'error')
+    );
+    expect(createCardAlert).toHaveBeenCalledWith(
+      { id: 'sv1-1', name: 'Sprigatito', game: 'pokemon', finish: 'reverseHolofoil' },
+      { kind: 'below', thresholdCents: 100 }
+    );
+    expect(storedAlert()).toBeNull();
+    expect(toast).not.toHaveBeenCalledWith(expect.anything(), 'success');
+  });
+
+  it('an unreachable alert service is an error too, never a silent success', async () => {
+    createCardAlert.mockRejectedValue(new Error('Network Error'));
+    await openAlert();
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith('The alert was not saved. Try again in a moment.', 'error')
+    );
+    expect(storedAlert()).toBeNull();
+  });
+
+  it('a saved alert is linked to the want for its exact target', async () => {
+    createCardAlert.mockResolvedValue({ alert: { id: 7 } });
+    await openAlert();
+    await waitFor(() => expect(storedAlert()).toMatchObject({ id: '7', thresholdCents: 100 }));
+    expect(toast).toHaveBeenCalledWith(
+      'You will be told when Sprigatito is at $1.00 or less',
+      'success'
+    );
+  });
+});
+
+describe('WishlistView with a long list', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem(
+      'tcg_card_wishlist_pokemon',
+      JSON.stringify(
+        Array.from({ length: 130 }, (_, i) =>
+          want(`w-${i}`, { card: { ...card, id: `sv1-${i + 1}`, name: `Card ${i + 1}` } })
+        )
+      )
+    );
+  });
+
+  it('renders the first 120 rows and grows on request instead of mounting thousands at once', async () => {
+    render(
+      <MemoryRouter>
+        <WishlistView />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(document.querySelectorAll('[data-want-id]')).toHaveLength(120));
+    expect(screen.getByText('Showing 120 of 130')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 10 more' }));
+    expect(document.querySelectorAll('[data-want-id]')).toHaveLength(130);
+    expect(screen.queryByText(/Showing \d+ of/)).toBeNull();
+    // Mounting 130 full rows in jsdom is slow on a shared machine; the default 5 s is too tight.
+  }, 30_000);
 });

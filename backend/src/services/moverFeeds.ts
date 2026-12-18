@@ -313,6 +313,13 @@ function slabCardId(key: string): string {
   return cut === -1 ? key : key.slice(0, cut);
 }
 
+/**
+ * graded_price_history holds every game's slabs. One Piece rows carry catalog
+ * ids (`set::image::name`, see isOnePieceCatalogId), which Pokémon card ids
+ * never contain, so the Pokémon feed reads only ids without `::`.
+ */
+const POKEMON_SLABS_ONLY = `instr(cardId, '::') = 0`;
+
 export const pokemonPsa10Feed: MoverFeed = {
   game: 'pokemon',
   basis: 'psa10',
@@ -329,7 +336,7 @@ export const pokemonPsa10Feed: MoverFeed = {
         (
           await dbGet<{ d: string | null }>(
             `SELECT MAX(date) AS d FROM graded_price_history
-           WHERE grader = 'psa' AND grade = '10' AND date < ?`,
+           WHERE grader = 'psa' AND grade = '10' AND date < ? AND ${POKEMON_SLABS_ONLY}`,
             [cursor]
           )
         )?.d,
@@ -340,7 +347,7 @@ export const pokemonPsa10Feed: MoverFeed = {
     (
       await dbGet<{ n: number }>(
         `SELECT COUNT(*) AS n FROM graded_price_history
-       WHERE grader = 'psa' AND grade = '10' AND date = ?`,
+       WHERE grader = 'psa' AND grade = '10' AND date = ? AND ${POKEMON_SLABS_ONLY}`,
         [date]
       )
     )?.n ?? 0,
@@ -356,7 +363,7 @@ export const pokemonPsa10Feed: MoverFeed = {
       `SELECT cardId, COALESCE(variantKey, 'normal') AS variantKey, price, productId,
               COALESCE(verified, 0) AS verified
        FROM graded_price_history
-       WHERE grader = 'psa' AND grade = '10' AND date = ?`,
+       WHERE grader = 'psa' AND grade = '10' AND date = ? AND ${POKEMON_SLABS_ONLY}`,
       [date]
     );
     const out: FeedRow[] = [];
@@ -390,7 +397,7 @@ export const pokemonPsa10Feed: MoverFeed = {
         `SELECT cardId, COALESCE(variantKey, 'normal') AS variantKey, date, price, productId
          FROM graded_price_history
          WHERE cardId IN (${batch.map(() => '?').join(',')})
-           AND grader = 'psa' AND grade = '10'
+           AND grader = 'psa' AND grade = '10' AND ${POKEMON_SLABS_ONLY}
            AND date >= ? AND date <= ?`,
         [...batch, fromDate, toDate]
       );

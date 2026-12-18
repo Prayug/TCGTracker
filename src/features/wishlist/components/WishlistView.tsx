@@ -32,6 +32,9 @@ import {
 import { WISHLIST_UPDATED_EVENT } from '../wants';
 import { WantRow, StatusLine } from './WantRow';
 import { ResolveWantsDialog } from './ResolveWantsDialog';
+import { AddFromHandoff } from './AddFromHandoff';
+import { finishLabel } from '../finishLabel';
+import { withoutHandoff } from '../handoff';
 
 const SHOWS: { id: WantShow; label: string }[] = [
   { id: 'open', label: 'Wanted' },
@@ -41,20 +44,26 @@ const SHOWS: { id: WantShow; label: string }[] = [
   { id: 'acquired', label: 'Acquired' },
 ];
 
+/** Rows rendered at once; a longer list grows on request so thousands of wants stay quick. */
+const PAGE = 120;
+
 const snapshotCents = (item: WishlistItem) => getCardQuote(item.card, item.finish ?? null).cents;
 
 export const WishlistView: React.FC = () => {
-  const { game, isPokemon } = useGame();
+  const { game, isPokemon, setGame } = useGame();
   const { showToast } = useToast();
   const [params, setParams] = useSearchParams();
   const show = (SHOWS.find((s) => s.id === params.get('show'))?.id ?? 'open') as WantShow;
   const sort = (WANT_SORTS.find((s) => s.id === params.get('sort'))?.id ?? 'priority') as WantSort;
   const view = params.get('view') === 'wall' ? 'wall' : 'list';
   const q = params.get('q') ?? '';
+  const handoffOpen = params.has('print');
+  const handoffGame = params.get('game');
   const [items, setItems] = useState<WishlistItem[]>([]);
   const [buying, setBuying] = useState<Want | null>(null);
   const [resolving, setResolving] = useState<{ want: Want; matches: Want[] } | null>(null);
   const [alertBusy, setAlertBusy] = useState<string | null>(null);
+  const [limit, setLimit] = useState(PAGE);
 
   const setParam = (k: string, v: string | null) =>
     setParams(
@@ -66,6 +75,19 @@ export const WishlistView: React.FC = () => {
       },
       { replace: true }
     );
+
+  // A hand-off names its game; show that game's wishlist so the added prints are in view.
+  useEffect(() => {
+    if (!handoffOpen) return;
+    if ((handoffGame === 'onepiece' || handoffGame === 'pokemon') && handoffGame !== game) {
+      setGame(handoffGame);
+    }
+  }, [handoffOpen, handoffGame, game, setGame]);
+
+  const closeHandoff = (message: string | null) => {
+    setParams((prev) => withoutHandoff(prev), { replace: true });
+    if (message) showToast(message, 'success');
+  };
 
   const load = useCallback(() => setItems(cardWishlistService.getItems(game)), [game]);
   useEffect(() => {
@@ -95,6 +117,8 @@ export const WishlistView: React.FC = () => {
     () => sortWantRows(filterWantRows(rows, show, q), sort),
     [rows, show, q, sort]
   );
+  useEffect(() => setLimit(PAGE), [show, q, sort, view, game]);
+  const shown = visible.length > limit ? visible.slice(0, limit) : visible;
 
   const handleExport = () => {
     const csv = cardWishlistService.exportCsv(game);
@@ -199,20 +223,24 @@ export const WishlistView: React.FC = () => {
         }
       />
 
+      {handoffOpen ? <AddFromHandoff search={params} onDone={closeHandoff} /> : null}
+
       {items.length === 0 ? (
-        <Unavailable
-          title="Your wishlist is empty"
-          action={
-            <Link to="/browse" className="btn-primary">
-              <Search className="h-4 w-4" aria-hidden />
-              Browse the catalog
-            </Link>
-          }
-        >
-          Add the exact print you are after from any card page, set checklist or binder. Give it a
-          target and it will show up on Home, in Deals and at a card show when the market reaches
-          it.
-        </Unavailable>
+        handoffOpen ? null : (
+          <Unavailable
+            title="Your wishlist is empty"
+            action={
+              <Link to="/browse" className="btn-primary">
+                <Search className="h-4 w-4" aria-hidden />
+                Browse the catalog
+              </Link>
+            }
+          >
+            Add the exact print you are after from any card page, set checklist or binder. Give it a
+            target and it will show up on Home, in Deals and at a card show when the market reaches
+            it.
+          </Unavailable>
+        )
       ) : (
         <>
           <dl className="grid grid-cols-2 gap-x-6 gap-y-4 border-b border-rule pb-5 sm:grid-cols-3 sm:gap-x-8">
@@ -272,7 +300,11 @@ export const WishlistView: React.FC = () => {
                 ) : openCount === 0 ? (
                   'Nothing to price.'
                 ) : liveCount === openCount ? (
-                  'Every wanted print is priced from the shared quote for its own finish.'
+                  `Every wanted print was checked against the shared quote for its own finish${
+                    summary.unpriced
+                      ? `; ${summary.unpriced} ${summary.unpriced === 1 ? 'has' : 'have'} no price on file, shown as unknown`
+                      : ''
+                  }.`
                 ) : (
                   `${liveCount} of ${openCount} priced from the shared quote; the rest show the card record saved with the want.`
                 )}
@@ -365,7 +397,7 @@ export const WishlistView: React.FC = () => {
               className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6"
               aria-label="Wishlist wall"
             >
-              {visible.map((row) => (
+              {shown.map((row) => (
                 <li key={row.want.id} className="min-w-0">
                   <Link
                     to={cardPath(row.want.cardId)}
@@ -384,8 +416,12 @@ export const WishlistView: React.FC = () => {
                     {row.want.name}
                   </p>
                   <p className="truncate text-[12px] text-ink-secondary">
-                    {row.want.finish ? finishName(row.want.finish) : 'Any finish'}
-                    {row.want.condition ? ` · ${row.want.condition}+` : ''}
+                    {[
+                      finishLabel(row.want.game, row.want.finish) ?? row.want.setName,
+                      row.want.condition ? `${row.want.condition}+` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </p>
                   <p className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-2 text-[12.5px]">
                     {row.want.acquired ? (
@@ -415,7 +451,7 @@ export const WishlistView: React.FC = () => {
             </ul>
           ) : (
             <ul aria-label="Wishlist" className="border-t border-rule">
-              {visible.map((row) => (
+              {shown.map((row) => (
                 <WantRow
                   key={row.want.id}
                   row={row}
@@ -429,6 +465,20 @@ export const WishlistView: React.FC = () => {
               ))}
             </ul>
           )}
+          {visible.length > shown.length ? (
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <p className="text-[13px] text-ink-muted" aria-live="polite">
+                Showing {shown.length} of {visible.length}
+              </p>
+              <button
+                type="button"
+                className="btn-secondary h-11 sm:h-10"
+                onClick={() => setLimit((n) => n + PAGE)}
+              >
+                Show {Math.min(PAGE, visible.length - shown.length)} more
+              </button>
+            </div>
+          ) : null}
         </>
       )}
 

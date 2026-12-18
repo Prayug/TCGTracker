@@ -7,6 +7,7 @@ import { CardArt } from '../../components/exchange/CardArt';
 import { HolographicCard } from '../../components/collectible/HolographicCard';
 import { finishOf } from '../../components/collectible/finish';
 import { Delta, Price } from '../../components/exchange/Price';
+import { cardPath } from '../../contexts/CardModalContext';
 import { cardMove } from './catalogFilters';
 import { resultQuote, type ResultQuote } from './resultQuote';
 import { cn } from '@/lib/utils';
@@ -119,7 +120,18 @@ export function CatalogTile({
           )}
           title={card.name}
         >
-          {card.name}
+          {/* The art opens the quick preview; the name goes straight to research (or a new tab). */}
+          <a
+            href={cardPath(card.id)}
+            onClick={(e) => {
+              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              onOpen(card);
+            }}
+            className="hover:underline"
+          >
+            {card.name}
+          </a>
         </p>
         {dense ? null : <Subtitle card={card} />}
         <div className="mt-1 flex items-start justify-between gap-2">

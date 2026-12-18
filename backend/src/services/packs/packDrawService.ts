@@ -46,6 +46,9 @@ export interface CatalogMode {
   expectedValueCents: number | null;
   beatCostPercent: number | null;
   net: { p10Cents: number; p50Cents: number; p90Cents: number } | null;
+  /** The cheapest and dearest card the pool can deliver; null while unknown. */
+  lowestCents: number | null;
+  highestCents: number | null;
 }
 
 export interface CatalogPack {
@@ -203,6 +206,8 @@ function catalogMode(
       odds?.expectedValueCents != null ? Math.round(odds.expectedValueCents) : null,
     beatCostPercent: odds?.beatCostChance != null ? odds.beatCostChance * 100 : null,
     net: odds?.net ?? null,
+    lowestCents: odds?.lowestCents ?? null,
+    highestCents: odds?.highestCents ?? null,
   };
 }
 

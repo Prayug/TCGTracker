@@ -80,8 +80,9 @@ describe('the pack shop', () => {
     const pack = within(card as HTMLElement);
     expect(pack.getByText('Average pull').nextElementSibling).toHaveTextContent('$24.88');
     expect(pack.getByText('Beats the price').nextElementSibling).toHaveTextContent('28.7%');
-    expect(pack.getByText('Lowest pull').nextElementSibling).toHaveTextContent('$12.00');
-    expect(pack.getByText('Top pull').nextElementSibling).toHaveTextContent('$250.00');
+    // The cheapest and dearest cards the pool really holds, not the bracket edges.
+    expect(pack.getByText('Lowest pull').nextElementSibling).toHaveTextContent('$12.43');
+    expect(pack.getByText('Top pull').nextElementSibling).toHaveTextContent('$237.99');
     expect(
       pack.getByText(/Bracket chances are set by this simulator, not taken from a real product/)
     ).toBeInTheDocument();
@@ -126,6 +127,9 @@ describe('the pack shop', () => {
     const card = within(screen.getByRole('heading', { name: 'Starter Pack' }).closest('li')!);
     expect(card.getByText('Average pull').nextElementSibling).toHaveTextContent('—');
     expect(card.getByText('Beats the price').nextElementSibling).toHaveTextContent('—');
+    // Bracket edges are not pulls: the real lowest and top pull wait for the pool.
+    expect(card.getByText('Lowest pull').nextElementSibling).toHaveTextContent('—');
+    expect(card.getByText('Top pull').nextElementSibling).toHaveTextContent('—');
     expect(card.getByRole('button', { name: 'Open pack' })).toBeEnabled();
 
     await act(async () => {
@@ -133,6 +137,7 @@ describe('the pack shop', () => {
     });
     expect(urls).toHaveLength(2);
     expect(card.getByText('Average pull').nextElementSibling).toHaveTextContent('$24.88');
+    expect(card.getByText('Top pull').nextElementSibling).toHaveTextContent('$237.99');
   });
 
   it('marks a bracket with no cards as switched off and never hides it', async () => {
@@ -145,6 +150,8 @@ describe('the pack shop', () => {
       effectivePercent: 0,
       expectedValueCents: null,
     };
+    // With the top bracket empty, the server's dearest card comes from a lower one.
+    mode.highestCents = 9875;
     renderShop([ok(catalog)]);
     await flush();
 
@@ -154,8 +161,8 @@ describe('the pack shop', () => {
       card.getByText(/No cards in the pool at this price \(listed at 0.4%\)/)
     ).toBeInTheDocument();
     expect(card.getByText(/a pull never comes from outside its bracket/)).toBeInTheDocument();
-    // The top pull follows the brackets that can really be rolled.
-    expect(card.getByText('Top pull').nextElementSibling).toHaveTextContent('$100.00');
+    // The top pull is a card that can really be pulled.
+    expect(card.getByText('Top pull').nextElementSibling).toHaveTextContent('$98.75');
   });
 
   it('stops asking when the page goes away', async () => {

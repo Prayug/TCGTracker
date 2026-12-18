@@ -48,6 +48,9 @@ function mode(rows: Array<[min: number, max: number, percent: number]>, known = 
     expectedValueCents: known ? 2488 : null,
     beatCostPercent: known ? 28.7 : null,
     net: known ? { p10Cents: -1150, p50Cents: -520, p90Cents: 1890 } : null,
+    // Real card values sit inside the outer brackets, never on their edges.
+    lowestCents: known ? rows[0][0] + 43 : null,
+    highestCents: known ? rows[rows.length - 1][1] - 1201 : null,
   };
 }
 

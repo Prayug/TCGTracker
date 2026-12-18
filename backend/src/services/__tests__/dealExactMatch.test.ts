@@ -122,3 +122,56 @@ describe('language', () => {
     expect(verdict).toMatchObject({ decision: 'reject', reason: 'wrong_language' });
   });
 });
+
+describe('game', () => {
+  const OP_LUFFY: CatalogCardRef = {
+    cardId: 'OP-05::OP05-119::Monkey.D.Luffy',
+    cardName: 'Monkey.D.Luffy',
+    setId: 'OP-05',
+    setName: 'Awakening of the New Era',
+    cardNumber: 'OP05-119',
+    variantKey: 'normal',
+    uniqueIdentifier: 'OP-05::OP05-119::Monkey.D.Luffy',
+    language: 'en',
+  };
+  const POKEMON_119 = print(
+    'swsh7-119|holofoil',
+    'Duraludon V',
+    'Evolving Skies',
+    '119',
+    'holofoil',
+    {
+      setMaxNumber: 203,
+    }
+  );
+
+  it('a One Piece listing in the Pokemon feed never takes the price of a Pokemon print with its number', () => {
+    for (const title of [
+      'Monkey D Luffy OP05-119 SEC One Piece Awakening of the New Era',
+      'One Piece Card Game Luffy 119 Secret Rare English',
+    ]) {
+      const verdict = judgeListing({ title, game: 'pokemon' }, [POKEMON_119]);
+      expect(verdict.decision).toBe('reject');
+    }
+  });
+
+  it('a Pokemon listing in the One Piece feed never takes the price of a One Piece print', () => {
+    for (const title of [
+      'Charizard ex 119/165 Pokemon 151 Holo',
+      'Pokemon Luffy 119/203 Evolving Skies custom',
+    ]) {
+      const verdict = judgeListing({ title, game: 'onepiece' }, [OP_LUFFY]);
+      expect(verdict.decision).toBe('reject');
+    }
+  });
+
+  it('the right game still matches its own print', () => {
+    const verdict = judgeListing(
+      { title: 'Monkey D Luffy OP05-119 SEC Awakening of the New Era', game: 'onepiece' },
+      [OP_LUFFY]
+    );
+    expect(verdict.decision === 'match' ? verdict.card.uniqueIdentifier : verdict.decision).toBe(
+      OP_LUFFY.uniqueIdentifier
+    );
+  });
+});

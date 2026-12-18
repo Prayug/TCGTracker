@@ -47,8 +47,28 @@ export function holdingVariant(vaultCard: VaultCard): string | null {
   return typeof variant === 'string' && variant.trim() !== '' ? variant : null;
 }
 
-/** Market price per copy of the finish this holding records. */
+/**
+ * Marks the vault screens attached to a display copy of a holding: the quote
+ * the ledger, shelf and insurance inventory use for its lot (dollars per copy,
+ * or `null` when that lot has no quote). Held beside the object, never on it,
+ * so a mark is never saved with an edit and a copy made to save one reads the
+ * stored price again.
+ */
+const displayMarks = new WeakMap<object, number | null>();
+
+/** A display copy of `vaultCard` valued at `unitPrice` per copy (`null`: no quote, never $0 value). */
+export function withDisplayMark(vaultCard: VaultCard, unitPrice: number | null): VaultCard {
+  const copy = { ...vaultCard };
+  displayMarks.set(
+    copy,
+    unitPrice !== null && Number.isFinite(unitPrice) && unitPrice > 0 ? unitPrice : null
+  );
+  return copy;
+}
+
+/** Market price per copy of the finish this holding records (0 when unknown, for legacy sums). */
 export function holdingUnitPrice(vaultCard: VaultCard): number {
+  if (displayMarks.has(vaultCard)) return displayMarks.get(vaultCard) ?? 0;
   return marketUnitPrice(vaultCard.card, holdingVariant(vaultCard));
 }
 

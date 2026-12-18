@@ -343,4 +343,37 @@ describe('marking lots that carry no price snapshot', () => {
     expect(quoteFor(slab)).toBeNull();
     expect(quoteFor(played)).toBeNull();
   });
+
+  it('reads a condition written in other words the way the server does', () => {
+    // A lot written over the API keeps its condition text as sent. The server
+    // marks anything that is not a played or damaged grade as Near Mint, so the
+    // client asks for and marks the same lots, and no others.
+    const vault = guestVault('words');
+    const base = {
+      game: 'pokemon' as const,
+      cardId: 'swsh7-215',
+      cardName: 'Umbreon VMAX',
+      variant: 'holofoil',
+      quantity: 1,
+      cost: knownCost(1000),
+    };
+    const quoteFor = quoteReader(
+      new Map([['pokemon|swsh7-215|holofoil', { unitCents: 148200, source: 'tcgcsv', asOf: null }]])
+    );
+    for (const condition of ['NM', 'Near Mint', 'near_mint', 'Mint', 'raw', 'near-mint']) {
+      const lot = vault.addLot({ ...base, condition });
+      expect(quoteFor(lot)?.unitCents, condition).toBe(148200);
+    }
+    const unmarked = [
+      'LP',
+      'Lightly Played',
+      'mp',
+      'Moderately-Played',
+      'HP',
+      'DMG',
+      'Damaged',
+    ].map((condition) => vault.addLot({ ...base, cardId: 'swsh7-216', condition }));
+    for (const lot of unmarked) expect(quoteFor(lot), lot.condition).toBeNull();
+    expect(printQuoteRequests(unmarked)).toEqual([]);
+  });
 });

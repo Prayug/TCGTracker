@@ -16,6 +16,7 @@ import {
 } from '../../../services/portfolioApiService';
 import { formatCurrency } from '../../../utils/cardDisplay';
 import { summarizePortfolio, type EraBand } from '../../../utils/portfolio';
+import { vaultHeaderMeta } from './headerMeta';
 import { useSetReleaseDates } from '../../../hooks/useSetReleaseDates';
 import { GradeWorthinessList } from '../../market/components/GradeWorthinessList';
 import { HoldingsTable } from './HoldingsTable';
@@ -26,6 +27,9 @@ import { FirstUse } from '../shelf/FirstUse';
 import { PortfolioHistoryPanel } from '../history/PortfolioHistoryPanel';
 import { PortfolioVisualization } from './PortfolioVisualization';
 import { LotLedger } from '../lots/LotLedger';
+import { useVaultLots } from '../lots/useVaultLots';
+import { useLotQuotes } from '../lots/useLotQuotes';
+import { markHoldings } from '../lots/markedHoldings';
 import { VaultSyncPanel } from '../sync/VaultSyncPanel';
 import { VaultLocalError, vaultClient } from '../sync';
 import { motion } from 'motion/react';
@@ -59,7 +63,7 @@ const SORTS: HoldingSort[] = ['value', 'pl', 'plPct', 'cost', 'name', 'set', 'qt
  * cost, and coverage shows how much of the collection those two describe.
  */
 export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }) {
-  const { cards, activity, game, refresh } = useVault();
+  const { cards: storedCards, activity, game, refresh } = useVault();
   const { isAuthenticated } = useAuth();
   const { showToast } = useToast();
   const [params, setParams] = useSearchParams();
@@ -76,6 +80,16 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
   const mode = (MODES.find((m) => m.id === rawMode)?.id ??
     LEGACY_MODE[rawMode] ??
     (filterOnly ? 'holdings' : 'showcase')) as Mode;
+  // Holdings, By set and Portfolio value each lot with the ledger's marks, so
+  // every tab states the same figures. The ledger and the shelf look their
+  // prices up themselves; this asks only while another tab is open.
+  const lots = useVaultLots(game);
+  const marksWanted = mode !== 'ledger' && mode !== 'showcase';
+  const { quoteFor } = useLotQuotes(lots, { enabled: marksWanted });
+  const cards = useMemo(
+    () => (marksWanted ? markHoldings(storedCards, lots, quoteFor) : storedCards),
+    [marksWanted, storedCards, lots, quoteFor]
+  );
   const sort = (SORTS.find((s) => s === params.get('sort')) ?? 'value') as HoldingSort;
   const dir: SortDir =
     params.get('dir') === 'asc' ? 'asc' : params.get('dir') === 'desc' ? 'desc' : defaultDir(sort);
@@ -279,7 +293,7 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
     <div className="space-y-6">
       <PageHeader
         title="Vault"
-        meta={`${summary.uniqueCards} card${summary.uniqueCards === 1 ? '' : 's'} · ${summary.copies} cop${summary.copies === 1 ? 'y' : 'ies'} · ${knownSets === 0 ? 'set not recorded' : `${knownSets} set${knownSets === 1 ? '' : 's'}`}`}
+        meta={vaultHeaderMeta(summary.uniqueCards, summary.copies, knownSets)}
         actions={
           <>
             <Link to="/browse" className="btn-primary">
@@ -442,8 +456,9 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
                   onClick={() => update({ mode: 'holdings', filter: 'missing-cost' })}
                   className="text-accent hover:underline"
                 >
-                  {summary.missingCostEntries} holding{summary.missingCostEntries === 1 ? '' : 's'}{' '}
-                  need a cost
+                  {summary.missingCostEntries === 1
+                    ? '1 holding needs a cost'
+                    : `${summary.missingCostEntries} holdings need a cost`}
                 </button>
               ) : (
                 'Every holding has one.'

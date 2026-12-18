@@ -57,17 +57,19 @@ export function LayoutPicker({
               onChange={() => onChange(l)}
               className="sr-only"
             />
-            <span
-              className="grid w-10 gap-[2px]"
-              style={{ gridTemplateColumns: `repeat(${dims.cols}, minmax(0, 1fr))` }}
-              aria-hidden
-            >
-              {Array.from({ length: dims.perPage }).map((_, i) => (
-                <span
-                  key={i}
-                  className="block aspect-[63/88] rounded-[2px] bg-[var(--rule-strong)]"
-                />
-              ))}
+            {/* Icons differ in height; centring them keeps the three labels on one line. */}
+            <span className="flex flex-1 items-center" aria-hidden>
+              <span
+                className="grid w-10 gap-[2px]"
+                style={{ gridTemplateColumns: `repeat(${dims.cols}, minmax(0, 1fr))` }}
+              >
+                {Array.from({ length: dims.perPage }).map((_, i) => (
+                  <span
+                    key={i}
+                    className="block aspect-[63/88] rounded-[2px] bg-[var(--rule-strong)]"
+                  />
+                ))}
+              </span>
             </span>
             <span>{LAYOUT_LABELS[l]}</span>
             <span className="sr-only">

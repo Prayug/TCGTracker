@@ -11,6 +11,7 @@ import type {
   MoneyFlowPayload,
 } from '../../../services/moneyFlowApi';
 import type { MoverMarketStatus } from '../../../services/moversApi';
+import { toVariantKey } from '../../../utils/topMovers';
 
 /* ------------------------------------------------------------------ rows */
 
@@ -110,6 +111,41 @@ export function median(values: number[]): number | null {
   return Math.round(value * 100) / 100;
 }
 
+/**
+ * Breadth of the whole read from the server's own counts, for when the rows on
+ * hand are only part of it (a capped list, or the device's saved copy). The
+ * largest moves alone would undercount small and unchanged prints.
+ */
+export function summaryBreadth(data: MoneyFlowPayload): Breadth {
+  const s = data.summary;
+  const total = s.trackedCount;
+  const served = new Map((data.breadthBuckets ?? []).map((b) => [b.key, b]));
+  // Servers before the unchanged bucket served six buckets with other labels.
+  const sameLayout = BUCKETS.every((b) => served.has(b.key));
+  const buckets = sameLayout
+    ? BUCKETS.map((b) => {
+        const count = served.get(b.key)?.count ?? 0;
+        return { key: b.key, label: b.label, count, sharePct: share(count, total) };
+      })
+    : (data.breadthBuckets ?? []).map((b) => ({
+        key: b.key,
+        label: b.label,
+        count: b.count,
+        sharePct: share(b.count, total),
+      }));
+  return {
+    rising: s.risingCount,
+    flat: s.flatCount,
+    falling: s.fallingCount,
+    total,
+    risingPct: share(s.risingCount, total),
+    fallingPct: share(s.fallingCount, total),
+    flatPct: share(s.flatCount, total),
+    medianMovePct: s.medianMovePct,
+    buckets,
+  };
+}
+
 export function breadthOf(rows: MoneyFlowMember[], unlistedFlat = 0): Breadth {
   const counts = new Map<string, number>(BUCKETS.map((b) => [b.key, 0]));
   let rising = 0;
@@ -193,6 +229,50 @@ export function contributionOf(rows: MoneyFlowMember[], segment: SegmentRef | nu
   };
 }
 
+export interface SegmentLine {
+  cohort: MoneyFlowCohort;
+  /** Prints in the segment (the whole read's count when `listed` is smaller). */
+  count: number;
+  /** Prints of the segment on hand to open; smaller than count when the list is partial. */
+  listed: number;
+  netCents: number;
+  medianPct: number | null;
+}
+
+/**
+ * The segments as ranked bars of their summed price change. From the rows on
+ * hand when they are the whole read or a collector's scope; from the server's
+ * segment totals when the rows are only the largest moves of the whole read.
+ */
+export function segmentLines(
+  cohorts: MoneyFlowCohort[],
+  rows: MoneyFlowMember[],
+  useServerTotals: boolean
+): SegmentLine[] {
+  return cohorts
+    .map((cohort) => {
+      const c = contributionOf(rows, cohort);
+      if (useServerTotals) {
+        return {
+          cohort,
+          count: cohort.sampleSize,
+          listed: c.count,
+          netCents: cents(cohort.netDollarMove),
+          medianPct: cohort.medianReturnPct,
+        };
+      }
+      return {
+        cohort,
+        count: c.count,
+        listed: c.count,
+        netCents: c.netCents,
+        medianPct: median(c.rows.map((r) => r.changePercent)),
+      };
+    })
+    .filter((l) => l.count > 0)
+    .sort((a, b) => b.netCents - a.netCents || a.cohort.id.localeCompare(b.cohort.id));
+}
+
 /* ----------------------------------------------------------- move scale */
 
 export interface MoveScale {
@@ -251,10 +331,51 @@ export function rankMoves(
 export type Scope = 'all' | 'holdings' | 'wishlist' | 'missing';
 
 export interface ScopeSets {
+  /** Card ids the collector holds, any finish or grade. */
   owned: ReadonlySet<string>;
+  /** Card ids with an open want. */
   wanted: ReadonlySet<string>;
   /** Sets the collector has started (owns at least one card from). */
   startedSets: ReadonlySet<string>;
+  /**
+   * The exact prints held and wanted (see printScopeKeys). When present, My
+   * cards and Wishlist match a row's own finish or grade, not only its card.
+   */
+  ownedPrints?: ReadonlySet<string>;
+  wantedPrints?: ReadonlySet<string>;
+}
+
+const finishKey = (finish: string | null | undefined): string | null => {
+  const f = finish?.trim();
+  return f ? toVariantKey(f).toLowerCase() : null;
+};
+
+/**
+ * Scope keys for one held or wanted copy: `raw:<card>` plus `raw:<card>:<finish>`
+ * (or `raw:<card>:*` when the finish was never stated), or `psa10:<card>` for a
+ * PSA 10 slab. Other graded copies match no row: the read prices raw and PSA 10.
+ */
+export function printScopeKeys(entry: {
+  cardId: string;
+  finish: string | null;
+  grade?: { company: string; grade: string } | null;
+}): string[] {
+  if (entry.grade) {
+    const psa10 =
+      entry.grade.company.trim().toUpperCase() === 'PSA' && Number(entry.grade.grade) === 10;
+    return psa10 ? [`psa10:${entry.cardId}`] : [];
+  }
+  const f = finishKey(entry.finish);
+  return [`raw:${entry.cardId}`, `raw:${entry.cardId}:${f ?? '*'}`];
+}
+
+function matchesPrint(row: MoneyFlowMember, prints: ReadonlySet<string>): boolean {
+  const id = row.cardId as string;
+  if (row.finish === 'psa10') return prints.has(`psa10:${id}`);
+  const f = finishKey(row.variant);
+  // A row from a server that does not name its finish matches any raw copy of the card.
+  if (f == null) return prints.has(`raw:${id}`);
+  return prints.has(`raw:${id}:*`) || prints.has(`raw:${id}:${f}`);
 }
 
 /** Missing means a card from a set you have started that you do not own yet. */
@@ -262,8 +383,12 @@ export function inScope(row: MoneyFlowMember, scope: Scope, sets: ScopeSets): bo
   if (scope === 'all') return true;
   const id = row.cardId;
   if (!id) return false;
-  if (scope === 'holdings') return sets.owned.has(id);
-  if (scope === 'wishlist') return sets.wanted.has(id);
+  if (scope === 'holdings') {
+    return sets.ownedPrints ? matchesPrint(row, sets.ownedPrints) : sets.owned.has(id);
+  }
+  if (scope === 'wishlist') {
+    return sets.wantedPrints ? matchesPrint(row, sets.wantedPrints) : sets.wanted.has(id);
+  }
   return !sets.owned.has(id) && Boolean(row.setId && sets.startedSets.has(row.setId));
 }
 
@@ -304,8 +429,21 @@ export interface BasisCoverage {
 
 export interface Exclusions {
   bases: BasisCoverage[];
-  /** Compared prints under the overview's own floor ($8 raw, $25 PSA 10), when it can be told. */
+  /**
+   * Compared prints the overview did not count beyond bulk and other games:
+   * under its own floors ($8 raw, $25 PSA 10) and, on servers that do not
+   * break it down, repeat series of a print already counted. Null when unknown.
+   */
   belowOverviewFloor: number | null;
+  /** The server's exact breakdown, when it sends one. */
+  exact: {
+    belowFloorRaw: number;
+    belowFloorPsa10: number;
+    /** Extra PSA 10 series of a card already counted (the largest move is kept). */
+    slabFinishesMerged: number;
+    /** Repeated series of one print, counted once. */
+    duplicates: number;
+  } | null;
   /** Bulk and low-value prints the overview leaves out. */
   bulkDropped: number;
   /** Another game's series found on a Pokémon feed and left out. */
@@ -375,6 +513,25 @@ export function exclusionsOf(data: MoneyFlowPayload, market: MoneyFlowMarket | n
   const tracked = data.summary.trackedCount;
   const bulkDropped = data.headline.filteredOutCount ?? 0;
   const otherGame = data.otherGameExcluded ?? 0;
+  const served = data.overviewExcluded;
+  const count = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null);
+  const exactParts = served
+    ? [
+        count(served.belowFloor?.raw),
+        count(served.belowFloor?.psa10),
+        count(served.slabFinishesMerged),
+        count(served.duplicates),
+      ]
+    : null;
+  const exact =
+    exactParts && exactParts.every((n): n is number => n != null)
+      ? {
+          belowFloorRaw: exactParts[0],
+          belowFloorPsa10: exactParts[1],
+          slabFinishesMerged: exactParts[2],
+          duplicates: exactParts[3],
+        }
+      : null;
   const compared = bases.map((b) => b.compared);
   const allCompared =
     bases.length === 2 && compared.every((c): c is number => c != null)
@@ -382,8 +539,12 @@ export function exclusionsOf(data: MoneyFlowPayload, market: MoneyFlowMarket | n
       : null;
   return {
     bases,
-    belowOverviewFloor:
-      allCompared == null ? null : Math.max(0, allCompared - tracked - bulkDropped - otherGame),
+    belowOverviewFloor: exact
+      ? exact.belowFloorRaw + exact.belowFloorPsa10
+      : allCompared == null
+        ? null
+        : Math.max(0, allCompared - tracked - bulkDropped - otherGame),
+    exact,
     bulkDropped,
     otherGame,
     tracked,
@@ -473,9 +634,8 @@ export function overviewNotice(input: NoticeInput): OverviewNotice | null {
   if (input.unsupported) {
     return {
       kind: 'unsupported',
-      title: `No market overview for ${input.gameLabel} yet`,
-      detail:
-        'The overview compares Pokémon eras and finishes. Movers for this game are on Home, and its sets are browsable now.',
+      title: `The market overview covers Pokémon, not ${input.gameLabel}`,
+      detail: `It compares Pokémon eras and finishes. ${input.gameLabel} risers and fallers are on Home, and its sets are browsable now.`,
     };
   }
   if (!data) {

@@ -33,15 +33,36 @@ const acquiredOrder = (a: VaultLot, b: VaultLot) =>
   (a.acquiredAt ?? a.createdAt).localeCompare(b.acquiredAt ?? b.createdAt) ||
   a.lotId.localeCompare(b.lotId);
 
-const RAW_NEAR_MINT = new Set(['raw', 'near-mint']);
+/**
+ * Condition words that name a played or damaged copy, letters only, as the
+ * server's `rawConditionOf` reads them; any other text is a Near Mint copy.
+ */
+const NOT_NEAR_MINT = new Set([
+  'lightlyplayed',
+  'lp',
+  'moderatelyplayed',
+  'mp',
+  'heavilyplayed',
+  'hp',
+  'damaged',
+  'dmg',
+]);
 
 /**
  * Whether a raw Near Mint market price may mark this lot. Like the server's
  * marks, a slab is never marked at the raw price and a played copy never at
  * the Near Mint price; the client has neither figure, so those stay unquoted.
+ * Condition text is read as the server reads it (NM, Near Mint and raw are
+ * the same copy), so a lot written over the API is marked on both or neither.
  */
 export function markableLot(lot: Pick<VaultLot, 'deletedAt' | 'grade' | 'condition'>): boolean {
-  return lot.deletedAt === null && lot.grade === null && RAW_NEAR_MINT.has(lot.condition);
+  if (lot.deletedAt !== null || lot.grade !== null) return false;
+  // String(): a record from older storage may carry no condition; it must not throw here.
+  return !NOT_NEAR_MINT.has(
+    String(lot.condition)
+      .toLowerCase()
+      .replace(/[^a-z]/g, '')
+  );
 }
 
 /**

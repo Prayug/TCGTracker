@@ -474,7 +474,9 @@ describe('the reveal', () => {
     expect(art?.textContent ?? '').not.toContain('$31.25');
     expect(figure.querySelector('figcaption')?.textContent).toContain('$31.25');
     expect(figure.querySelector('figcaption')?.textContent).toContain('▲ +$6.25');
-    expect(screen.getByRole('status').textContent).toBe('You pulled');
+    expect(screen.getByRole('status').textContent).toBe(
+      'You pulled: Glimmering Testmon, worth $31.25, $6.25 more than the pack price.'
+    );
     const skip = screen.getByRole('button', { name: 'Skip' });
     expect(skip.className).toContain('h-11');
     fireEvent.click(skip);

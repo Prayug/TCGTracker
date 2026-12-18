@@ -140,7 +140,11 @@ export function useDeals() {
 
   const [tab, setActiveTab] = useState<DealFeedTab>('best');
   const [filters, setFilters] = useState<DealFiltersState>(DEFAULT_DEAL_FILTERS);
-  const [poll, setPoll] = useState<PollerState | null>(null);
+  // The poller's state, kept with the feed it belongs to: on a game or card switch the
+  // previous feed's deals are never shown, even for the render before the new poller starts.
+  const feedKey = `${game}:${cardId ?? '*'}`;
+  const [polled, setPolled] = useState<{ key: string; state: PollerState } | null>(null);
+  const poll = polled?.key === feedKey ? polled.state : null;
   const [now, setNow] = useState(() => Date.now());
   const [taxRate, setTaxRateState] = useState<number | null>(readTaxRate);
   const poller = useRef<DealPoller | null>(null);
@@ -148,6 +152,7 @@ export function useDeals() {
   const taxRateRef = useRef(taxRate);
 
   useEffect(() => {
+    const key = `${game}:${cardId ?? '*'}`;
     const initial = loadDeviceSnapshot(game, cardId, Date.now());
     restoredAt.current = initial?.receivedAt ?? null;
     const instance = createDealPoller({
@@ -176,13 +181,13 @@ export function useDeals() {
       isHidden: () => document.hidden,
       isOnline: () => navigator.onLine !== false,
       onChange: (state) => {
-        setPoll(state);
+        setPolled({ key, state });
         setNow(Date.now());
       },
       initial,
     });
     poller.current = instance;
-    setPoll(instance.getState());
+    setPolled({ key, state: instance.getState() });
     instance.start();
     const onVisibility = () => instance.visibilityChanged();
     const onOnline = () => instance.onlineChanged();

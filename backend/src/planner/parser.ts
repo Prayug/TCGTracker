@@ -333,11 +333,15 @@ export function parsePrompt(
 
   // Treatments.
   for (const [re, treatment, label] of TREATMENT_PHRASES) {
-    if (treatment === 'leader' && game !== 'onepiece') continue;
+    // Leaders and parallels are One Piece ideas; a Pokémon prompt reports them as unused.
+    if ((treatment === 'leader' || treatment === 'parallel') && game !== 'onepiece') continue;
     const m = re.exec(text);
     if (m) {
-      if (!constraints.treatments.includes(treatment)) constraints.treatments.push(treatment);
-      note('treatments', m[0], treatment, label);
+      // The One Piece catalog marks its alternate arts as parallels (_p1, "(Parallel)").
+      const asParallel = game === 'onepiece' && treatment === 'alt_art';
+      const value: Treatment = asParallel ? 'parallel' : treatment;
+      if (!constraints.treatments.includes(value)) constraints.treatments.push(value);
+      note('treatments', m[0], value, asParallel ? 'Parallel art' : label);
     }
   }
 

@@ -33,8 +33,16 @@ import type {
 } from './types';
 import { describeOutputContract, validateClaims, validateModelOutput } from './validate';
 
+/** The deterministic writer produced nothing that passed its own checks. */
+export class NoCheckableCopyError extends Error {
+  constructor(task: string) {
+    super(`AI task ${task} has no copy that passed its checks`);
+    this.name = 'NoCheckableCopyError';
+  }
+}
+
 /** Bump when claim checking changes in a way that could accept or reject differently. */
-export const VALIDATOR_VERSION = 'claims-1';
+export const VALIDATOR_VERSION = 'claims-2';
 
 export interface AiTaskSpec {
   task: string;
@@ -227,13 +235,16 @@ function deterministicResult(
       codes: withheld.map((entry) => entry.codes),
     });
   }
-  return assemble(spec, runtime, inputVersion, {
+  const result = assemble(spec, runtime, inputVersion, {
     mode: 'deterministic',
     claims: accepted,
     cannotExplain: false,
     withheld: modelWithheld,
     fallbackReason,
   });
+  // A blank answer would read as "nothing to say"; it is a failure and is reported as one.
+  if (result.text.length === 0) throw new NoCheckableCopyError(spec.task);
+  return result;
 }
 
 async function generate(
@@ -245,7 +256,10 @@ async function generate(
 ): Promise<{ result: AiResult; cacheTtlMs: number | null }> {
   const provider = runtime.provider;
   if (!provider) {
-    return { result: deterministicResult(spec, runtime, inputVersion, 'no_provider'), cacheTtlMs: null };
+    return {
+      result: deterministicResult(spec, runtime, inputVersion, 'no_provider'),
+      cacheTtlMs: null,
+    };
   }
 
   const selection = selectOutboundEvidence(spec.evidence, options.consent);
@@ -273,9 +287,16 @@ async function generate(
   }
 
   if (runtime.breaker.isOpen()) {
-    return { result: deterministicResult(spec, runtime, inputVersion, 'circuit_open'), cacheTtlMs: null };
+    return {
+      result: deterministicResult(spec, runtime, inputVersion, 'circuit_open'),
+      cacheTtlMs: null,
+    };
   }
-  if (!runtime.budget.tryConsume(scope).ok) {
+  // Answers about public data are cached for everyone, but the calls that make
+  // them are charged to the account asking, so one account cannot spend the
+  // shared allowance.
+  const budgetScope = options.userId != null ? `user:${options.userId}` : scope;
+  if (!runtime.budget.tryConsume(budgetScope).ok) {
     return {
       result: deterministicResult(spec, runtime, inputVersion, 'budget_exhausted'),
       cacheTtlMs: null,
@@ -287,7 +308,8 @@ async function generate(
     raw = await completeWithTimeout(provider, request, runtime.timeoutMs);
   } catch (err) {
     runtime.breaker.recordFailure();
-    const reason: FallbackReason = err instanceof ProviderTimeoutError ? 'timeout' : 'provider_error';
+    const reason: FallbackReason =
+      err instanceof ProviderTimeoutError ? 'timeout' : 'provider_error';
     logger.warn(`AI task ${spec.task}: provider ${provider.name} failed (${reason})`);
     return { result: deterministicResult(spec, runtime, inputVersion, reason), cacheTtlMs: null };
   }

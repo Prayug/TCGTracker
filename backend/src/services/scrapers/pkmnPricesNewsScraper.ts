@@ -72,7 +72,8 @@ export function parsePkmnPricesPage(html: string, now: number): ScrapedSignal[] 
     if (signal) signals.push(signal);
   }
   const newsItems =
-    html.match(/<div[^>]*class="[^"]*(?:news|article|post|entry)[^"]*"[^>]*>[\s\S]*?<\/div>/gi) || [];
+    html.match(/<div[^>]*class="[^"]*(?:news|article|post|entry)[^"]*"[^>]*>[\s\S]*?<\/div>/gi) ||
+    [];
   for (const item of newsItems.slice(0, 10)) {
     const signal = parseArticle(item, now);
     if (signal) signals.push(signal);

@@ -468,3 +468,28 @@ describe('set page: checklist rows, gaps and hand-offs', () => {
     ).toEqual(['tst-4::primary']);
   });
 });
+
+describe('set page: a set id this game’s catalog does not have', () => {
+  it('says so instead of calling an empty set complete', async () => {
+    vi.spyOn(onePieceApi, 'getSetCards').mockResolvedValue([]);
+    // A Pokémon set page after switching the game to One Piece.
+    renderPage('/sets/swsh7', 'onepiece');
+    expect(await screen.findByText(/no cards for SWSH7/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('scope-reconcile')).not.toBeInTheDocument();
+    expect(screen.queryByText('Complete')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nothing left to buy')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /One Piece sets/ })).toBeInTheDocument();
+  });
+
+  it('a custom scope that asks for nothing is not called complete', async () => {
+    vi.spyOn(setTrackerService, 'getSetCards').mockResolvedValue({
+      set: SET,
+      cards: pokemonCards(),
+    });
+    renderPage('/sets/tst?scope=custom&parts=primary&rarity=Promo');
+    await screen.findByTestId('scope-line');
+    expect(screen.queryByText('Complete')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nothing left to buy')).not.toBeInTheDocument();
+    expect(screen.getAllByText(/asks for nothing/).length).toBeGreaterThan(0);
+  });
+});

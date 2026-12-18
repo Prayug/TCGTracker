@@ -50,7 +50,10 @@ export class RateBudget {
       return {
         ok: false,
         exhausted: 'scope',
-        retryAfterMs: this.perScope.limit > 0 ? scoped[0] + this.perScope.windowMs - now : this.perScope.windowMs,
+        retryAfterMs:
+          this.perScope.limit > 0
+            ? scoped[0] + this.perScope.windowMs - now
+            : this.perScope.windowMs,
       };
     }
     if (this.globalCalls.length >= this.global.limit) {
@@ -58,7 +61,9 @@ export class RateBudget {
         ok: false,
         exhausted: 'global',
         retryAfterMs:
-          this.global.limit > 0 ? this.globalCalls[0] + this.global.windowMs - now : this.global.windowMs,
+          this.global.limit > 0
+            ? this.globalCalls[0] + this.global.windowMs - now
+            : this.global.windowMs,
       };
     }
 
