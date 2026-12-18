@@ -1,0 +1,56 @@
+== top-movers?days=7&limit=50&game=pokemon
+cold: first http=202 t=4.422126s final http=200 t=0.030259s after 107 requests, 811s wall (first answer was immediate) 
+warm1: http=200 t=0.004212s size=62976
+warm2: http=200 t=0.005910s size=62976
+warm3: http=200 t=0.002168s size=62976
+== top-movers?days=1&limit=50&game=pokemon
+cold: first http=202 t=3.001265s final http=200 t=0.006830s after 14 requests, 44s wall (first answer was immediate) 
+warm1: http=200 t=0.001675s size=53889
+warm2: http=200 t=0.008583s size=53889
+warm3: http=200 t=0.023407s size=53889
+== top-movers?days=30&limit=50&game=pokemon
+cold: first http=202 t=2.506783s final http=000 t=0.000198s after 4 requests, 12s wall (first answer was immediate) 
+warm1: http=000 t=0.000224s size=0
+warm2: http=000 t=0.000186s size=0
+warm3: http=000 t=0.000196s size=0
+== top-movers?days=90&limit=50&game=pokemon
+cold: final http=000 t=0.001327s after 1 requests, 0s wall (first answer was immediate) 
+warm1: http=000 t=0.000174s size=0
+warm2: http=000 t=0.000155s size=0
+warm3: http=000 t=0.000185s size=0
+== top-movers?days=7&limit=50&game=onepiece
+cold: final http=000 t=0.000183s after 1 requests, 0s wall (first answer was immediate) 
+warm1: http=000 t=0.000249s size=0
+warm2: http=000 t=0.000217s size=0
+warm3: http=000 t=0.000379s size=0
+== top-movers?days=30&limit=50&game=onepiece
+cold: final http=000 t=0.000206s after 1 requests, 0s wall (first answer was immediate) 
+warm1: http=000 t=0.000194s size=0
+warm2: http=000 t=0.000183s size=0
+warm3: http=000 t=0.000181s size=0
+== top-slab-movers?days=7&limit=50
+cold: final http=000 t=0.000185s after 1 requests, 0s wall (first answer was immediate) 
+warm1: http=000 t=0.000161s size=0
+warm2: http=000 t=0.000140s size=0
+warm3: http=000 t=0.000171s size=0
+== top-slab-movers?days=30&limit=50
+cold: final http=000 t=0.000179s after 1 requests, 0s wall (first answer was immediate) 
+warm1: http=000 t=0.000118s size=0
+warm2: http=000 t=0.000125s size=0
+warm3: http=000 t=0.000174s size=0
+== money-flow?days=7
+cold: final http=000 t=0.000198s after 1 requests, 0s wall (first answer was immediate) 
+warm1: http=000 t=0.000201s size=0
+warm2: http=000 t=0.000165s size=0
+warm3: http=000 t=0.000164s size=0
+== money-flow?days=30
+cold: final http=000 t=0.000144s after 1 requests, 0s wall (first answer was immediate) 
+warm1: http=000 t=0.000151s size=0
+warm2: http=000 t=0.000158s size=0
+warm3: http=000 t=0.000189s size=0
+== money-flow?days=90
+cold: final http=000 t=0.000183s after 1 requests, 0s wall (first answer was immediate) 
+warm1: http=000 t=0.000204s size=0
+warm2: http=000 t=0.000194s size=0
+warm3: http=000 t=0.000177s size=0
+DONE

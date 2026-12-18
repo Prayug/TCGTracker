@@ -1,0 +1,6 @@
+set swsh7 Evolving Skies total 237 cards 237
+BEFORE (old server code, snapshot data)
+ checklist (primary) cents 798499  reverse cents 4399  master cents 802898
+ reverse count 132  unpriced primary 0
+ page showed: set value $8028.98, cost to complete $7984.99, gap $43.99
+Counter({'market_sync': 237})

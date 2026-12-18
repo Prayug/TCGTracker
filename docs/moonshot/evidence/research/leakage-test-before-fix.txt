@@ -1,0 +1,349 @@
+ts-jest[config] (WARN) 
+    The "ts-jest" config option "isolatedModules" is deprecated and will be removed in v30.0.0. Please use "isolatedModules: true" in .isolated/run/labels/prefix/backend/tsconfig.json instead, see https://www.typescriptlang.org/tsconfig/#isolatedModules
+FAIL src/research/timeTravel/__tests__/leakage.test.ts (60.921 s)
+  a backtest at a fixed cutoff does not see the future
+    ✓ scores a real universe at the cutoff (477 ms)
+    ✕ keeps the raw universe, features and predictions (164 ms)
+    ✕ keeps the slab universe, features and predictions (7 ms)
+    ✕ keeps the ranking (6 ms)
+    ✓ never admits a card that only started trading after the cutoff (20 ms)
+    ✕ keeps a slab whose price collapsed afterwards (10 ms)
+    ✓ lets the live calibration move on without it (2 ms)
+    ✕ changes only the labels, which mature (6 ms)
+  ● a backtest at a fixed cutoff does not see the future › keeps the raw universe, features and predictions
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 48
+    + Received  + 48
+    @@ -2,101 +2,101 @@
+        Object {
+          "cardId": "tt-raw-01",
+          "category": "stagnant",
+          "currentPrice": 21.75,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 66,
+    +     "liquidityScore": 54,
+          "predictedReturn": 0,
+          "riskScore": 31.67567021139963,
+    -     "signalScore": -0.03158745504840883,
+    +     "signalScore": -0.05318745504840884,
+        },
+        Object {
+    -     "cardId": "tt-raw-04",
+    +     "cardId": "tt-raw-02",
+          "category": "strong_buy",
+    -     "currentPrice": 80.66,
+    +     "currentPrice": 35.59,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 67,
+    -     "predictedReturn": 0.17343432790437827,
+    -     "riskScore": 41.5520863649197,
+    -     "signalScore": 0.39989582727016065,
+    -   },
+    -   Object {
+    -     "cardId": "tt-raw-05",
+    -     "category": "downtrend",
+    -     "currentPrice": 37.11,
+    -     "dataQualityScore": 100,
+    -     "liquidityScore": 67,
+    -     "predictedReturn": -0.09009729446287552,
+    -     "riskScore": 32.11609755406535,
+    -     "signalScore": -0.1397970621508382,
+    +     "liquidityScore": 55,
+    +     "predictedReturn": 0.1004965094689447,
+    +     "riskScore": 30.212749293037096,
+    +     "signalScore": 0.17732337574167667,
+        },
+        Object {
+          "cardId": "tt-raw-06",
+    -     "category": "recovery",
+    +     "category": "strong_buy",
+          "currentPrice": 48.66,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 67,
+    -     "predictedReturn": -0.004479086541207168,
+    +     "liquidityScore": 55,
+    +     "predictedReturn": 0.09861038619971428,
+          "riskScore": 30.751379303784564,
+    -     "signalScore": -0.02246212920027607,
+    +     "signalScore": -0.04406212920027608,
+    +   },
+    +   Object {
+    +     "cardId": "tt-raw-07",
+    +     "category": "strong_buy",
+    +     "currentPrice": 78.53,
+    +     "dataQualityScore": 100,
+    +     "liquidityScore": 55,
+    +     "predictedReturn": 0.11470760586993232,
+    +     "riskScore": 35.17348018750976,
+    +     "signalScore": 0.37844959741289974,
+        },
+        Object {
+          "cardId": "tt-raw-08",
+          "category": "strong_buy",
+          "currentPrice": 83.03,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 67,
+    -     "predictedReturn": 0.02069762379123659,
+    +     "liquidityScore": 55,
+    +     "predictedReturn": 0.10429229327780024,
+          "riskScore": 30.27959987261461,
+    -     "signalScore": 0.24845281115120416,
+    +     "signalScore": 0.22685281115120415,
+    +   },
+    +   Object {
+    +     "cardId": "tt-raw-09",
+    +     "category": "strong_buy",
+    +     "currentPrice": 134.83,
+    +     "dataQualityScore": 100,
+    +     "liquidityScore": 57,
+    +     "predictedReturn": 0.1337657879882753,
+    +     "riskScore": 37.76939782411068,
+    +     "signalScore": 0.38946120435177867,
+        },
+        Object {
+          "cardId": "tt-raw-10",
+          "category": "recovery",
+          "currentPrice": 61.28,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 68,
+    -     "predictedReturn": -0.07130410490781285,
+    +     "liquidityScore": 56,
+    +     "predictedReturn": 0.08295496038439285,
+          "riskScore": 30.69105855706546,
+    -     "signalScore": -0.08432437485638865,
+    +     "signalScore": -0.10592437485638866,
+        },
+        Object {
+          "cardId": "tt-raw-11",
+    -     "category": "stagnant",
+    +     "category": "strong_buy",
+          "currentPrice": 81.08,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 67,
+    -     "predictedReturn": -0.0140632132755046,
+    +     "liquidityScore": 55,
+    +     "predictedReturn": 0.09596991072861182,
+          "riskScore": 29.963035161790586,
+    -     "signalScore": 0.07822780240970467,
+    +     "signalScore": 0.05662780240970467,
+        },
+        Object {
+          "cardId": "tt-raw-12",
+    -     "category": "downtrend",
+    +     "category": "strong_buy",
+          "currentPrice": 84.95,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 68,
+    -     "predictedReturn": -0.010188500983870872,
+    +     "liquidityScore": 56,
+    +     "predictedReturn": 0.09719982498446796,
+          "riskScore": 30.854747954264287,
+    -     "signalScore": -0.004130219107180158,
+    +     "signalScore": -0.025730219107180152,
+        },
+        Object {
+          "cardId": "tt-raw-13",
+          "category": "stagnant",
+          "currentPrice": 113.91,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 69,
+    +     "liquidityScore": 57,
+          "predictedReturn": 0,
+          "riskScore": 37.18099552903055,
+    -     "signalScore": 0.36778917192551597,
+    -   },
+    -   Object {
+    -     "cardId": "tt-raw-14",
+    -     "category": "strong_buy",
+    -     "currentPrice": 165.06,
+    -     "dataQualityScore": 100,
+    -     "liquidityScore": 69,
+    -     "predictedReturn": 0.11267488950120635,
+    -     "riskScore": 39.16956054139376,
+    -     "signalScore": 0.4082608789172125,
+    +     "signalScore": 0.34618917192551596,
+        },
+      ]
+      112 |
+      113 |   it('keeps the raw universe, features and predictions', () => {
+    > 114 |     expect(said(after.raw)).toEqual(said(before.raw));
+          |                             ^
+      115 |   });
+      116 |
+      117 |   it('keeps the slab universe, features and predictions', () => {
+      at Object.<anonymous> (src/research/timeTravel/__tests__/leakage.test.ts:114:29)
+  ● a backtest at a fixed cutoff does not see the future › keeps the slab universe, features and predictions
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 33
+    + Received  + 23
+    @@ -2,81 +2,71 @@
+        Object {
+          "cardId": "tt-slab-01",
+          "category": "strong_buy",
+          "currentPrice": 124.17,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 66,
+    -     "predictedReturn": 0.027976679378203525,
+    +     "liquidityScore": 54,
+    +     "predictedReturn": 0.2512028361987924,
+          "riskScore": 32.42755095227765,
+    -     "signalScore": 0.029851100177872306,
+    +     "signalScore": 0.008251100177872304,
+        },
+        Object {
+          "cardId": "tt-slab-02",
+          "category": "strong_buy",
+          "currentPrice": 269.26,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 66,
+    -     "predictedReturn": 0.04239806596787235,
+    +     "liquidityScore": 54,
+    +     "predictedReturn": 0.2512028361987924,
+          "riskScore": 42.83702719679922,
+    -     "signalScore": 0.3269391693972253,
+    +     "signalScore": 0.3053391693972253,
+        },
+        Object {
+          "cardId": "tt-slab-03",
+          "category": "strong_buy",
+          "currentPrice": 334.57,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 66,
+    -     "predictedReturn": 0.04239806596787235,
+    +     "liquidityScore": 54,
+    +     "predictedReturn": 0.2512028361987924,
+          "riskScore": 45.25141212543738,
+    -     "signalScore": 0.39069717574912527,
+    +     "signalScore": 0.36909717574912526,
+        },
+        Object {
+          "cardId": "tt-slab-04",
+    -     "category": "recovery",
+    +     "category": "strong_buy",
+          "currentPrice": 187.42,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 66,
+    -     "predictedReturn": -0.002432192056672647,
+    +     "liquidityScore": 54,
+    +     "predictedReturn": 0.2512028361987924,
+          "riskScore": 35.71398840359557,
+    -     "signalScore": -0.07819699453632357,
+    -   },
+    -   Object {
+    -     "cardId": "tt-slab-05",
+    -     "category": "strong_buy",
+    -     "currentPrice": 291.33,
+    -     "dataQualityScore": 100,
+    -     "liquidityScore": 66,
+    -     "predictedReturn": 0.027976679378203525,
+    -     "riskScore": 34.10164108625731,
+    -     "signalScore": 0.02936253785455358,
+    +     "signalScore": -0.09979699453632355,
+        },
+        Object {
+          "cardId": "tt-slab-06",
+          "category": "strong_buy",
+          "currentPrice": 367,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 66,
+    -     "predictedReturn": 0.035143365638695565,
+    +     "liquidityScore": 54,
+    +     "predictedReturn": 0.2512028361987924,
+          "riskScore": 47.1869260157194,
+    -     "signalScore": 0.27557351192964386,
+    +     "signalScore": 0.25397351192964385,
+        },
+        Object {
+          "cardId": "tt-slab-07",
+          "category": "strong_buy",
+          "currentPrice": 655.6,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 66,
+    -     "predictedReturn": 0.04239806596787235,
+    +     "liquidityScore": 54,
+    +     "predictedReturn": 0.2512028361987924,
+          "riskScore": 44.39587959794911,
+    -     "signalScore": 0.3924082408041018,
+    +     "signalScore": 0.3708082408041018,
+        },
+        Object {
+          "cardId": "tt-slab-08",
+    -     "category": "recovery",
+    +     "category": "strong_buy",
+          "currentPrice": 291.66,
+          "dataQualityScore": 100,
+    -     "liquidityScore": 66,
+    -     "predictedReturn": -0.002432192056672647,
+    +     "liquidityScore": 54,
+    +     "predictedReturn": 0.2512028361987924,
+          "riskScore": 34.55997850567714,
+    -     "signalScore": -0.05326354897158768,
+    +     "signalScore": -0.07486354897158767,
+        },
+      ]
+      116 |
+      117 |   it('keeps the slab universe, features and predictions', () => {
+    > 118 |     expect(said(after.slab)).toEqual(said(before.slab));
+          |                              ^
+      119 |   });
+      120 |
+      121 |   it('keeps the ranking', () => {
+      at Object.<anonymous> (src/research/timeTravel/__tests__/leakage.test.ts:118:30)
+  ● a backtest at a fixed cutoff does not see the future › keeps the ranking
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 5
+    + Received  + 5
+      Array [
+    -   "tt-raw-04",
+    -   "tt-raw-14",
+    +   "tt-raw-09",
+    +   "tt-raw-07",
+        "tt-raw-08",
+    -   "tt-raw-01",
+    -   "tt-raw-13",
+    +   "tt-raw-02",
+        "tt-raw-06",
+        "tt-raw-12",
+        "tt-raw-11",
+        "tt-raw-10",
+    -   "tt-raw-05",
+    +   "tt-raw-01",
+    +   "tt-raw-13",
+      ]
+      120 |
+      121 |   it('keeps the ranking', () => {
+    > 122 |     expect(ranks(after.raw)).toEqual(ranks(before.raw));
+          |                              ^
+      123 |     expect(ranks(after.slab)).toEqual(ranks(before.slab));
+      124 |   });
+      125 |
+      at Object.<anonymous> (src/research/timeTravel/__tests__/leakage.test.ts:122:30)
+  ● a backtest at a fixed cutoff does not see the future › keeps a slab whose price collapsed afterwards
+    expect(received).toContain(expected) // indexOf
+    Expected value: "tt-slab-05"
+    Received array: ["tt-slab-02", "tt-slab-07", "tt-slab-06", "tt-slab-03", "tt-slab-08", "tt-slab-04", "tt-slab-01"]
+      131 |
+      132 |   it('keeps a slab whose price collapsed afterwards', () => {
+    > 133 |     expect(after.slab.cardResults.map((c) => c.cardId)).toContain(scenario.crashedSlabCardId);
+          |                                                         ^
+      134 |   });
+      135 |
+      136 |   it('lets the live calibration move on without it', () => {
+      at Object.<anonymous> (src/research/timeTravel/__tests__/leakage.test.ts:133:57)
+  ● a backtest at a fixed cutoff does not see the future › changes only the labels, which mature
+    expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+      140 |
+      141 |   it('changes only the labels, which mature', () => {
+    > 142 |     expect(Object.values(outcomes(before.raw)).every((r) => r === null)).toBe(true);
+          |                                                                          ^
+      143 |     expect(Object.values(outcomes(before.slab)).every((r) => r === null)).toBe(true);
+      144 |
+      145 |     expect(Object.values(outcomes(after.slab)).every((r) => r !== null)).toBe(true);
+      at Object.<anonymous> (src/research/timeTravel/__tests__/leakage.test.ts:142:74)
+Test Suites: 1 failed, 1 total
+Tests:       5 failed, 3 passed, 8 total
+Snapshots:   0 total
+Time:        66.66 s
+Ran all test suites.

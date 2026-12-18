@@ -1,0 +1,60 @@
+   ❯ src/features/grading/__tests__/costParity.before.test.ts > BEFORE: card research calculator vs grading decision, same copy > does not ship fixed gem odds for a 9.2 photo score
+     → expected [ { grade: 8, pct: 22 }, …(3) ] to be null
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/grading/__tests__/costParity.before.test.ts > BEFORE: card research calculator vs grading decision, same copy > quotes the same grading fee on both screens
+AssertionError: expected 171.02 to be 769.02 // Object.is equality
+
+- Expected
++ Received
+
+- 769.02
++ 171.02
+
+ ❯ src/features/grading/__tests__/costParity.before.test.ts:43:21
+     41| 
+     42|   it('quotes the same grading fee on both screens', () => {
+     43|     expect(calcFee).toBe(decision.economics?.fee);
+       |                     ^
+     44|   });
+     45| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  src/features/grading/__tests__/costParity.before.test.ts > BEFORE: card research calculator vs grading decision, same copy > quotes the same PSA 10 advantage over selling raw on both screens
+AssertionError: expected 622348 to be 663098 // Object.is equality
+
+- Expected
++ Received
+
+- 663098
++ 622348
+
+ ❯ src/features/grading/__tests__/costParity.before.test.ts:51:45
+     49|     // The decision screen's only "vs raw" number is slab - raw - fee.
+     50|     const decisionAdvantage = PSA10 - RAW - (decision.economics?.fee ?…
+     51|     expect(Math.round(calcAdvantage * 100)).toBe(Math.round(decisionAd…
+       |                                             ^
+     52|   });
+     53| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  src/features/grading/__tests__/costParity.before.test.ts > BEFORE: card research calculator vs grading decision, same copy > does not ship fixed gem odds for a 9.2 photo score
+AssertionError: expected [ { grade: 8, pct: 22 }, …(3) ] to be null
+ ❯ src/features/grading/__tests__/costParity.before.test.ts:55:46
+     53| 
+     54|   it('does not ship fixed gem odds for a 9.2 photo score', () => {
+     55|     expect(decision.economics?.distribution).toBeNull();
+       |                                              ^
+     56|   });
+     57| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+ Test Files  1 failed (1)
+      Tests  3 failed (3)
+   Start at  02:39:04
+   Duration  2.52s (transform 270ms, setup 404ms, collect 102ms, tests 11ms, environment 795ms, prepare 456ms)
+

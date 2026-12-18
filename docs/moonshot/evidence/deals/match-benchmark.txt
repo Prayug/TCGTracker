@@ -1,0 +1,21 @@
+130 labelled listings · 36 accepted, 36 correct · accept precision 100.0% · exact recall 85.7% · review rate 5.4%
+class           n   precision  recall  review  wrong accepts
+exact           42  100.0%     85.7%   6       0            
+proxy_custom    10  100.0%     100.0%  0       0            
+lot             10  100.0%     100.0%  0       0            
+sealed          9   100.0%     100.0%  0       0            
+accessory       10  100.0%     100.0%  0       0            
+wrong_language  9   100.0%     100.0%  0       0            
+wrong_print     12  100.0%     100.0%  0       0            
+wrong_set       8   100.0%     87.5%   1       0            
+grade_unclear   6   100.0%     100.0%  0       0            
+unrelated       14  100.0%     100.0%  0       0            
+
+Not decided as labelled:
+[exact] Umbreon VMAX 215 alt art -> review  umbreon-es (set_not_named)
+[exact] Charizard ex 199/165 151 SIR -> review  charizard-151 (set_not_named)
+[exact] Umbreon VMAX 215/203 Evolving Skies PSA 10 candidate pack fresh -> review  umbreon-es (grade_hype)
+[exact] Shanks OP01-120 SEC -> review  OP-01::OP01-120::Shanks (ambiguous_print, set_not_named)
+[exact] Shanks OP01-120 PRB01 Premium Booster -> review  OP-01::OP01-120::Shanks (ambiguous_print, set_not_named)
+[exact] Charizard 4/102 Base Set holo signed by artist -> review  charizard-base (altered_or_error)
+[wrong_set] Charizard #4 XY Evolutions Holo Rare -> review  charizard-base (ambiguous_print, set_not_named)

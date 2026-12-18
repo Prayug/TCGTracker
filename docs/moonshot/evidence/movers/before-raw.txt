@@ -1,0 +1,14 @@
+top-movers?days=7&limit=50 cold http=200 t=64.224906s size=55  date 2026-12-18 gainers 0 losers 0
+top-movers?days=7&limit=50 warm http=200 t=0.079083s size=55  date 2026-12-18 gainers 0 losers 0
+top-movers?days=1&limit=50 cold http=200 t=16.084676s size=55  date 2026-12-18 gainers 0 losers 0
+top-movers?days=1&limit=50 warm http=200 t=0.004367s size=55  date 2026-12-18 gainers 0 losers 0
+top-movers?days=30&limit=50 cold http=200 t=115.843511s size=4061  date 2026-12-18 gainers 3 losers 4
+top-movers?days=30&limit=50 warm http=200 t=0.002500s size=4061  date 2026-12-18 gainers 3 losers 4
+top-slab-movers?days=7&limit=50 cold http=200 t=1.292763s size=83  date 2026-12-18 gainers 0 losers 0
+top-slab-movers?days=7&limit=50 warm http=200 t=0.014161s size=83  date 2026-12-18 gainers 0 losers 0
+top-slab-movers?days=30&limit=50 cold http=200 t=31.503528s size=67168  date 2026-12-18 gainers 50 losers 50
+top-slab-movers?days=30&limit=50 warm http=200 t=0.030494s size=67168  date 2026-12-18 gainers 50 losers 50
+money-flow?days=7 cold http=200 t=6.867638s size=25130  asOf None summary {'chasedSharePct': 0, 'cooledSharePct': 0, 'medianMovePct': None, 'risingCount': 0, 'fallingCount': 0, 'flatCount': 7369, 'trackedCount': 7369, 'strongestLabel': None, 'strongestMovePct': None, 'weakestLabel': None, 'weakestMovePct': None}
+money-flow?days=7 warm http=200 t=0.005417s size=25130  asOf None summary {'chasedSharePct': 0, 'cooledSharePct': 0, 'medianMovePct': None, 'risingCount': 0, 'fallingCount': 0, 'flatCount': 7369, 'trackedCount': 7369, 'strongestLabel': None, 'strongestMovePct': None, 'weakestLabel': None, 'weakestMovePct': None}
+money-flow?days=30 cold http=000 t=124.204644s size=0  asOf None summary {'chasedSharePct': 0, 'cooledSharePct': 0, 'medianMovePct': None, 'risingCount': 0, 'fallingCount': 0, 'flatCount': 7369, 'trackedCount': 7369, 'strongestLabel': None, 'strongestMovePct': None, 'weakestLabel': None, 'weakestMovePct': None}
+money-flow?days=30 warm http=000 t=124.920150s size=0  asOf None summary {'chasedSharePct': 0, 'cooledSharePct': 0, 'medianMovePct': None, 'risingCount': 0, 'fallingCount': 0, 'flatCount': 7369, 'trackedCount': 7369, 'strongestLabel': None, 'strongestMovePct': None, 'weakestLabel': None, 'weakestMovePct': None}

@@ -1,0 +1,87 @@
+{
+  "summary": "The cost area was already complete in the working tree when I took over; I changed no source files and closed the final gates. The shared engine in packages/shared/src/cost (integer cents, ppm rates, named rounding) now drives the card research calculator, the photo grading decision, the worth-grading leaderboard, the graded spread list and the buy-thesis grading signal, and the same copy with the same assumptions gives the same figures in all five (frozen to the cent in two parity tests). The brief's golden case passes exactly: raw net $112, raw profit $7, grade 9 -$9, grade 10 +$63, 10 beats raw by $56, two-outcome break-even 16/72, and $9 expected at a user-supplied 25% ($2 better than raw). The PSA schedule is labelled an editable estimate (as of 2026-06, not checked against PSA's terms) and no other grader has a schedule, so CGC/BGS/SGC/TAG/ACE fees are 'missing' until the user enters one. The fixed odds in gradingDecision.ts (ownerDistribution, including 48% PSA 10 at 9.5+) and the renormalizing expectedFromMass are gone: the decision returns per-grade scenarios, a verdict, a two-outcome hurdle and the missing inputs, and gives an expected figure only for a scenario the caller supplies, refusing with the unpriced share stated. Inventory of what was wrong before: three copies of the PSA tier table (gradeWorthinessService, gradedSpreadService, grading/psaFees.ts); the spread list applied the PSA table to every grader; the calculator priced the fee off the raw price while the decision priced it off the slab ($171.02 vs $769.02 on one copy, $407.50 apart on the PSA 10 advantage); buy-thesis used a fallback fee of max($20, 15% of raw); worthiness and spread nets ignored selling fees and shipping. Still outside the engine (not my files): strategyBacktest COST_MODELS (same 13.25% + $0.30 + $1/$5 numbers, in floats), slabInsightsService (pop gem rate used as this copy's chance, an invented PSA 9 price of 45% of the PSA 10, old fee/premium break-even), dealScoring (float rounding, no selling costs or tax) and trade/fairness (no costs at all). Type-check shows no errors in my files; the two errors per side are in files owned by others. The grading result screen (not mine) does not yet render the new scenario fields, so it currently shows prices and fee only.",
+  "filesChanged": [
+    "packages/shared/src/cost/money.ts",
+    "packages/shared/src/cost/schedules.ts",
+    "packages/shared/src/cost/terms.ts",
+    "packages/shared/src/cost/decision.ts",
+    "packages/shared/src/cost/solvers.ts",
+    "packages/shared/src/cost/quote.ts",
+    "packages/shared/src/cost/index.ts",
+    "packages/shared/src/cost/__tests__/golden.test.ts",
+    "packages/shared/src/cost/__tests__/fees.test.ts",
+    "packages/shared/src/index.ts",
+    "src/features/card-research/gradingEconomics.ts",
+    "src/features/card-research/GradingCalculator.tsx",
+    "src/features/card-research/__tests__/gradingEconomics.test.ts",
+    "src/features/grading/psaFees.ts",
+    "src/features/grading/gradingDecision.ts",
+    "src/features/grading/__tests__/gradingDecision.test.ts",
+    "src/features/grading/__tests__/costParity.before.test.ts",
+    "backend/src/services/gradeWorthinessService.ts",
+    "backend/src/services/gradedSpreadService.ts",
+    "backend/src/services/buyThesis/signals.ts",
+    "backend/src/services/__tests__/costParity.before.test.ts",
+    "backend/src/services/__tests__/gradeWorthinessService.test.ts",
+    "backend/src/services/__tests__/buyThesis.test.ts"
+  ],
+  "testCommands": [
+    "npx vitest run packages/shared/src/cost src/features/card-research/__tests__/gradingEconomics.test.ts src/features/grading/__tests__/costParity.before.test.ts src/features/grading/__tests__/gradingDecision.test.ts",
+    "cd backend && npx jest src/services/__tests__/costParity.before.test.ts src/services/__tests__/gradeWorthinessService.test.ts src/services/__tests__/gradeWorthinessImages.test.ts src/services/__tests__/buyThesis.test.ts src/services/__tests__/usdRawPrice.test.ts src/services/__tests__/submitVsBuy.test.ts"
+  ],
+  "testResults": "Frontend and engine (vitest): 5 files, 89 passed, 0 failed. Backend (jest): 6 suites, 49 passed, 0 failed. No skipped tests.",
+  "verified": [
+    "Targeted vitest run this session: golden.test.ts (20), fees.test.ts (32), gradingEconomics.test.ts (12), gradingDecision.test.ts (20), costParity.before.test.ts (5) all pass",
+    "Targeted jest run this session: costParity.before, gradeWorthinessService, gradeWorthinessImages, buyThesis, usdRawPrice, submitVsBuy all pass (49 tests)",
+    "Golden case to the cent, missing 9 price, no-grade outcome, price drop during turnaround, exact tier boundaries, batch freight allocation with deterministic remainders, and nonlinear break-evens with loss bands and 'impossible' results are each covered by a named passing test in packages/shared/src/cost/__tests__",
+    "Cross-screen parity: frontend and backend parity tests assert the same frozen values for a $40 raw / $120 PSA 9 / $400 PSA 10 copy across calculator, grading decision, worthiness, spread and buy-thesis signal",
+    "The parity tests failed before the migration: the predecessor's saved runs in .isolated/evidence/cost/before-frontend-parity.txt and before-backend-parity.txt show the failures ($171.02 vs $769.02 fee; fixed odds returned for a 9.2 score)",
+    "eslint clean on all owned src/ and backend/ files; prettier --check clean on all owned files including packages/shared/src/cost",
+    "Frontend type-check (tsconfig.app.json, once): 2 errors, both in src/features/vault/components/HoldingSheet.tsx, none in my files",
+    "Backend type-check (once): 2 errors, both in backend/src/services/scrapers/scraperRunner.ts, none in my files",
+    "Calculator renders at 390 px in the light theme on the shared dev frontend after the predecessor's last edit (.isolated/evidence/cost/final-phone-light-results.png); I recomputed its figures by hand for /card/ecard3-17 (raw net $27.31, grading cost $222.60, PSA 10 +$2,285.65 against raw, break-even $294.19) and they match",
+    "No Date.now, Math.random, skipped tests, lint suppressions or TODOs in the owned files (grep)",
+    "Snapshot check: graded_prices holds only grade-10 slabs (no grade 9 rows for any grader), so the leaderboard's PSA 9 price is null on this data and its break-even uses the labelled 'raw-price' what-if"
+  ],
+  "notVerified": [
+    "The PSA fee schedule was not checked against PSA's published terms (the predecessor could not read the provider page; I did not retry). It ships labelled as an editable estimate as of 2026-06",
+    "Dark theme and desktop for the final calculator edit: the predecessor's screenshots of those (.isolated/evidence/cost/calc-*.png) predate its last edit to GradingCalculator.tsx by one minute; I re-shot phone light only",
+    "The backend endpoints were not re-queried this session; the predecessor's responses from its private instance are in .isolated/evidence/cost/{worthiness,spreads,thesis}.json and the backend files have not changed since",
+    "The leaderboard's PSA 9 SQL subquery has not run against real PSA 9 rows, because the snapshot has none; the PSA 9 path is covered only by the pure worthinessEconomics unit tests",
+    "packages/shared's own type-check (tsc -p packages/shared/tsconfig.json) was not run this session; the cost sources compiled into dist at 03:12 after their last edit and type-check clean through both app configs",
+    "Full suites were not run, per the rules",
+    "Calculator does not expose turnaround days, time cost, purchase tax rate or a no-grade outcome; the engine supports and tests them"
+  ],
+  "contracts": "Import: `import { cost } from '@tcgtracker/shared'` (one registry line in packages/shared/src/index.ts: `export * as cost from './cost'`). Amounts are integer cents, rates are ppm (13.25% = 132_500), unknown is null.\n\nExample:\nconst { result } = cost.quoteGradeDecision({\n  position: 'owned', grader: 'psa', paidPriceCents: null,\n  rawPriceCents: cost.toCents(130),\n  outcomes: [\n    { key: '10', label: 'PSA 10', salePriceCents: cost.toCents(220) },\n    { key: '9', label: 'PSA 9', salePriceCents: cost.toCents(140) },\n  ],\n});\nresult.outcomes[0].gradingAdvantageCents; // net vs selling raw now, no purchase price needed\nresult.missing; // inputs still unknown\n\npackages/shared/src/cost/money.ts: Cents, RatePpm, PPM, RoundingMode, toCents, toCentsOrNull, fromCents, fromCentsOrNull, rateFromFraction, rateFromPercent, rateToFraction, applyRate, divRound, allocate (largest remainder, earliest index on ties), gcd, formatCents.\npackages/shared/src/cost/schedules.ts: Provenance {status: 'verified' | 'editable-estimate', source, sourceUrl, asOf, verifiedOn}, GraderFeeSchedule, GradingFeeTier, SaleTerms, GradingLogistics, CostAssumptions, PSA_FEE_SCHEDULE_ESTIMATE, DEFAULT_COST_ASSUMPTIONS (13.25% + $0.30, $1 raw / $5 slab postage, $10 + $15 submission freight, insurance 2% of declared value above $499), NO_SALE_COSTS, getGraderFeeSchedule(grader) (null for any grader but PSA), normalizeGraderId, gradersWithSchedules, formatAsOf, describeProvenance.\npackages/shared/src/cost/terms.ts: netSale(saleCents, terms), cashCost(acquisition), selectTier, insuranceEstimate, gradingCostFor(input, gradedValueCents?, refundCents?), allocateBatchCosts(shared, cards), perCardShare, timeCost, priceAfterChange, MissingCost / missingCost / dedupeMissing.\npackages/shared/src/cost/decision.ts: evaluateGradeDecision(input) -> GradeDecisionResult {cashCost, sellRaw, outcomes[] with grossSpreadCents, netFromHereCents, gradeProfitCents, gradingAdvantageCents, returnOnCash, returnOnGrading (each ReturnRatio names its denominator), slabPurchase, passProfitCents, missing}; expectedValue(entries, options); expectedOutcomeValue(result, 'grade-profit' | 'grading-advantage' | 'net-from-here') -> {status: 'ok'} or {status: 'refused', reason, unpricedMassPpm, message}; DEFAULT_MATERIAL_UNPRICED_PPM (1%).\npackages/shared/src/cost/solvers.ts: solveBreakEvenSalePrice, breakEvenForDecision(input, 'sell-raw' | 'cash-cost', targetProfitCents?), solveMaxOffer(input, {kind: 'sell-raw'} | {kind: 'outcome', outcomeKey} | {kind: 'expected'}, targetProfitCents?), solveMinGemProbability({hitCents, missCents, alternativeCents}), minGemProbabilityForDecision(result, hitKey, missKey, 'sell-raw' | 'pass'). Each returns an 'impossible' status with a reason when no answer exists.\npackages/shared/src/cost/quote.ts: quoteGradeDecision(request) -> {input, result, schedule, assumptions} (the entry point screens should use), buildGradeDecisionInput, defaultDeclaredValueCents (best graded price, raw only as fallback), gradingFeeEstimateUsd(grader, declaredValueUsd), lowestServiceFeeUsd.\n\nAdapters in owned files:\nsrc/features/card-research/gradingEconomics.ts: buildCalculatorModel(inputs: CalculatorInputs): CalculatorModel, calculatorDefaults(grader, declaredValue). The old exports totalOutlay, netAfterFees, breakEvenSalePrice, scenario, rawBaseline, expectedProfit are removed; nothing else imported them.\nsrc/features/grading/gradingDecision.ts: buildGradeDecision(result, {identified, market, disputes, scenario?: PsaMass[]}); GradeEconomics keeps fee, feeTier, raw, psa8/9/10, spread9to10, highStakes, expectedSlab, expectedUpside, distribution and adds gradingCost, feeSource, rawNet, scenarios, verdict, gemHurdle, missing, expectedRefusal.\nsrc/features/grading/psaFees.ts: PSA_REGULAR_FLOOR, estimatePsaGradingFee (unchanged signatures, now read the engine).\nbackend/src/services/gradeWorthinessService.ts: worthinessEconomics({rawPrice, psa10Price, psa9Price?}), estimatePsaGradingFee (kept), PSA_FEE_CONTEXT gains status/asOf/source; GradeWorthinessRow gains psa9Price, gradingCost, gradingAdvantage, breakEvenMiss. Meaning changed: costBasis is now all cash out (raw + shipping + every grading cost) and netProfit is after selling fees and postage.\nbackend/src/services/gradedSpreadService.ts: spreadEconomics({grader, grade, gradedPrice, rawPrice, declaredValue?}) -> {gradingFee, netAfterFee}; both are null for a grader with no schedule.\nbackend/src/services/buyThesis/signals.ts: gradingSpreadEconomics({raw, psa10, psa9?}); the grading_spread signal's evidence gains gradingCost, netProfit, gradingAdvantage, feeSchedule, feeAsOf, feeIsEstimate.",
+  "needsFromOthers": [
+    "src/features/grading/components/GradingResultView.tsx, EconomicsBlock (about lines 735-825): render decision.economics.scenarios, verdict, gemHurdle, missing, feeSource and expectedRefusal; relabel 'Grading fee' as an estimate; replace the 'Condition-adjusted PSA mass' block with a user-entered scenario passed as buildGradeDecision(result, { scenario }). Until then expectedSlab, expectedUpside and distribution are always null and that block never shows",
+    "src/features/grading/components/GradingPage.tsx line 231 and submissionQueue.ts expectedUpside: now null unless a user scenario is passed; show economics.scenarios[].vsRaw per grade instead",
+    "backend/src/services/slabInsightsService.ts lines 206-212 (submit vs buy): stop using the population gem rate as this copy's chance and the invented PSA 9 price max(raw, 0.45 x psa10); use cost.quoteGradeDecision plus cost.minGemProbabilityForDecision, and cost.expectedOutcomeValue only with supplied odds",
+    "backend/src/services/slabInsightsService.ts lines 746-750: replace fee / premium with worthinessEconomics(...).breakEvenGemRatePct so it agrees with the leaderboard; line 978 (crack and regrade): take the fee from cost.gradingCostFor so shipping and selling costs are included",
+    "backend/src/services/strategyBacktest/engine.ts COST_MODELS, buyCost, saleProceeds, netReturn, breakEvenPrice: derive from cost.DEFAULT_COST_ASSUMPTIONS.rawSale / slabSale and call cost.netSale and cost.cashCost; breakEvenPrice can use cost.solveBreakEvenSalePrice with a typed-in fee of 0",
+    "backend/src/services/buyThesis/service.ts line 317: the gradingFeeEstimate writer still sets max(20, rawPrice x 0.15) or 25; signals.ts no longer reads it. Remove it or fill it from gradingSpreadEconomics(...).fee; types.ts line 221 and evidence.ts line 78 carry the field",
+    "backend/src/utils/dealScoring.ts calculateAllInCost, calculateDealEconomics, calculateMaxBid: use cost.toCents and cost.cashCost for the all-in cost (tax is currently ignored), and cost.solveMaxOffer(input, { kind: 'sell-raw' }, target) if the maximum bid should be net of selling costs",
+    "src/features/trade/fairness.ts sideTotals, evaluateTrade, evenOut: sum in cents with cost.toCents; if a 'what you would keep after selling' view is wanted, use cost.netSale with cost.DEFAULT_COST_ASSUMPTIONS",
+    "src/features/market/components/GradeWorthinessList.tsx (lines 649, 676, 754) and src/services/gradedPricesApi.ts types: label netRoiPct as return on all cash paid out and gradingFee as an estimate; add psa9Price, gradingCost, gradingAdvantage, breakEvenMiss and the fee context's status/asOf/source to the client types; show breakEvenMiss beside breakEvenGemRatePct",
+    "Integration owner: rebuild packages/shared/dist before the next backend restart. scripts/isolated-api.sh only builds it when dist/index.js is absent; dist/cost is current, but packages/shared/src/vault/types.ts and src/pricing/policies.ts are newer than dist"
+  ],
+  "risks": [
+    "The PSA tiers ($79.99 / $149 / $299 / $599, Regular as the floor) are unverified estimates; every figure on the leaderboard, spread list and buy-thesis signal depends on them, and those backend surfaces have no user override",
+    "Leaderboard membership and order changed: netProfit and netRoiPct now include selling fees, postage and submission freight, so fewer cards clear the $40 / 15% hurdle than before",
+    "Stale packages/shared/dist would make the running backend miss engine or other shared changes, since the backend loads dist at runtime while jest loads src",
+    "With no user scenario wired into the grading result screen, that screen shows less than before (no expected figures) until the grading UI owner adopts the new fields",
+    "The parity test files are still named costParity.before.test.ts although they now assert the migrated state; I left the names as the predecessor had them",
+    "slabInsightsService still reports a break-even gem rate from the old fee / premium formula, so the slab insights and worth-grading screens disagree until it is migrated",
+    "Other graders (CGC, BGS, SGC, TAG, ACE) have no schedule: their spread rows show a null fee and net, and the calculator asks the user for the fee"
+  ],
+  "testsAdded": [
+    "packages/shared/src/cost/__tests__/golden.test.ts",
+    "packages/shared/src/cost/__tests__/fees.test.ts",
+    "src/features/grading/__tests__/costParity.before.test.ts",
+    "backend/src/services/__tests__/costParity.before.test.ts",
+    "src/features/card-research/__tests__/gradingEconomics.test.ts (rewritten for the engine-backed model)",
+    "src/features/grading/__tests__/gradingDecision.test.ts (extended: scenarios, hurdle, user scenario, refusals)",
+    "backend/src/services/__tests__/gradeWorthinessService.test.ts (extended: worthinessEconomics)",
+    "backend/src/services/__tests__/buyThesis.test.ts (grading signal expectations updated)"
+  ]
+}
