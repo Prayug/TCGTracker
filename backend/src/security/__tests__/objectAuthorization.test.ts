@@ -235,16 +235,13 @@ describe('vault lots', () => {
 
 describe('legacy collection items', () => {
   it('B cannot change, close or delete A’s item by its row id', async () => {
-    const created = await request(app)
-      .post('/api/portfolio')
-      .set(alice.auth)
-      .send({
-        cardId: 'base1-4',
-        cardName: 'Charizard',
-        quantity: 1,
-        purchasePrice: 300,
-        notes: 'alice note',
-      });
+    const created = await request(app).post('/api/portfolio').set(alice.auth).send({
+      cardId: 'base1-4',
+      cardName: 'Charizard',
+      quantity: 1,
+      purchasePrice: 300,
+      notes: 'alice note',
+    });
     expect([200, 201]).toContain(created.status);
     const list = await request(app).get('/api/portfolio').set(alice.auth).expect(200);
     const items: Array<{ id: number; cardId?: string; card_id?: string }> =
@@ -619,5 +616,12 @@ describe('boundaries on routes that store or export text', () => {
     await send({ a: [{ ...line, n: 'x'.repeat(301) }] }).expect(400);
     await send({ a: [{ ...line, img: `data:image/png;base64,${'A'.repeat(5000)}` }] }).expect(400);
     await send({ a: [line] }).expect(201);
+  });
+});
+
+describe('caching of signed-in answers', () => {
+  it('marks a personal answer private and not to be stored', async () => {
+    const res = await request(app).get('/api/portfolio/vault/lots').set(alice.auth).expect(200);
+    expect(res.headers['cache-control']).toBe('private, no-store');
   });
 });

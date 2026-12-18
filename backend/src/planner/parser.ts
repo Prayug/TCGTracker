@@ -106,11 +106,19 @@ function escapeRegex(text: string): string {
 }
 
 /** "Monkey.D.Luffy" can be asked for as "luffy"; "Umbreon" as itself. */
+/**
+ * Regex sources that name a character: the full name with any spacing or dots
+ * between its parts ("Monkey.D.Luffy", "Monkey D. Luffy"), then, for a name
+ * with two long parts, the last one ("Luffy").
+ */
 function characterKeys(name: string): string[] {
-  const lowerName = name.toLowerCase();
-  const keys = [lowerName];
-  const parts = lowerName.split(/[\s.]+/).filter((p) => p.length >= 4);
-  if (parts.length > 1) keys.push(parts[parts.length - 1]);
+  const words = name
+    .toLowerCase()
+    .split(/[\s.]+/)
+    .filter(Boolean);
+  const keys = [words.map(escapeRegex).join('[\\s.]*')];
+  const parts = words.filter((p) => p.length >= 4);
+  if (parts.length > 1) keys.push(escapeRegex(parts[parts.length - 1]));
   return keys;
 }
 
@@ -171,7 +179,7 @@ export function parsePrompt(
     const opCharacter = vocabulary.characters.find(
       (c) =>
         c.game === 'onepiece' &&
-        characterKeys(c.name).some((k) => new RegExp(`\\b${escapeRegex(k)}\\b`).test(text))
+        characterKeys(c.name).some((k) => new RegExp(`\\b${k}\\b`).test(text))
     );
     if (opCharacter && !hints.game) {
       game = 'onepiece';
@@ -397,7 +405,7 @@ export function parsePrompt(
     .sort((a, b) => b.name.length - a.name.length);
   for (const character of characters) {
     for (const k of characterKeys(character.name)) {
-      const ban = new RegExp(`\\b(?:no|without|except|not)\\s+${escapeRegex(k)}s?\\b`).exec(text);
+      const ban = new RegExp(`\\b(?:no|without|except|not)\\s+${k}s?\\b`).exec(text);
       if (ban) {
         if (!constraints.bans.includes(character.name)) constraints.bans.push(character.name);
         note('bans', ban[0], character.name, `No ${character.name}`);
@@ -408,7 +416,7 @@ export function parsePrompt(
   for (const character of characters) {
     if (constraints.characters.length >= 12) break;
     for (const k of characterKeys(character.name)) {
-      const m = new RegExp(`\\b${escapeRegex(k)}s?\\b`).exec(text);
+      const m = new RegExp(`\\b${k}s?\\b`).exec(text);
       if (m) {
         if (!constraints.characters.includes(character.name))
           constraints.characters.push(character.name);

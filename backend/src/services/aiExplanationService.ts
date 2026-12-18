@@ -13,7 +13,19 @@ import {
   buildPredictionExplanationTask,
   PredictionExplanationInput,
 } from '../ai/tasks/predictionExplanation';
+import { toIsoDay } from '../ai/facts';
+import {
+  explainMove,
+  MoveEvent,
+  PriceMoveInput,
+  WHY_MOVED_RULES,
+  WhyMovedResult,
+} from '../ai/tasks/whyMoved';
 import type { AiResult } from '../ai/types';
+import { ExternalSignal, getExternalSignalsForCardInWindow } from './externalSignalService';
+import { LEAN_THRESHOLD } from './scrapers/signalHygiene';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface ExplanationContext {
   cardName: string;
@@ -87,4 +99,63 @@ export async function generateAiExplanation(
 
 export function isAiExplanation(explanation: string): boolean {
   return explanation.startsWith(VALIDATED_AI_PREFIX);
+}
+
+const MOVE_EVENT_LABELS: Record<string, string> = {
+  tournament_meta: 'Tournament item',
+  ban_list: 'Regulation item',
+  reprint: 'Reprint item',
+  upcoming_set: 'Upcoming set item',
+  set_release: 'Set release item',
+  manipulation: 'Unusual price activity item',
+  character_hype: 'Community item',
+};
+
+/**
+ * Stored stories as "why did this move" events. Only a date the source gave
+ * counts as when it happened; repeated or copied chatter carries no lean; a
+ * story whose own sources disagree is mixed.
+ */
+export function moveEventsFromSignals(signals: ExternalSignal[]): MoveEvent[] {
+  return signals.map((signal) => {
+    const score = Number.isFinite(signal.sentiment) ? signal.sentiment : 0;
+    const stance: MoveEvent['stance'] = signal.repetition
+      ? 'neutral'
+      : (signal.positiveSources ?? 0) > 0 && (signal.negativeSources ?? 0) > 0
+        ? 'mixed'
+        : score >= LEAN_THRESHOLD
+          ? 'positive'
+          : score <= -LEAN_THRESHOLD
+            ? 'negative'
+            : 'neutral';
+    return {
+      label: MOVE_EVENT_LABELS[signal.type] ?? 'News item',
+      title: signal.title ?? '',
+      occurredAt: signal.publishedAt ?? null,
+      stance,
+      url: signal.sourceUrl ?? null,
+    };
+  });
+}
+
+/**
+ * "Why did this card move between two dates?" The prices, and any set median,
+ * observation count or listing counts, come from the caller's calculators;
+ * the outside stories on file for the card are added here. Measured drivers
+ * and contemporaneous items stay separate, and the answer can be "we don't know".
+ */
+export async function explainCardMove(
+  input: Omit<PriceMoveInput, 'events'>,
+  runtime: AiRuntime = getDefaultAiRuntime()
+): Promise<WhyMovedResult> {
+  const fromDay = toIsoDay(input.from.date);
+  const toDay = toIsoDay(input.to.date);
+  if (!fromDay || !toDay) throw new RangeError('A price move needs valid dates');
+  const windowStart = new Date(
+    Date.parse(`${fromDay}T00:00:00Z`) - WHY_MOVED_RULES.eventLeadDays * DAY_MS
+  )
+    .toISOString()
+    .slice(0, 10);
+  const signals = await getExternalSignalsForCardInWindow(input.cardId, windowStart, toDay);
+  return explainMove({ ...input, events: moveEventsFromSignals(signals) }, runtime);
 }

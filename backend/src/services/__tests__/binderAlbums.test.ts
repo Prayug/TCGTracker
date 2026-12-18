@@ -400,10 +400,10 @@ describe('albums on the database', () => {
       layout: '3x3',
       pages: 1,
     });
-    let album = await service.fillPocket(user.id, a.id, { index: 0, lotId: 'lot-loose' });
-    album = await service.fillPocket(user.id, a.id, { index: 1, lotId: 'lot-loose' });
+    await service.fillPocket(user.id, a.id, { index: 0, lotId: 'lot-loose' });
+    const both = await service.fillPocket(user.id, a.id, { index: 1, lotId: 'lot-loose' });
     // Copy 1 stays in pocket 2; copy 0 goes back to being loose.
-    album = await service.clearPockets(a.id, user.id, album.version, [album.slots[0].id]);
+    await service.clearPockets(a.id, user.id, both.version, [both.slots[0].id]);
     await sell(db, user.id, 'lot-loose', 1);
     const kept = (await service.getAlbum(a.id, user.id))!;
     expect(kept.slots).toHaveLength(1);

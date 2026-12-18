@@ -247,7 +247,7 @@ export const WishlistView: React.FC<{ pageSize?: number }> = ({ pageSize = PAGE 
             type="button"
             onClick={handleExport}
             disabled={items.length === 0}
-            className="btn-secondary"
+            className="btn-secondary h-11 sm:h-10"
           >
             <Download className="h-4 w-4" aria-hidden />
             Export CSV

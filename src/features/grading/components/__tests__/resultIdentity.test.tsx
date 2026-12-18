@@ -66,4 +66,36 @@ describe('the grade result before and after the print is confirmed', () => {
     render(<GradingResultView result={result({ cardConfirmed: true })} market={market} />);
     expect(screen.queryByText(/No corners issues/)).toBeNull();
   });
+
+  it('shows a loss as a loss when a cheap card costs more to sell than it fetches', () => {
+    const { container } = render(
+      <GradingResultView
+        result={result({ cardConfirmed: true })}
+        market={{ raw: 0.58, psa: { 8: 3, 9: 5, 10: 12 } }}
+      />
+    );
+    const text = container.textContent ?? '';
+    expect(text).toMatch(/Selling raw loses \$\d+\.\d\d after fees and postage/);
+    expect(text).not.toMatch(/You keep \$/);
+    expect(text).toMatch(/Lose \$\d+\.\d\d/);
+    expect(text).not.toMatch(/Keep \$/);
+  });
+
+  it('does not say no raw price is on file while prices are still loading', () => {
+    const { rerender } = render(
+      <GradingResultView result={result({ cardConfirmed: true })} market={null} marketLoading />
+    );
+    expect(screen.getByText('Looking up prices for this print')).toBeTruthy();
+    expect(screen.queryByText(/No raw price on file/)).toBeNull();
+
+    rerender(
+      <GradingResultView
+        result={result({ cardConfirmed: true })}
+        market={null}
+        marketLoading={false}
+      />
+    );
+    expect(screen.queryByText('Looking up prices for this print')).toBeNull();
+    expect(screen.getByText(/No raw price on file/)).toBeTruthy();
+  });
 });

@@ -39,7 +39,9 @@ function slot(map: Map<string, Deferred<unknown>>, key: string): Deferred<unknow
 vi.mock('../../../services/pokemonApi', () => ({
   pokemonApi: { getCardById: (id: string) => slot(pending.card, id).promise },
 }));
-vi.mock('../../../services/onepieceApi', () => ({
+vi.mock('../../../services/onepieceApi', async (importOriginal) => ({
+  OnePieceAmbiguousIdError: (await importOriginal<typeof import('../../../services/onepieceApi')>())
+    .OnePieceAmbiguousIdError,
   onePieceApi: {
     getCardById: (id: string) => slot(pending.card, id).promise,
     getPriceHistory: (id: string) => slot(pending.history, `${id}|normal`).promise,
@@ -75,6 +77,7 @@ vi.mock('../quote', async (importOriginal) => ({
 }));
 
 import { useCardResearch } from '../useCardResearch';
+import { OnePieceAmbiguousIdError } from '../../../services/onepieceApi';
 
 function pokemon(id: string, name: string): PokemonCard {
   return {
@@ -253,6 +256,35 @@ describe('useCardResearch: nothing of the old identity under the new one', () =>
     slot(pending.card, 'b-2').resolve(pokemon('b-2', 'Card B'));
     await flush();
     expect(result.current.finish).toBe('holofoil');
+  });
+
+  it('a One Piece number shared by several printings offers them instead of "not found"', async () => {
+    const { result } = renderHook(({ id }) => useCardResearch(id, undefined), {
+      initialProps: { id: 'OP05-119' },
+    });
+    const candidates = [
+      {
+        catalogId: 'OP-05::OP05-119::Monkey.D.Luffy',
+        cardImageId: 'OP05-119',
+        cardSetId: 'OP05-119',
+        cardName: 'Monkey.D.Luffy',
+        setId: 'OP-05',
+        setName: 'Awakening of the New Era',
+      },
+      {
+        catalogId: 'PRB-01::OP05-119::Monkey.D.Luffy',
+        cardImageId: 'OP05-119',
+        cardSetId: 'OP05-119',
+        cardName: 'Monkey.D.Luffy',
+        setId: 'PRB-01',
+        setName: 'Premium Booster',
+      },
+    ];
+    slot(pending.card, 'OP05-119').reject(new OnePieceAmbiguousIdError('OP05-119', candidates));
+    await flush();
+    expect(result.current.cardMissing).toBe(false);
+    expect(result.current.cardLoading).toBe(false);
+    expect(result.current.cardCandidates.map((c) => c.setId)).toEqual(['OP-05', 'PRB-01']);
   });
 
   it('switching game: a One Piece id after a Pokemon id shows no Pokemon analysis', async () => {

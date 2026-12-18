@@ -101,9 +101,14 @@ export function toWant(item: WishlistItem, snapshotCents?: number | null): Want 
         const cents = dollarsToCents(item.targetPrice);
         return cents != null ? { cents, currency: 'USD' as const } : null;
       })();
+  // Only an entry written before the model (no `priceWhenAdded` key at all)
+  // reads the card record; a want that recorded "no price" keeps it unknown.
+  const recorded = item.priceWhenAdded;
   const priceWhenAdded =
-    item.priceWhenAdded && isMinorUnits(item.priceWhenAdded.cents)
-      ? item.priceWhenAdded
+    recorded !== undefined
+      ? recorded && isMinorUnits(recorded.cents)
+        ? recorded
+        : null
       : isMinorUnits(snapshotCents)
         ? {
             cents: snapshotCents,

@@ -105,6 +105,7 @@ export const Modal: React.FC<ModalProps> = ({
   ariaLabel,
 }) => {
   const previousActiveElement = useRef<Element | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const isPack = size === 'pack' || variant === 'stage';
   const reducedMotion = usePrefersReducedMotion();
   const isMobile = useIsMobileViewport();
@@ -137,6 +138,18 @@ export const Modal: React.FC<ModalProps> = ({
       const target = returnFocusTarget(previousActiveElement.current);
       if (target) target.focus();
     };
+  }, [isOpen]);
+
+  // Enter the dialog when it opens, so keyboard and screen-reader users are in
+  // it rather than on the page behind. A control inside that already took
+  // focus (autoFocus) keeps it.
+  useEffect(() => {
+    if (!isOpen) return;
+    const frame = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [isOpen]);
 
   useEffect(() => {
@@ -219,7 +232,7 @@ export const Modal: React.FC<ModalProps> = ({
               }
               style={{ transformStyle: 'preserve-3d' }}
               className={cn(
-                'relative flex flex-col overflow-hidden border bg-surface-overlay shadow-popover',
+                'relative flex flex-col overflow-hidden border bg-surface-overlay shadow-popover focus:outline-none',
                 sheetOnMobile ? 'w-full max-w-none rounded-b-none rounded-t-xl' : 'rounded-xl',
                 borderAccent,
                 !sheetOnMobile && sizeClasses[size],
@@ -229,6 +242,8 @@ export const Modal: React.FC<ModalProps> = ({
               role="dialog"
               aria-modal="true"
               aria-label={ariaLabel}
+              ref={panelRef}
+              tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
             >
               {!hideClose && (

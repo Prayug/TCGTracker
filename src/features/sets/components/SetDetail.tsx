@@ -43,7 +43,7 @@ import {
   type SlotRole,
   type SlotStatus,
 } from '../scope/setScope';
-import { lotsFromVault } from '../scope/holdings';
+import { foldLotFinishes, lotsFromVault } from '../scope/holdings';
 import {
   buildOnePieceSlotViews,
   buildPokemonSlotViews,
@@ -205,7 +205,10 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
   const catalogSetId = meta?.id || cards[0]?.set?.id || setId;
   const lots = useMemo(() => {
     const primaryIds = new Set(slots.filter((s) => s.role === 'primary').map((s) => s.cardId));
-    return lotsFromVault(vaultEntries, cards, { id: catalogSetId, name: setName }, primaryIds);
+    return foldLotFinishes(
+      lotsFromVault(vaultEntries, cards, { id: catalogSetId, name: setName }, primaryIds),
+      slots
+    );
   }, [slots, cards, vaultEntries, catalogSetId, setName]);
 
   const summary = useMemo(() => summarizeScope(slots, lots, scope), [slots, lots, scope]);

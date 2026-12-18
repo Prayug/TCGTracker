@@ -508,10 +508,29 @@ export function SpineBand({
       )}
       <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink-secondary">
         <span className="font-display text-[17px] text-ink-primary">{name}</span>
-        <span className="ml-2 font-mono text-[12px]">{code.toUpperCase()}</span>
-        {era ? <span> · {era} era</span> : null}
-        {game ? <span> · {game}</span> : null}
-        {released ? <span> · released {released}</span> : null}
+        {/* The code box already names the set when there is no logo. Each
+            separator stays with its words, so a narrow line breaks between parts. */}
+        {logo && failed !== logo ? (
+          <span className="ml-2 font-mono text-[12px]">{code.toUpperCase()}</span>
+        ) : null}
+        {era ? (
+          <>
+            {' '}
+            <span className="whitespace-nowrap">· {era} era</span>
+          </>
+        ) : null}
+        {game ? (
+          <>
+            {' '}
+            <span className="whitespace-nowrap">· {game}</span>
+          </>
+        ) : null}
+        {released ? (
+          <>
+            {' '}
+            <span className="whitespace-nowrap">· released {released}</span>
+          </>
+        ) : null}
       </p>
       {children}
     </div>

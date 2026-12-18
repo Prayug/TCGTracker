@@ -17,6 +17,7 @@ import {
   type SlotObservation,
 } from '../scope/setScope';
 import { buildPokemonSlotViews, scopePriceSource } from '../scope/setView';
+import { foldLotFinishes } from '../scope/holdings';
 import { FROZEN_EVOLVING_SKIES, frozenEvolvingSkiesPayload } from './evolvingSkiesFrozen';
 
 // The chart has its own tests; here it only says what it was asked to draw.
@@ -387,4 +388,52 @@ describe('reproduction 4 in the chart: Evolving Skies, zero owned, full coverage
       );
     }
   );
+});
+
+describe('a copy recorded under another spelling of its print', () => {
+  const at = (cardId: string, role: ScopeSlot['role'], finish: string): ScopeSlot => ({
+    slotId: `${cardId}::${finish}`,
+    cardId,
+    pocket: cardId,
+    role,
+    finish,
+    rarity: 'Common',
+    priceCents: 10,
+  });
+  const slots = [
+    at('c1', 'primary', 'normal'),
+    at('c1', 'finish', 'holofoil'),
+    at('c1', 'reverse', 'reverseholofoil'),
+    at('c2', 'primary', 'unlimitedholofoil'),
+    at('c2', 'finish', '1steditionholofoil'),
+  ];
+  const fold = (cardId: string, finish: string | null) =>
+    foldLotFinishes([{ cardId, finish, quantity: 1 }], slots)[0].finish;
+
+  it('lands on the slot that names the same print', () => {
+    expect(fold('c1', 'unlimitedHolofoil')).toBe('holofoil');
+    expect(fold('c1', 'Unlimited Reverse Holofoil')).toBe('reverseholofoil');
+    expect(fold('c2', 'holofoil')).toBe('unlimitedholofoil');
+    const owned = summarizeScope(
+      slots,
+      foldLotFinishes([{ cardId: 'c1', finish: 'unlimitedHolofoil', quantity: 1 }], slots),
+      MASTER_SCOPE
+    ).statuses.filter((st) => st.owned);
+    expect(owned.map((st) => st.slot.slotId)).toEqual(['c1::holofoil']);
+  });
+
+  it('never moves a copy across editions, and leaves exact or unknown finishes alone', () => {
+    expect(fold('c1', '1stEditionHolofoil')).toBe('1stEditionHolofoil');
+    expect(fold('c2', '1stEditionHolofoil')).toBe('1stEditionHolofoil');
+    expect(fold('c1', 'normal')).toBe('normal');
+    expect(fold('c1', null)).toBeNull();
+    expect(fold('c9', 'unlimitedHolofoil')).toBe('unlimitedHolofoil');
+  });
+
+  it('leaves the copy alone when two slots could be that print', () => {
+    const twice = [at('c3', 'primary', 'normal'), at('c3', 'finish', 'unlimited')];
+    expect(
+      foldLotFinishes([{ cardId: 'c3', finish: 'unlimitednormal', quantity: 1 }], twice)[0].finish
+    ).toBe('unlimitednormal');
+  });
 });

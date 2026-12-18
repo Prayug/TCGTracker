@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PokemonCard } from '../../types/pokemon';
 import type { OnePieceCard } from '../../types/onepiece';
 import { pokemonApi } from '../../services/pokemonApi';
-import { onePieceApi } from '../../services/onepieceApi';
+import { OnePieceAmbiguousIdError, onePieceApi } from '../../services/onepieceApi';
 import { PriceHistoryApi } from '../../services/priceHistoryApi';
 import { fetchCardPopulation, type PopulationLookupResponse } from '../../services/populationApi';
 import {
@@ -174,6 +174,9 @@ interface ResearchState {
   quoteAmbiguous: boolean;
   /** Printings that share the image id when the quote was ambiguous (One Piece parallels). */
   quoteCandidates: AmbiguousCardQuote['candidates'];
+  /** Printings that share the id itself (a bare One Piece number); `identityFor` names the id. */
+  identityCandidates: AmbiguousCardQuote['candidates'];
+  identityFor: string | null;
   /**
    * Which identity each slice was loaded for. A slice whose key is not the
    * current card (and finish) is never returned, so an old chart, guide or
@@ -217,6 +220,8 @@ export function useCardResearch(
     serverQuote: null,
     quoteAmbiguous: false,
     quoteCandidates: [],
+    identityCandidates: [],
+    identityFor: null,
     historyKey: null,
     gradedKey: null,
     gradedHistoryKey: null,
@@ -242,8 +247,15 @@ export function useCardResearch(
         if (fetched) patch({ card: fetched as AnyCard, cardLoading: false });
         else setState((s) => ({ ...s, cardLoading: false, cardMissing: !s.card }));
       })
-      .catch(() => {
-        if (!cancelled) setState((s) => ({ ...s, cardLoading: false, cardMissing: !s.card }));
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        // A bare One Piece number shared by several printings: the collector
+        // picks one; it is never chosen by price, and it is not "not found".
+        if (err instanceof OnePieceAmbiguousIdError) {
+          patch({ cardLoading: false, identityCandidates: err.candidates, identityFor: id });
+          return;
+        }
+        setState((s) => ({ ...s, cardLoading: false, cardMissing: !s.card }));
       });
     return () => {
       cancelled = true;
@@ -452,6 +464,8 @@ export function useCardResearch(
     quoteLoading: Boolean(card) && state.quoteKey !== key,
     quoteAmbiguous: state.quoteKey === key && state.quoteAmbiguous,
     quoteCandidates: state.quoteKey === key ? state.quoteCandidates : [],
+    /** Printings the id itself names when it is shared (no card is chosen for it). */
+    cardCandidates: !card && state.identityFor === id ? state.identityCandidates : [],
     /** `${id}|${finish}` identity the returned slices belong to. */
     researchKey: key,
     isOP,

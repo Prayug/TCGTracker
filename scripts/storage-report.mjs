@@ -2,14 +2,18 @@
 /**
  * Read-only storage profile of a TCGTracker database and its neighbours.
  *
- *   node scripts/storage-report.mjs DB_PATH [--top N] [--dir LABEL=PATH ...] [--json]
+ *   node scripts/storage-report.mjs DB_PATH [--top N] [--dir LABEL=PATH ...] [--duplicates] [--json]
  *
  *   node scripts/storage-report.mjs .isolated/seed/tcg-seed.db \
  *     --dir backups=backend/backups --dir captures=backend/storage --dir logs=backend/logs
  *
  * Reports bytes per table and per index (SQLite's dbstat), the main file, its
  * write-ahead log and shared-memory file, free pages, the size of each extra
- * directory, and the free space on the database's disk. The database is
+ * directory, and the free space on the database's disk. --duplicates also
+ * scans every text column whose values average 200 bytes or more and reports
+ * how many of its bytes repeat an identical value elsewhere in the column
+ * (repeated JSON documents, repeated data: images); it reads whole columns,
+ * so expect it to take a while on a large database. The database is
  * opened read-only and nothing is deleted or rewritten: any cleanup is a
  * separate, deliberate step (see docs/moonshot/OPERATIONS.md).
  */
@@ -36,17 +40,22 @@ const flag = (name) => {
 };
 const top = Math.max(1, Number(flag('top')) || 15);
 const asJson = args.includes('--json');
+const scanDuplicates = args.includes('--duplicates');
 const dirs = args
   .map((arg, index) => (arg === '--dir' ? args[index + 1] : null))
   .filter(Boolean)
   .map((spec) => {
     const at = spec.indexOf('=');
-    return at > 0 ? { label: spec.slice(0, at), path: spec.slice(at + 1) } : { label: spec, path: spec };
+    return at > 0
+      ? { label: spec.slice(0, at), path: spec.slice(at + 1) }
+      : { label: spec, path: spec };
   });
 
 const open = (file) =>
   new Promise((resolve, reject) => {
-    const db = new sqlite3.Database(file, sqlite3.OPEN_READONLY, (err) => (err ? reject(err) : resolve(db)));
+    const db = new sqlite3.Database(file, sqlite3.OPEN_READONLY, (err) =>
+      err ? reject(err) : resolve(db)
+    );
   });
 const all = (db, sql) =>
   new Promise((resolve, reject) => db.all(sql, (e, rows) => (e ? reject(e) : resolve(rows))));
@@ -86,6 +95,54 @@ try {
 }
 const [{ page_size: pageSize }] = await all(db, 'PRAGMA page_size');
 const [{ freelist_count: freePages }] = await all(db, 'PRAGMA freelist_count');
+
+const quote = (name) => `"${String(name).replace(/"/g, '""')}"`;
+async function duplicateColumns() {
+  const found = [];
+  const tables = await all(
+    db,
+    `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`
+  );
+  for (const { name: table } of tables) {
+    const columns = await all(db, `PRAGMA table_info(${quote(table)})`);
+    for (const column of columns) {
+      const type = String(column.type || '').toUpperCase();
+      if (type && !/TEXT|CHAR|CLOB|BLOB|JSON/.test(type)) continue;
+      const col = quote(column.name);
+      const [stats] = await all(
+        db,
+        `SELECT COUNT(*) AS n, SUM(LENGTH(${col})) AS bytes, AVG(LENGTH(${col})) AS avg
+         FROM ${quote(table)} WHERE ${col} IS NOT NULL`
+      );
+      if (!stats.n || stats.avg < 200 || stats.bytes < 64 * 1024) continue;
+      const [distinct] = await all(
+        db,
+        `SELECT COUNT(*) AS values_, SUM(l) AS bytes FROM
+           (SELECT MAX(LENGTH(${col})) AS l FROM ${quote(table)} WHERE ${col} IS NOT NULL GROUP BY ${col})`
+      );
+      const [sample] = await all(
+        db,
+        `SELECT SUBSTR(${col}, 1, 5) AS head FROM ${quote(table)} WHERE ${col} IS NOT NULL LIMIT 1`
+      );
+      const head = String(sample?.head ?? '');
+      found.push({
+        table,
+        column: column.name,
+        rows: stats.n,
+        bytes: stats.bytes,
+        distinctValues: distinct.values_,
+        duplicateBytes: stats.bytes - (distinct.bytes ?? 0),
+        looksLike: head.startsWith('data:')
+          ? 'data URI'
+          : head.startsWith('{') || head.startsWith('[')
+            ? 'JSON'
+            : 'text',
+      });
+    }
+  }
+  return found.sort((a, b) => b.duplicateBytes - a.duplicateBytes).slice(0, top);
+}
+const duplicates = scanDuplicates ? await duplicateColumns() : null;
 db.close();
 
 const statfs = fs.statfsSync(path.dirname(path.resolve(dbPath)));
@@ -109,8 +166,12 @@ const report = {
     .sort((a, b) => b[1] - a[1])
     .slice(0, top)
     .map(([table, bytes]) => ({ table, bytes })),
-  directories: dirs.map((d) => ({ ...d, ...(directoryBytes(d.path) ?? { bytes: null, files: null }) })),
+  directories: dirs.map((d) => ({
+    ...d,
+    ...(directoryBytes(d.path) ?? { bytes: null, files: null }),
+  })),
   diskFreeBytes: statfs.bavail * statfs.bsize,
+  ...(duplicates ? { duplicates } : {}),
 };
 
 if (asJson) {
@@ -132,6 +193,16 @@ if (report.directories.length > 0) {
   process.stdout.write('\nDirectories\n');
   for (const d of report.directories) {
     line(`  ${d.label}`, d.bytes == null ? 'absent' : `${mb(d.bytes)} in ${d.files} files`);
+  }
+}
+if (duplicates) {
+  process.stdout.write('\nRepeated values in large text columns (bytes that repeat another row)\n');
+  if (duplicates.length === 0) process.stdout.write('  none above the scan thresholds\n');
+  for (const d of duplicates) {
+    line(
+      `  ${d.table}.${d.column} (${d.looksLike})`,
+      `${mb(d.duplicateBytes)} of ${mb(d.bytes)}; ${d.distinctValues} distinct in ${d.rows} rows`
+    );
   }
 }
 process.stdout.write(`\nFree space on the database's disk: ${mb(report.diskFreeBytes)}\n`);

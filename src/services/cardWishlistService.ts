@@ -230,10 +230,41 @@ class CardWishlistService {
     }
   }
 
+  private syncing: Promise<void> | null = null;
+  private syncAgain = false;
+
   private save(items: WishlistItem[], game?: 'pokemon' | 'onepiece') {
     localStorage.setItem(storageKey(game), JSON.stringify(items));
     notifyUpdated();
-    void this.syncWishlistToServer();
+    void this.scheduleSync();
+  }
+
+  /**
+   * One full-replace sync at a time, sent after the current burst of edits: a
+   * bulk add of 200 prints sends one request with all 200, not 200 overlapping
+   * requests that could land out of order. An edit made while a sync is in
+   * flight is sent by one more sync right after it.
+   */
+  scheduleSync(): Promise<void> {
+    if (this.syncing) {
+      this.syncAgain = true;
+      return this.syncing;
+    }
+    this.syncing = (async () => {
+      try {
+        do {
+          this.syncAgain = false;
+          // Let the rest of a synchronous burst (a loop of adds) land first.
+          await Promise.resolve();
+          await this.syncWishlistToServer().catch((error: unknown) => {
+            console.warn('Wishlist sync failed:', error);
+          });
+        } while (this.syncAgain);
+      } finally {
+        this.syncing = null;
+      }
+    })();
+    return this.syncing;
   }
 
   async syncWishlistToServer(): Promise<void> {
@@ -276,7 +307,11 @@ class CardWishlistService {
       if (item.condition != null) out.condition = item.condition as WantCondition;
       if (item.targetCents != null) out.targetCents = item.targetCents;
       if (item.targetCurrency) out.targetCurrency = item.targetCurrency as WantCurrency;
-      if (item.priceWhenAdded) out.priceWhenAdded = item.priceWhenAdded as WantPriceMark;
+      // A recorded "no price when added" stays null; only rows from before the
+      // want model (no such key) fall back to the card record when read.
+      if (item.priceWhenAdded !== undefined) {
+        out.priceWhenAdded = (item.priceWhenAdded as WantPriceMark | null) ?? null;
+      }
       if (item.origin) out.origin = item.origin as WantOrigin;
       if (item.alert) out.alert = item.alert as WantAlertLink;
       if (item.acquired) out.acquired = item.acquired as WantAcquired;

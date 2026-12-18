@@ -511,3 +511,31 @@ describe('set page: keyboard focus follows a hand-off to the checklist', () => {
     expect(document.activeElement).toBe(heading);
   });
 });
+
+describe('set page: a copy recorded under another spelling of its print', () => {
+  // Base Set style card: the catalog lists "unlimited" and "1stEdition"; an import
+  // records the copy as "1st Edition Normal". It is the 1st Edition print.
+  const lantern = (): SetTrackerCard =>
+    pokemonCard(5, 'Lantern', 'Common', [
+      finish('tst-5', 'primary', 'unlimited', 0.3),
+      {
+        ...finish('tst-5', 'primary', '1stEdition', 5),
+        slotId: 'tst-5::1stedition',
+        role: 'finish',
+      },
+    ]);
+
+  it('fills that print, not the card’s standard one', async () => {
+    vi.spyOn(setTrackerService, 'getSetCards').mockResolvedValue({ set: SET, cards: [lantern()] });
+    vault = [
+      {
+        card: { ...lantern(), preferredVariant: '1stEditionNormal' },
+        quantity: 1,
+      } as unknown as VaultCard,
+    ];
+    renderPage('/sets/tst?scope=master');
+    await screen.findByTestId('scope-reconcile');
+    expect(screen.getByText('Master set: 1 of 2 owned')).toBeInTheDocument();
+    expect(reconcile()).toContain('your part $5.00 + cost to complete $0.30 = set value $5.30.');
+  });
+});

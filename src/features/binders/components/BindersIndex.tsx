@@ -15,6 +15,7 @@ import { useToast } from '../../../components/common/Toast';
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog';
 import { PageHeader, PageShell } from '../../../components/layout/PageShell';
 import { useAuth } from '../../../hooks/useAuth';
+import { useGame } from '../../../contexts/GameContext';
 import type { Binder } from '../types';
 import { AlbumEditor } from '../albums/AlbumEditor';
 import { GuestAlbums, NewAlbumForm, OpenAlbumPreview } from '../albums/AlbumStart';
@@ -34,6 +35,7 @@ export const BindersIndex: React.FC = () => {
   const [binders, setBinders] = useState<Binder[]>([]);
   const { showToast } = useToast();
   const { user, openAuthModal } = useAuth();
+  const { game: appGame } = useGame();
   const [params, setParams] = useSearchParams();
   const openId = Number(params.get('b')) || null;
   const planning = params.get('new') === '1';
@@ -214,6 +216,7 @@ export const BindersIndex: React.FC = () => {
                   className="grid gap-8 border-b border-rule pb-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]"
                 >
                   <NewAlbumForm
+                    defaultGame={appGame}
                     onCreated={(b) => {
                       showToast(`${b.name} is ready`, 'success');
                       void load();

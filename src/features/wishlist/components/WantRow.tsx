@@ -11,6 +11,7 @@ import { finishName } from '../../vault/lots/lotModel';
 import {
   cardWishlistService,
   type WantCondition,
+  type WantCurrency,
   type WishlistPriority,
 } from '../../../services/cardWishlistService';
 import { formatMinor, parseTargetCents, type WantRow as Row } from '../wantModel';
@@ -21,6 +22,11 @@ const PRIORITIES: { id: WishlistPriority; label: string }[] = [
   { id: 'high', label: 'High' },
   { id: 'medium', label: 'Medium' },
   { id: 'low', label: 'Low' },
+];
+
+const CURRENCY_CHOICES: { value: WantCurrency; label: string }[] = [
+  { value: 'USD', label: 'Dollars' },
+  { value: 'JPY', label: 'Yen' },
 ];
 
 const CONDITION_CHOICES: { value: WantCondition | null; label: string; title: string }[] = [
@@ -113,9 +119,14 @@ export function StatusLine({ row }: { row: Row }) {
 }
 
 /** Inline target editor in integer minor units. Blank clears; zero or garbage is refused. */
+/** The currency a want's target is kept in, even while no amount is set. */
+function targetCurrencyOf(w: Row['want']): WantCurrency {
+  return w.target?.currency ?? (w.item.targetCurrency === 'JPY' ? 'JPY' : 'USD');
+}
+
 function TargetInput({ row, compact }: { row: Row; compact?: boolean }) {
   const w = row.want;
-  const currency = w.target?.currency ?? 'USD';
+  const currency = targetCurrencyOf(w);
   const shown = (cents: number | null) =>
     cents == null ? '' : currency === 'JPY' ? String(cents) : (cents / 100).toFixed(2);
   const current = w.target?.cents ?? null;
@@ -165,6 +176,11 @@ function TargetInput({ row, compact }: { row: Row; compact?: boolean }) {
           invalid && 'border-loss'
         )}
       />
+      {invalid ? (
+        <span role="alert" className="sr-only">
+          Enter a price above zero, or leave blank for no target
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -400,6 +416,33 @@ export function WantRow({
                       onClick={() =>
                         cardWishlistService.update(w.id, { condition: c.value }, w.game)
                       }
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {acquired ? null : (
+              <div>
+                <p id={`${id}-cur`} className="mb-1 text-[12.5px] text-ink-muted">
+                  Target currency
+                  {w.target ? ' (changing it clears the amount; there is no conversion)' : ''}
+                </p>
+                <div className="segmented" role="group" aria-labelledby={`${id}-cur`}>
+                  {CURRENCY_CHOICES.map((c) => (
+                    <button
+                      key={c.value}
+                      type="button"
+                      aria-pressed={targetCurrencyOf(w) === c.value}
+                      onClick={() => {
+                        if (targetCurrencyOf(w) === c.value) return;
+                        cardWishlistService.update(
+                          w.id,
+                          { targetCents: null, targetCurrency: c.value },
+                          w.game
+                        );
+                      }}
                     >
                       {c.label}
                     </button>

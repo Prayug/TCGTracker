@@ -67,7 +67,12 @@ export function DealsPage() {
   } = useSavedDeals();
   const { isAuthenticated, openAuthModal } = useAuth();
   const { openCard } = useCardModal();
-  const [selected, setSelected] = useState<Deal | null>(null);
+  // An open detail belongs to the game it was opened in: switching game closes it,
+  // so a verdict is never sent for one game's listing under the other.
+  const [picked, setPicked] = useState<{ game: typeof game; deal: Deal } | null>(null);
+  if (picked && picked.game !== game) setPicked(null);
+  const selected = picked?.game === game ? picked.deal : null;
+  const setSelected = (deal: Deal | null) => setPicked(deal ? { game, deal } : null);
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const [verdictNote, setVerdictNote] = useState<string | null>(null);
   const [precisionOpen, setPrecisionOpen] = useState(false);

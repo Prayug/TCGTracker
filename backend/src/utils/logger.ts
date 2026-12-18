@@ -64,7 +64,9 @@ export const requestLogger = (req: any, res: any, next: any) => {
     const duration = Date.now() - start;
     logger.info('HTTP Request', {
       method: req.method,
-      url: req.url,
+      // The full path: inside a router req.url has lost its mount point, and
+      // redaction recognises share links by their full path.
+      url: req.originalUrl ?? req.url,
       status: res.statusCode,
       duration: `${duration}ms`,
       ip: req.ip,

@@ -219,3 +219,52 @@ describe('wishlist wants on the server', () => {
     }
   });
 });
+
+describe('overlapping syncs', () => {
+  it('a burst of syncs from one collector all succeed and leave one whole list, never a mix', async () => {
+    // A bulk add (a set checklist hand-off, a binder's planned prints) used to send
+    // one full-replace sync per want; they overlap on the one database connection.
+    const lists = Array.from({ length: 12 }, (_, n) =>
+      Array.from({ length: n + 1 }, (_, i) => want(`w${i}`, `sv1-${i + 1}`))
+    );
+    const answers = await Promise.all(
+      lists.map((items) =>
+        request(app).post('/api/watchlists/sync').set('x-test-user', '1').send({ items })
+      )
+    );
+    expect(answers.map((a) => a.status)).toEqual(lists.map(() => 200));
+    const ids = (await wishlistOf(1)).map((r) => r.client_id).sort();
+    const whole = lists.map((items) =>
+      items
+        .map((i) => i.id)
+        .sort()
+        .join(',')
+    );
+    expect(whole).toContain(ids.join(','));
+  });
+
+  it('a wipe overlapping a sync from another collector touches only its own rows', async () => {
+    await request(app)
+      .post('/api/watchlists/sync')
+      .set('x-test-user', '1')
+      .send({ items: [want('a1', 'sv1-1')] })
+      .expect(200);
+    const answers = await Promise.all([
+      request(app)
+        .post('/api/watchlists/sync')
+        .set('x-test-user', '2')
+        .send({ items: [], wipeListTypes: ['wishlist'] }),
+      request(app)
+        .post('/api/watchlists/sync')
+        .set('x-test-user', '1')
+        .send({ items: [want('a1', 'sv1-1'), want('a2', 'sv1-2')] }),
+      request(app)
+        .post('/api/watchlists/sync')
+        .set('x-test-user', '2')
+        .send({ items: [want('b1', 'sv1-1')] }),
+    ]);
+    expect(answers.map((a) => a.status)).toEqual([200, 200, 200]);
+    expect((await wishlistOf(1)).map((r) => r.client_id).sort()).toEqual(['a1', 'a2']);
+    expect((await wishlistOf(2)).every((r) => r.client_id === 'b1')).toBe(true);
+  });
+});

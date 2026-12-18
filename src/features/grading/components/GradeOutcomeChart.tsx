@@ -83,7 +83,15 @@ export function GradeOutcomeChart({
           showLabel
         />
         <p className="pb-2 text-meta text-ink-secondary">
-          {model.rawNetCents != null ? (
+          {model.rawNetCents != null && model.rawNetCents < 0 ? (
+            // money() drops the sign: a cheap card can cost more to sell than it fetches.
+            <>
+              Selling raw loses{' '}
+              <span className="font-mono tabular-nums text-loss">{money(model.rawNetCents)}</span>{' '}
+              after fees and postage
+              {model.rawSource === 'comps' ? ' (raw comps)' : ' (your price)'}
+            </>
+          ) : model.rawNetCents != null ? (
             <>
               You keep{' '}
               <span className="font-mono tabular-nums text-ink-primary">
@@ -91,7 +99,7 @@ export function GradeOutcomeChart({
               </span>{' '}
               after selling fees{model.rawSource === 'comps' ? ' (raw comps)' : ' (your price)'}
             </>
-          ) : (
+          ) : marketLoading ? null : (
             'No raw price on file. Type what it sells for raw to compare.'
           )}
         </p>
@@ -256,7 +264,7 @@ function OutcomeRowView({
         </span>
         {row.netFromHereCents != null ? (
           <span className="mt-1 hidden text-[11.5px] text-ink-secondary sm:block">
-            Keep {money(row.netFromHereCents)}
+            {row.netFromHereCents < 0 ? 'Lose' : 'Keep'} {money(row.netFromHereCents)}
           </span>
         ) : null}
       </td>

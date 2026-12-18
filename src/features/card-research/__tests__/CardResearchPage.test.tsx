@@ -64,6 +64,7 @@ function fixture(finish: string): ReturnType<typeof UseCardResearch> {
     quoteLoading: false,
     quoteAmbiguous: false,
     quoteCandidates: [],
+    cardCandidates: [],
     researchKey: `base1-4|${finish}`,
     isOP: false,
     finishes: [
@@ -269,6 +270,37 @@ describe('CardResearchPage', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Catalog' }));
     expect(screen.getByText('Catalog page')).toBeTruthy();
+  });
+
+  it('a One Piece number shared by two printings asks which one, instead of "not found"', () => {
+    research = {
+      ...fixture('unlimitedHolofoil'),
+      card: null,
+      cardMissing: false,
+      cardCandidates: [
+        {
+          catalogId: 'OP-05::OP05-119::Monkey.D.Luffy',
+          cardImageId: 'OP05-119',
+          cardSetId: 'OP05-119',
+          cardName: 'Monkey.D.Luffy',
+          setId: 'OP-05',
+          setName: 'Awakening of the New Era',
+        },
+        {
+          catalogId: 'PRB-01::OP05-119::Monkey.D.Luffy',
+          cardImageId: 'OP05-119',
+          cardSetId: 'OP05-119',
+          cardName: 'Monkey.D.Luffy',
+          setId: 'PRB-01',
+          setName: 'Premium Booster',
+        },
+      ],
+    } as unknown as ReturnType<typeof UseCardResearch>;
+    renderPage('/card/OP05-119');
+    expect(screen.queryByText(/couldn.t find this card/i)).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('OP05-119');
+    const hrefs = screen.getAllByRole('link').map((a) => a.getAttribute('href'));
+    expect(hrefs.filter((h) => h?.includes('OP05-119')).length).toBe(2);
   });
 
   it('keeps the regions other stories rely on', () => {

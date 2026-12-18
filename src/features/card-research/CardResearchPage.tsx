@@ -200,6 +200,15 @@ export function CardResearchPage() {
     );
   }
 
+  if (!card && r.cardCandidates.length > 0) {
+    return (
+      <div className="mx-auto max-w-[720px] px-4 py-16 sm:px-6">
+        <h1 className="mb-4 font-display text-[26px] leading-tight text-ink-primary">{id}</h1>
+        <AmbiguousPrint candidates={r.cardCandidates} />
+      </div>
+    );
+  }
+
   if (!card) {
     return (
       <div className="mx-auto max-w-[720px] px-4 py-16 sm:px-6">

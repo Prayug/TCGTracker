@@ -1,6 +1,7 @@
+import { pricing } from '@tcgtracker/shared';
 import type { VaultCard } from '../../../types/pokemon';
 import { normalizeCardNumber, normalizeName } from '../../../utils/vaultOwnership';
-import { normalizeFinishKey, type ScopeLot } from './setScope';
+import { normalizeFinishKey, type ScopeLot, type ScopeSlot } from './setScope';
 
 export interface CatalogIdentity {
   id: string;
@@ -72,4 +73,35 @@ export function lotsFromVault(
     });
   }
   return lots;
+}
+
+/** Edition and finish of a finish key: "holofoil" and "unlimitedHolofoil" are one print. */
+function printOf(finish: string): string {
+  const { edition, finish: kind } = pricing.parseVariantKey(finish);
+  return `${edition}|${kind}`;
+}
+
+/**
+ * A copy recorded under another spelling of one of its card's prints
+ * ("unlimitedHolofoil" for the "holofoil" slot, "1stEditionNormal" for
+ * "1stEdition") is that print, as the checklist folds such spellings into
+ * one slot. Otherwise it would fall back to the card's standard print and
+ * fill a slot the collector does not have.
+ */
+export function foldLotFinishes(lots: ScopeLot[], slots: readonly ScopeSlot[]): ScopeLot[] {
+  const finishesByCard = new Map<string, string[]>();
+  for (const slot of slots) {
+    if (!slot.finish) continue;
+    const list = finishesByCard.get(slot.cardId);
+    if (list) list.push(slot.finish);
+    else finishesByCard.set(slot.cardId, [slot.finish]);
+  }
+  return lots.map((lot) => {
+    const finish = normalizeFinishKey(lot.finish);
+    const finishes = finish ? finishesByCard.get(lot.cardId) : undefined;
+    if (!finish || !finishes || finishes.includes(finish)) return lot;
+    const print = printOf(finish);
+    const same = finishes.filter((f) => printOf(f) === print);
+    return same.length === 1 ? { ...lot, finish: same[0] } : lot;
+  });
 }

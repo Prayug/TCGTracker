@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { ExternalLink, X } from 'lucide-react';
 import { Basis } from '../../../components/exchange/Price';
 import { formatCurrency } from '../../../utils/cardDisplay';
@@ -39,7 +40,8 @@ function DetailSection({ title, children }: { title: string; children: React.Rea
 /**
  * The listing and the print it was matched to, side by side, with the money
  * and the one-tap verdict. A dialog: Escape closes it and focus returns to
- * where it was.
+ * where it was. It is drawn on the document body, so the page column's
+ * spacing cannot push it down and leave the header usable behind it.
  */
 export function DealDetail({
   deal,
@@ -97,7 +99,7 @@ export function DealDetail({
     };
   }, []);
 
-  return (
+  return createPortal(
     <>
       <div className="fixed inset-0 z-40 bg-black/50" onClick={onClose} aria-hidden />
       <div
@@ -311,6 +313,7 @@ export function DealDetail({
           </DetailSection>
         </div>
       </div>
-    </>
+    </>,
+    document.body
   );
 }

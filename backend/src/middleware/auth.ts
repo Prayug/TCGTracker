@@ -105,6 +105,8 @@ export const authenticate = async (req: AuthRequest, res: Response, next: NextFu
     return res.status(500).json({ error: 'Authentication failed' });
   }
   req.user = { id: claims.id, email: claims.email, username: claims.username };
+  // A signed-in answer is one person's data: never kept by a shared cache or on disk.
+  if (!res.getHeader('Cache-Control')) res.setHeader('Cache-Control', 'private, no-store');
   next();
 };
 

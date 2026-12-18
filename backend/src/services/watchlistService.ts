@@ -80,6 +80,24 @@ const UPSERT_SQL = `INSERT INTO user_watchlists
    client_id = excluded.client_id,
    updated_at = CURRENT_TIMESTAMP`;
 
+/**
+ * Writes on one sqlite3 connection, one at a time. The connection is shared,
+ * so two overlapping syncs (a bulk add sends several) would otherwise run
+ * their BEGIN/DELETE/INSERT/COMMIT statements interleaved: the second BEGIN
+ * fails and its ROLLBACK undoes the first sync's transaction mid-way.
+ */
+const writeQueues = new WeakMap<Database, Promise<unknown>>();
+
+function exclusive<T>(db: Database, work: () => Promise<T>): Promise<T> {
+  const prev = writeQueues.get(db) ?? Promise.resolve();
+  const run = prev.then(work, work);
+  writeQueues.set(
+    db,
+    run.catch(() => undefined)
+  );
+  return run;
+}
+
 export class WatchlistService {
   constructor(private db: Database) {}
 
@@ -135,6 +153,11 @@ export class WatchlistService {
    * can sync independently.
    */
   async syncForUser(userId: number, items: WatchlistSyncItem[]): Promise<WatchlistEntry[]> {
+    await exclusive(this.db, () => this.replaceForUser(userId, items));
+    return this.getForUser(userId);
+  }
+
+  private async replaceForUser(userId: number, items: WatchlistSyncItem[]): Promise<void> {
     const types = [...new Set(items.map((i) => i.listType))];
     await runDb(this.db, 'BEGIN IMMEDIATE');
     try {
@@ -170,10 +193,21 @@ export class WatchlistService {
       await runDb(this.db, 'ROLLBACK');
       throw error;
     }
-    return this.getForUser(userId);
   }
 
   async upsert(userId: number, item: WatchlistSyncItem): Promise<WatchlistEntry> {
+    await exclusive(this.db, () => this.upsertRow(userId, item));
+    const row = await getDbRow<WatchlistEntry>(
+      this.db,
+      `SELECT * FROM user_watchlists
+       WHERE user_id = ? AND card_id = ? AND list_type = ? AND game = ?`,
+      [userId, watchlistRowKey(item), item.listType, item.game || 'pokemon']
+    );
+    if (!row) throw new Error('Failed to upsert watchlist item');
+    return row;
+  }
+
+  private async upsertRow(userId: number, item: WatchlistSyncItem): Promise<void> {
     await runDb(this.db, UPSERT_SQL, [
       userId,
       watchlistRowKey(item),
@@ -186,14 +220,6 @@ export class WatchlistService {
       item.card ? JSON.stringify(item) : null,
       item.id,
     ]);
-    const row = await getDbRow<WatchlistEntry>(
-      this.db,
-      `SELECT * FROM user_watchlists
-       WHERE user_id = ? AND card_id = ? AND list_type = ? AND game = ?`,
-      [userId, watchlistRowKey(item), item.listType, item.game || 'pokemon']
-    );
-    if (!row) throw new Error('Failed to upsert watchlist item');
-    return row;
   }
 
   async remove(
@@ -202,20 +228,24 @@ export class WatchlistService {
     listType: WatchlistKind,
     game = 'pokemon'
   ): Promise<void> {
-    await runDb(
-      this.db,
-      'DELETE FROM user_watchlists WHERE user_id = ? AND card_id = ? AND list_type = ? AND game = ?',
-      [userId, cardId, listType, game]
+    await exclusive(this.db, () =>
+      runDb(
+        this.db,
+        'DELETE FROM user_watchlists WHERE user_id = ? AND card_id = ? AND list_type = ? AND game = ?',
+        [userId, cardId, listType, game]
+      )
     );
   }
 
   async wipeListTypes(userId: number, listTypes: WatchlistKind[]): Promise<void> {
     if (listTypes.length === 0) return;
     const placeholders = listTypes.map(() => '?').join(',');
-    await runDb(
-      this.db,
-      `DELETE FROM user_watchlists WHERE user_id = ? AND list_type IN (${placeholders})`,
-      [userId, ...listTypes]
+    await exclusive(this.db, () =>
+      runDb(
+        this.db,
+        `DELETE FROM user_watchlists WHERE user_id = ? AND list_type IN (${placeholders})`,
+        [userId, ...listTypes]
+      )
     );
   }
 }

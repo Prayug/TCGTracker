@@ -154,6 +154,28 @@ describe('grading routes with a fake vision service', () => {
       expect(r.phoneCapture.ready).toBe(true);
     });
 
+    it('phone link: when photos cannot be stored it is not claimed ready', async () => {
+      // A file where the photo folder should be: no folder can be made, even as root.
+      const blocker = path.join(captureDir, 'not-a-folder');
+      fs.writeFileSync(blocker, '');
+      const saved = captureDir;
+      captureDir = path.join(blocker, 'photos');
+      try {
+        const raw = await request(app).get('/api/grading/readiness');
+        console.log('DEBUG', raw.status, JSON.stringify(raw.body).slice(0, 300));
+        const r = raw.body.data;
+        expect(r.phoneCapture).toMatchObject({
+          ready: false,
+          reason: 'The server cannot store temporary photos right now.',
+        });
+        // Grading from this device does not depend on the phone link.
+        expect(r.capabilities.grade).toEqual({ ready: true, code: 'ok', reason: null });
+      } finally {
+        captureDir = saved;
+        fs.rmSync(blocker, { force: true });
+      }
+    });
+
     it('no address configured', async () => {
       visionUrl = null;
       const r = await readiness();

@@ -110,6 +110,10 @@ function PageStrip({
   const pages = layoutPages(binder);
   const dims = dimsOf(binder);
   const navRef = useRef<HTMLElement>(null);
+  // The strip's one tab stop follows focus while it is inside the strip, and
+  // goes back to the open page once focus leaves.
+  const [roving, setRoving] = useState<number | null>(null);
+  const tabStop = roving ?? Math.min(spread * per, pages.length - 1);
 
   // Keep the open page in view when the strip scrolls sideways (phones),
   // without scrolling the window.
@@ -144,6 +148,9 @@ function PageStrip({
       ref={navRef}
       aria-label="Pages"
       className="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setRoving(null);
+      }}
     >
       <ol className="flex gap-3 sm:flex-wrap">
         {pages.map((page, i) => {
@@ -153,7 +160,8 @@ function PageStrip({
             <li key={i} className="shrink-0">
               <button
                 type="button"
-                tabIndex={i === Math.min(spread * per, pages.length - 1) ? 0 : -1}
+                tabIndex={i === tabStop ? 0 : -1}
+                onFocus={() => setRoving(i)}
                 onClick={() => onSpread(Math.floor(i / per))}
                 onKeyDown={onKey}
                 aria-current={active ? 'page' : undefined}

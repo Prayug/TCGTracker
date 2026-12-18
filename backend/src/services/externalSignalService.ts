@@ -206,3 +206,27 @@ export async function getExternalSignalsForCard(cardId: string): Promise<Externa
     return [];
   }
 }
+
+/**
+ * Stories about one card whose source date falls in a window, expired ones
+ * included: a past price move is read against what was said at the time.
+ * Stories without a source date are returned too, so the caller can count
+ * them as undated instead of guessing when they happened.
+ */
+export async function getExternalSignalsForCardInWindow(
+  cardId: string,
+  fromIsoDay: string,
+  toIsoDay: string
+): Promise<ExternalSignal[]> {
+  const { cardName, setName } = await resolveCardIdentity(cardId);
+  const match = storyMatch({ cardId, cardName, setName });
+  const rows = await dbAll<any>(
+    `SELECT * FROM external_market_signals
+     WHERE ${match.sql}
+       AND (published_at IS NULL OR (substr(published_at, 1, 10) >= ? AND substr(published_at, 1, 10) <= ?))
+     ORDER BY published_at IS NULL, published_at ASC, id ASC
+     LIMIT 50`,
+    [...match.params, fromIsoDay, toIsoDay]
+  );
+  return rows.map(mapRow);
+}

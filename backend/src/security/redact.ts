@@ -16,9 +16,12 @@ const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const JWT = /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}/g;
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
 const DATA_URL = /data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
-/** Public links whose last path segment is the credential. */
+/**
+ * Links whose next path segment is the credential: share links, and a guest's
+ * grading estimate, which its id alone opens.
+ */
 const TOKEN_PATH =
-  /(\/(?:api\/trades\/public|api\/show\/offer|show\/offer|api\/binders\/shared|binders\/shared|trade)\/)[^/?#\s"']+/g;
+  /(\/(?:api\/trades\/public|api\/show\/offer|show\/offer|api\/binders\/shared|binders\/shared|trade|api\/grading\/reports|api\/grading\/operations)\/)[^/?#\s"']+/g;
 const QUERY_SECRET =
   /([?&](?:token|code|key|signature|sig|email|password|access_token|auth)=)[^&#\s"']*/gi;
 /** An absolute path ending in a photo file (capture uploads, grading photos). */

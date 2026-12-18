@@ -3,8 +3,10 @@
  * message or its metadata, no token, link credential, password, email or
  * photo path reaches a transport.
  */
+import express from 'express';
+import request from 'supertest';
 import Transport from 'winston-transport';
-import { logger } from '../../utils/logger';
+import { logger, requestLogger } from '../../utils/logger';
 import { redactText, redactValue } from '../redact';
 
 class Capture extends Transport {
@@ -23,6 +25,7 @@ describe('log redaction', () => {
         `GET /api/trades/public/AbCdEf123456789012345678`,
         `/api/show/offer/${'x'.repeat(43)}?ref=1`,
         '/api/binders/shared/sharetoken1234567890',
+        '/api/grading/reports/11111111-2222-4333-8444-555555555555/reviews',
         'https://app.example.test/verify-email?token=deadbeefcafe&next=/',
         `Authorization: Bearer ${jwtLike}`,
         'mail to collector.a@fixtures.test failed',
@@ -35,6 +38,7 @@ describe('log redaction', () => {
       'AbCdEf123456789012345678',
       'x'.repeat(43),
       'sharetoken1234567890',
+      '11111111-2222-4333-8444-555555555555',
       'deadbeefcafe',
       jwtLike,
       'collector.a@fixtures.test',
@@ -85,5 +89,26 @@ describe('log redaction', () => {
     expect(written).not.toContain('0123456789abcdef0123');
     expect(written).not.toContain('SECRET_TOKEN_VALUE_1234567');
     expect(written).toContain('/api/show/offer/[token]');
+  });
+
+  it('logs a request inside a router by its full path, with the share token replaced', async () => {
+    const app = express();
+    app.use(requestLogger);
+    const router = express.Router();
+    router.get('/public/:token', (_req, res) => {
+      res.json({ ok: true });
+    });
+    app.use('/api/trades', router);
+    const capture = new Capture();
+    logger.add(capture);
+    try {
+      await request(app).get('/api/trades/public/TUGML4D2ietGJ-gRbdUrM-gm').expect(200);
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      logger.remove(capture);
+    }
+    const line = capture.lines.find((entry) => entry.message === 'HTTP Request');
+    expect(line?.url).toBe('/api/trades/public/[token]');
+    expect(JSON.stringify(capture.lines)).not.toContain('TUGML4D2ietGJ-gRbdUrM-gm');
   });
 });

@@ -73,7 +73,7 @@ npx ts-node --transpile-only src/services/publicSnapshot/cli.ts --db <database f
 - **What it never contains:** holdings, lots, accounts, listings, private images, secrets, or per-card prices. There is no recorded permission to republish per-product prices, so those stay in each browser's local cache only. Included: catalog facts (ids, names, sets, numbers, rarity, the publisher's image link) and derived aggregates (cohort counts and medians, with small cohorts withheld).
 - Serving: set `TCG_PUBLIC_SNAPSHOT_DIR=<directory>` on the API to serve the files at `/api/ops/snapshot/<file>` (manifest revalidated every minute, hashed files cached as immutable), or publish the directory on any static host so it outlives the API (**owner**: where to publish).
 - On the seed database: 8 scopes, about 0.5 MB, generated in seconds.
-- **Not built yet:** the browser-side reader that shows a dated stale state from these files.
+- Reading them in the browser: `readLastKnownGood(scope)` in `src/services/lastKnownGood` returns either a dated stale copy (data, source time, generation time, expiry, coverage, age) or `unavailable` with a reason (`not-published`, `unreachable`, `invalid-manifest`, `expired`, `unknown-scope`, `corrupt-scope`, `unverifiable`). It checks the format, version, manifest hash, expiry and each file's SHA-256 before returning anything. It reads from `VITE_LAST_KNOWN_GOOD_URL` when the site is built with one (a static location that outlives the API; **owner**: set it in the Vercel project), otherwise from the API's `/api/ops/snapshot`, which is down whenever the API is. No screen calls it yet; each screen that adopts it shows the copy with its date and a way to retry the live data.
 
 ## 6. Jobs, leases and the ledger
 
@@ -110,9 +110,9 @@ scripts/smoke.sh https://<site> --site            # the live site, read-only (ow
 
 ## 8. Storage and backups
 
-- `node scripts/storage-report.mjs <database> [--dir backups=<path> --dir captures=<path> --dir logs=<path>]` reports bytes per table and index, the write-ahead log, free pages, extra directories and free disk space. Read-only.
+- `node scripts/storage-report.mjs <database> [--dir backups=<path> --dir captures=<path> --dir logs=<path>]` reports bytes per table and index, the write-ahead log, free pages, extra directories and free disk space. `--duplicates` adds the bytes in large text columns that repeat an identical value in another row (repeated JSON, repeated `data:` images). Read-only.
 - On the seed (32 MB), price history and canonical price history with their indexes take about three quarters of the file. No profile of the real database was taken here (**owner** data).
-- No cleanup ships. Raw price history, lots and forecast decisions are kept; reclaiming space should come from compression, archives and deduplication, each measured with a dry run first.
+- No cleanup ships. Raw price history, lots and forecast decisions are kept; reclaiming space should come from compression, archives and deduplication, each measured with a dry run first. `estimateRetention()` in `backend/src/services/retentionService.ts` is that dry run for the existing policies: it counts what an opted-in prune would delete (prediction runs beyond the newest N, price history beyond the 400-day floor) and deletes nothing.
 - `scripts/restore-check.sh <database> [<work dir>]` is the backup and restore test: it checks free space, takes a consistent copy with `VACUUM INTO` from a read-only connection (unlike copying the file, this includes what is still in the write-ahead log), writes its SHA-256, restores it into a scratch directory, verifies the checksum, runs `PRAGMA integrity_check` and compares every table's row count and the applied migrations. On the seed: 73 tables, 128,273 rows, passed in about a second.
 - Never copy only the `.db` file of a running database: committed rows can still be in the `-wal` file.
 

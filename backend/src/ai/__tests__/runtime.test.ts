@@ -8,6 +8,7 @@ import { aiMigrations } from '../../db/migrationModules/ai';
 import { CircuitBreaker, RateBudget } from '../budget';
 import { MemoryAiCache, SqliteAiCache } from '../cache';
 import { OutboundBlockedError } from '../privacy';
+import { createGroqProvider } from '../provider';
 import { AiTaskSpec, createAiRuntime, NoCheckableCopyError, runAiTask } from '../runner';
 import { createFakeProvider, FakeStep } from '../testing/fakeProvider';
 import type { AiResult, EvidenceItem } from '../types';
@@ -381,5 +382,51 @@ describe('the stored cache', () => {
     expect(count).toBe(SqliteAiCache.PRUNE_EVERY - 1);
     expect(await cache.get('short-lived')).toBeNull();
     await new Promise<void>((resolve) => db.close(() => resolve()));
+  });
+});
+
+describe('the Groq adapter, with a stubbed fetch', () => {
+  it('asks for one JSON object, sends the key only as a header, and keeps no error body', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const ok = createGroqProvider('test-key', {
+      fetchImpl: async (url, init) => {
+        calls.push({ url, init });
+        return new Response(JSON.stringify({ choices: [{ message: { content: '{"a":1}' } }] }), {
+          status: 200,
+        });
+      },
+    });
+    const controller = new AbortController();
+    const text = await ok.complete(
+      { system: 'sys', user: 'usr', maxTokens: 10, temperature: 0.2 },
+      controller.signal
+    );
+    expect(text).toBe('{"a":1}');
+    const body = JSON.parse(String(calls[0].init.body)) as Record<string, unknown>;
+    expect(body).toMatchObject({ response_format: { type: 'json_object' }, max_tokens: 10 });
+    expect(String(calls[0].init.body)).not.toContain('test-key');
+    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe('Bearer test-key');
+    expect(calls[0].init.signal).toBe(controller.signal);
+
+    const failing = createGroqProvider('test-key', {
+      fetchImpl: async () => new Response('echo of the prompt: usr', { status: 500 }),
+    });
+    await expect(
+      failing.complete(
+        { system: 's', user: 'usr', maxTokens: 10, temperature: 0 },
+        controller.signal
+      )
+    ).rejects.toThrow(/^Groq API error 500$/);
+
+    const odd = createGroqProvider('k', {
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: 7 } }] })),
+    });
+    expect(
+      await odd.complete(
+        { system: 's', user: 'u', maxTokens: 1, temperature: 0 },
+        controller.signal
+      )
+    ).toBe('');
   });
 });

@@ -20,7 +20,8 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../services/dealsApi', () => api);
-vi.mock('../../../contexts/GameContext', () => ({ useGame: () => ({ game: 'pokemon' }) }));
+const current = vi.hoisted(() => ({ game: 'pokemon' as 'pokemon' | 'onepiece' }));
+vi.mock('../../../contexts/GameContext', () => ({ useGame: () => ({ game: current.game }) }));
 vi.mock('../../../hooks/useAuth', () => ({
   useAuth: () => ({ isAuthenticated: true, openAuthModal: vi.fn() }),
 }));
@@ -98,12 +99,12 @@ const umbreon = {
 const feed = (deals: Deal[]): DealsResult =>
   ({ deals, review: [], summary: {}, meta }) as unknown as DealsResult;
 
-const mount = () =>
-  render(
-    <MemoryRouter initialEntries={['/deals']}>
-      <DealsPage />
-    </MemoryRouter>
-  );
+const page = () => (
+  <MemoryRouter initialEntries={['/deals']}>
+    <DealsPage />
+  </MemoryRouter>
+);
+const mount = () => render(page());
 
 beforeEach(() => {
   api.fetchDeals.mockResolvedValue(feed([umbreon]));
@@ -113,6 +114,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
+  current.game = 'pokemon';
 });
 
 describe('DealsPage', () => {
@@ -122,6 +124,29 @@ describe('DealsPage', () => {
     expect(screen.getByRole('article', { name: 'Umbreon VMAX, deal' })).toBeInTheDocument();
     expect(api.fetchDeals).toHaveBeenCalledTimes(1);
     expect(api.fetchDeals.mock.calls[0][0]).toMatchObject({ game: 'pokemon', refresh: false });
+  });
+
+  it('closes an open detail when the game changes, so no verdict goes out under the other game', async () => {
+    api.fetchDeals.mockImplementation(async ({ game }: { game: string }) =>
+      feed(game === 'onepiece' ? [] : [umbreon])
+    );
+    const view = mount();
+    await screen.findByRole('article', { name: 'Umbreon VMAX, deal' });
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Umbreon VMAX' });
+    // Drawn on the body, so the page column's spacing cannot leave the header usable behind it.
+    expect(dialog.parentElement).toBe(document.body);
+
+    current.game = 'onepiece';
+    view.rerender(page());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await screen.findByText(/One Piece on eBay/)).toBeInTheDocument();
+
+    current.game = 'pokemon';
+    view.rerender(page());
+    await screen.findByRole('article', { name: 'Umbreon VMAX, deal' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.sendMatchFeedback).not.toHaveBeenCalled();
   });
 
   it('says on the page when a save did not go through', async () => {

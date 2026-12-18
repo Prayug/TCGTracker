@@ -55,6 +55,14 @@ describe('Modal focus return', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('moves focus into the dialog when it opens', async () => {
+    const user = userEvent.setup();
+    render(<Harness removeOpener={false} />);
+    await user.click(screen.getByRole('button', { name: 'Remove lot' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Remove this lot?' });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+  });
+
   it('never picks a detached element or the body', () => {
     const detached = document.createElement('button');
     expect(returnFocusTarget(detached)).toBeNull();

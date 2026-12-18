@@ -99,6 +99,26 @@ describe('planner prompt reader', () => {
     });
   });
 
+  it('bans a character named in full, however the name is spaced, and never features it', () => {
+    for (const prompt of [
+      'one piece page, no Monkey D. Luffy, under $40',
+      'one piece page without Monkey D Luffy',
+      'one piece page, no monkey.d.luffy',
+      'one piece page except Luffy',
+    ]) {
+      const out = parsePrompt(prompt, VOCAB);
+      expect(out.constraints.bans).toEqual(['Monkey.D.Luffy']);
+      expect(out.constraints.characters).toEqual([]);
+    }
+    const hancock = parsePrompt('one piece, no Boa Hancock, Luffy only', VOCAB);
+    expect(hancock.constraints.bans).toEqual(['Boa Hancock']);
+    expect(hancock.constraints.characters).toEqual(['Monkey.D.Luffy']);
+    // A name spaced differently still features the character.
+    const featured = parsePrompt('one piece page of Monkey D. Luffy', VOCAB);
+    expect(featured.constraints.characters).toEqual(['Monkey.D.Luffy']);
+    expect(featured.constraints.bans).toEqual([]);
+  });
+
   it('reports words it could not use instead of guessing', () => {
     const out = parsePrompt('sparkly umbreon page with vibes from 2003', VOCAB);
     expect(out.constraints.characters).toEqual(['Umbreon']);

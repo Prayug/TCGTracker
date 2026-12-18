@@ -20,7 +20,7 @@ import {
   type SetScope,
   type SlotRole,
 } from '../features/sets/scope/setScope';
-import { lotsFromVault } from '../features/sets/scope/holdings';
+import { foldLotFinishes, lotsFromVault } from '../features/sets/scope/holdings';
 import { vaultService } from './vaultService';
 
 const BACKEND_BASE_URL = env.apiUrl;
@@ -128,7 +128,10 @@ export function summarizeSetCards(
   scope: SetScope = NUMBERED_SCOPE
 ): SetSummary {
   const slots = slotsFromCatalogCards(cards);
-  const lots = lotsFromVault(vaultService.getVaultCards('pokemon'), cards, set);
+  const lots = foldLotFinishes(
+    lotsFromVault(vaultService.getVaultCards('pokemon'), cards, set),
+    slots
+  );
   const inScope = summarizeScope(slots, lots, scope);
   const numbered =
     scope.kind === 'numbered' ? inScope : summarizeScope(slots, lots, NUMBERED_SCOPE);

@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { MoneyField } from '../../../components/exchange/Fields';
 import { parseMoney } from '../../../components/exchange/rangeMath';
 import { useAuth } from '../../../hooks/useAuth';
+import { useGame } from '../../../contexts/GameContext';
 import { usePlannerSession } from '../planner/session';
 import { plannerApi } from '../planner/api';
 import { formatCents, formatDay } from '../planner/subtotals';
@@ -92,6 +93,10 @@ export const BinderPlanner: React.FC<BinderPlannerProps> = ({
 }) => {
   const session = usePlannerSession();
   const { user } = useAuth();
+  const { game: appGame } = useGame();
+  const { setGame: setSessionGame } = session;
+  const untouched = useRef(true);
+  untouched.current = !session.plan && !session.prompt;
   // Wide screens show the settings at once; on a phone they fold under one line so the
   // page stays close. Held here so the fold stays as the person left it across re-plans.
   const [settingsOpen, setSettingsOpen] = useState(
@@ -101,6 +106,12 @@ export const BinderPlanner: React.FC<BinderPlannerProps> = ({
   useEffect(() => {
     void fetchConstraints();
   }, [fetchConstraints]);
+
+  // A fresh planner starts in the game the app is showing; once a page is
+  // described or planned, the person's own choice stands.
+  useEffect(() => {
+    if (untouched.current) setSessionGame(appGame);
+  }, [appGame, setSessionGame]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();

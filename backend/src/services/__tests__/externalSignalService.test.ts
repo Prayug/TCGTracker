@@ -9,6 +9,8 @@ let db: sqlite3.Database;
 jest.mock('../../db/database', () => ({ getDb: () => db }));
 
 import { aiMigrations } from '../../db/migrationModules/ai';
+import { createAiRuntime } from '../../ai/runner';
+import { explainCardMove, moveEventsFromSignals } from '../aiExplanationService';
 import { getExternalSignalsForCard, searchExternalSignals } from '../externalSignalService';
 
 const run = (sql: string, params: unknown[] = []): Promise<void> =>
@@ -151,5 +153,113 @@ describe('which stories reach a card', () => {
       negativeSources: 1,
       repetition: false,
     });
+  });
+});
+
+describe('why did this card move, read against the stories on file', () => {
+  const dated = (row: {
+    title: string;
+    entityType: string;
+    entityKey: string;
+    cardId?: string | null;
+    cardName?: string | null;
+    publishedAt: string;
+    expiresAt: string;
+    sentiment: number;
+    positive: number;
+    negative: number;
+  }) =>
+    run(
+      `INSERT INTO external_market_signals
+         (card_id, source_url, source_type, title, summary, sentiment_score, relevance_score,
+          risk_type, card_name, set_name, expires_at, entity_type, entity_key, published_at,
+          source_count, independent_source_count, positive_sources, negative_sources, repetition_flag)
+       VALUES (?, 'https://news.example/b', 'news', ?, '', ?, 50, 'tournament_meta', ?, NULL, ?, ?, ?, ?, 1, 1, ?, ?, 0)`,
+      [
+        row.cardId ?? null,
+        row.title,
+        row.sentiment,
+        row.cardName ?? null,
+        row.expiresAt,
+        row.entityType,
+        row.entityKey,
+        row.publishedAt,
+        row.positive,
+        row.negative,
+      ]
+    );
+
+  it('expired stories dated in the window count; other prints and undated stories do not', async () => {
+    await dated({
+      title: 'Umbreon decks win a regional',
+      entityType: 'character',
+      entityKey: 'character:umbreon',
+      cardName: 'Umbreon',
+      publishedAt: '2026-02-15T10:00:00Z',
+      expiresAt: '2026-02-28T00:00:00Z',
+      sentiment: 60,
+      positive: 1,
+      negative: 0,
+    });
+    await dated({
+      title: 'Copies of the 95 flood the market',
+      entityType: 'card',
+      entityKey: 'card:swsh7-95',
+      cardId: 'swsh7-95',
+      cardName: 'Umbreon VMAX',
+      publishedAt: '2026-02-20T10:00:00Z',
+      expiresAt: LIVE,
+      sentiment: -50,
+      positive: 0,
+      negative: 1,
+    });
+    const result = await explainCardMove(
+      {
+        cardId: 'swsh7-95',
+        cardName: 'Umbreon VMAX',
+        setName: 'Evolving Skies',
+        from: { date: '2026-02-01', cents: 30_000 },
+        to: { date: '2026-03-01', cents: 33_000 },
+      },
+      createAiRuntime({ clock: () => Date.parse('2026-03-02T00:00:00Z') })
+    );
+    expect(result.verdict).toBe('contemporaneous_only');
+    expect(result.contemporaneous.map((item) => item.title)).toEqual([
+      'Tournament item',
+      'Tournament item',
+    ]);
+    // The 215's record sale is another print; three stories on file give no source date.
+    expect(result.undatedEvents).toBe(3);
+    expect(result.outsideWindowEvents).toBe(0);
+    expect(result.text).toContain(
+      '2 dated outside items sit inside the window; they share the timing and are not shown to have moved the price.'
+    );
+    expect(result.notes).toEqual([
+      'No measured driver was found, so the cause is not known.',
+      'The outside items lean in different directions.',
+    ]);
+  });
+
+  it('repeated chatter has no lean, disagreeing sources are mixed, and storage time is not a date', () => {
+    const base = {
+      sourceUrl: 'https://news.example/c',
+      sourceType: 'social',
+      title: 'Moonbreon to the moon',
+      summary: '',
+      relevance: 50,
+      type: 'character_hype',
+      createdAt: '2026-02-10 08:00:00',
+    };
+    expect(
+      moveEventsFromSignals([
+        { ...base, sentiment: 90, repetition: true, publishedAt: null },
+        { ...base, sentiment: 10, positiveSources: 2, negativeSources: 1, publishedAt: null },
+        { ...base, sentiment: -35, publishedAt: '2026-02-11T00:00:00Z' },
+      ])
+    ).toEqual([
+      expect.objectContaining({ stance: 'neutral', occurredAt: null, label: 'Community item' }),
+      expect.objectContaining({ stance: 'mixed', occurredAt: null }),
+      expect.objectContaining({ stance: 'negative', occurredAt: '2026-02-11T00:00:00Z' }),
+    ]);
   });
 });

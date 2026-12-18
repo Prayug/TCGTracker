@@ -4,7 +4,11 @@ import { allDbRows, runDb } from '../../utils/dbAsync';
 let db: sqlite3.Database;
 jest.mock('../../db/database', () => ({ getDb: () => db }));
 
-import { MIN_PRICE_HISTORY_DAYS, runRetentionPolicies } from '../../services/retentionService';
+import {
+  estimateRetention,
+  MIN_PRICE_HISTORY_DAYS,
+  runRetentionPolicies,
+} from '../../services/retentionService';
 
 const count = async (table: string): Promise<number> =>
   (await allDbRows<{ n: number }>(db, `SELECT COUNT(*) AS n FROM ${table}`))[0].n;
@@ -64,6 +68,27 @@ describe('retention policies', () => {
     expect(oldest >= day(MIN_PRICE_HISTORY_DAYS)).toBe(true);
     expect(await count('price_history')).toBe(9);
     expect(result.priceHistoryPruned).toBe(3);
+  });
+
+  it('estimates what each prune would delete without deleting anything', async () => {
+    const estimate = await estimateRetention({ keepPredictionRuns: 30, keepPriceHistoryDays: 10 });
+    expect(estimate).toEqual({
+      predictionRunsBeyondKeep: 10,
+      dataQualityRowsBeyondKeep: 0,
+      priceHistoryRowsBeyondFloor: 3,
+      priceHistoryCutoff: day(MIN_PRICE_HISTORY_DAYS),
+    });
+    expect(await count('prediction_runs')).toBe(40);
+    expect(await count('price_history')).toBe(12);
+    // The estimate and the opted-in prune agree.
+    const result = await runRetentionPolicies({
+      prunePredictionRuns: true,
+      keepPredictionRuns: 30,
+      prunePriceHistory: true,
+      keepPriceHistoryDays: 10,
+    });
+    expect(result.deletedPredictionRuns).toBe(estimate.predictionRunsBeyondKeep);
+    expect(result.priceHistoryPruned).toBe(estimate.priceHistoryRowsBeyondFloor);
   });
 
   it('prunes old prediction runs only on an explicit opt-in', async () => {
