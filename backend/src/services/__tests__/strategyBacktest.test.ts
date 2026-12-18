@@ -149,8 +149,10 @@ describe('label policy in the strategy backtest', () => {
       [dates[4], dates[8]],
       [dates[7], dates[11]],
     ]);
-    // Every scored round trip is a true 28 day hold: 1.01^4 before costs.
-    expect(res.universeMeanNet).toBeCloseTo(netReturn(100, 100 * 1.01 ** 4, raw), 6);
+    // Every scored round trip is a true 28 day hold: 1.01^4 before costs. The
+    // flat fees weigh a little less as the price level rises, so average by week.
+    const held = [0, 3, 4, 7].map((w) => netReturn(100 * 1.01 ** w, 100 * 1.01 ** (w + 4), raw));
+    expect(res.universeMeanNet).toBeCloseTo(held.reduce((x, y) => x + y, 0) / held.length, 9);
     expect(res.labelCoverage.missingExit).toBe(6 * 2);
     expect(res.labelPolicyVersion).toBe('forecast-label/1');
   });
@@ -212,7 +214,13 @@ describe('label policy in the strategy backtest', () => {
       const d = new Date(Date.UTC(2026, 0, 1 + i));
       return d.toISOString().slice(0, 10);
     });
-    const steady = { cardId: 'steady', points: [{ date: days[0], price: 100 }, { date: days[30], price: 104 }] };
+    const steady = {
+      cardId: 'steady',
+      points: [
+        { date: days[0], price: 100 },
+        { date: days[30], price: 104 },
+      ],
+    };
     // 100 → 200 (held) → 100 (held): two opposite confirmed moves inside 30 days.
     const flip = {
       cardId: 'flip',
@@ -221,7 +229,9 @@ describe('label policy in the strategy backtest', () => {
     const weekly = [days[0], days[7], days[14], days[28], days[35], days[56]];
     const { series, lowConfidenceSeries } = buildSlabSeries([steady, flip], weekly);
 
-    expect(series[0].prices).toEqual([100, 100, 100, 100, 104, 104]);
+    // The cleaner reports the median of the prints it has accepted, so the
+    // second print reads as the geometric midpoint of 100 and 104.
+    expect(series[0].prices).toEqual([100, 100, 100, 100, 101.98, 101.98]);
     expect(series[0].observedOn).toEqual([days[0], days[0], days[0], days[0], days[30], days[30]]);
     expect(series[0].ineligibleFrom).toBeNull();
 

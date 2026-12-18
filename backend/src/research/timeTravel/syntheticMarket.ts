@@ -175,7 +175,15 @@ export async function addRawCard(card: SyntheticRawCard): Promise<string> {
   await dbRun(
     `INSERT INTO card_mappings (cardId, cardName, setId, setName, cardNumber, rarity, uniqueIdentifier)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [card.cardId, card.cardName, setId, setName, card.cardNumber ?? '1/100', card.rarity ?? 'Rare Holo', uid]
+    [
+      card.cardId,
+      card.cardName,
+      setId,
+      setName,
+      card.cardNumber ?? '1/100',
+      card.rarity ?? 'Rare Holo',
+      uid,
+    ]
   );
   await dbRun(
     `INSERT OR IGNORE INTO catalog_cards (cardId, cardName, setId, setName, setReleaseDate, cardNumber, rarity)
@@ -244,7 +252,14 @@ export async function addSlabQuotes(
       `INSERT OR REPLACE INTO graded_price_history
          (cardId, variantKey, date, grader, grade, price, soldListings, verified, source)
        VALUES (?, ?, ?, 'psa', '10', ?, ?, ?, 'pricecharting')`,
-      [cardId, variantKey, date, price, options.soldListings ?? 10, options.verified === false ? 0 : 1]
+      [
+        cardId,
+        variantKey,
+        date,
+        price,
+        options.soldListings ?? 10,
+        options.verified === false ? 0 : 1,
+      ]
     );
   }
 }

@@ -1,4 +1,9 @@
-import { annotateDailyRows, rowEvidenceKey, type CompletedRun, type DailyRow } from '../carryForward';
+import {
+  annotateDailyRows,
+  rowEvidenceKey,
+  type CompletedRun,
+  type DailyRow,
+} from '../carryForward';
 
 const UID = 'tst1|215|emberfoxvmax|holofoil';
 

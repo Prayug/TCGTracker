@@ -8,8 +8,9 @@ import type {
   MoneyFlowWindowDays,
 } from '@tcgtracker/shared';
 import { MONEY_FLOW_PSA10_MIN_PRICE, MONEY_FLOW_RAW_MIN_PRICE } from '@tcgtracker/shared';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useCardModal } from '../../../contexts/CardModalContext';
+import { useGame } from '../../../contexts/GameContext';
 import { EraHeatmap, MarketTreemap, MoversGallery, PulseStage } from './MarketPulse';
 import { CardArt } from '../../../components/exchange/CardArt';
 import { Delta, Price, Unavailable } from '../../../components/exchange/Price';
@@ -37,7 +38,13 @@ export function MoneyFlowPage() {
   const [params, setParams] = useSearchParams();
   const days = (WINDOWS.find((w) => String(w) === params.get('days')) ?? 7) as MoneyFlowWindowDays;
   const [filter, setFilter] = useState<SegmentFilter | null>(null);
-  const { data, loading, refreshing, error } = useMoneyFlow(days);
+  const { game } = useGame();
+  const { data, loading, refreshing, error, computing, unsupported, market, retry } = useMoneyFlow(
+    days,
+    game
+  );
+  // A newer snapshot exists than the overview on screen was built from.
+  const lagging = Boolean(data) && (market?.status === 'stale' || Boolean(error));
 
   const setDays = (d: MoneyFlowWindowDays) => {
     setFilter(null);
@@ -59,9 +66,53 @@ export function MoneyFlowPage() {
     );
   };
 
+  const windowControl = (
+    <div className="segmented" role="radiogroup" aria-label="Window">
+      {WINDOWS.map((w) => (
+        <button
+          key={w}
+          type="button"
+          role="radio"
+          aria-checked={days === w}
+          onClick={() => setDays(w)}
+        >
+          {w} days
+        </button>
+      ))}
+    </div>
+  );
+  const keepExploring = (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
+      {unsupported ? null : (
+        <button type="button" className="text-accent hover:underline" onClick={retry}>
+          Try again
+        </button>
+      )}
+      <Link to="/sets" className="text-accent hover:underline">
+        Browse recent sets
+      </Link>
+      <Link to="/" className="text-accent hover:underline">
+        Search for a card
+      </Link>
+    </div>
+  );
+
   return (
     <div className="space-y-10">
-      {loading && !data ? (
+      {unsupported ? (
+        <Unavailable title="The market overview covers Pokémon only" action={keepExploring}>
+          Its segments are Pokémon eras and finishes, so there is no overview for this game yet.
+          Movers for this game are on the home page.
+        </Unavailable>
+      ) : computing && !data ? (
+        <div className="space-y-4" aria-busy="true">
+          {windowControl}
+          <Unavailable title={`Building the ${days}-day overview`} action={keepExploring}>
+            The price service is summarising the latest snapshot. This page fills in by itself when
+            it is ready; nothing here means the market was flat.
+          </Unavailable>
+        </div>
+      ) : loading && !data ? (
         <div className="space-y-6" aria-busy="true">
           <div className="skeleton h-8 w-2/3 rounded" />
           <div className="skeleton h-14 rounded" />
@@ -71,34 +122,40 @@ export function MoneyFlowPage() {
           </div>
         </div>
       ) : !data ? (
-        <Unavailable title="Market data did not load">
-          {error ?? 'The price service returned nothing for this window.'} Try another window or
-          check back after the next daily snapshot.
-        </Unavailable>
+        <div className="space-y-4">
+          {windowControl}
+          <Unavailable title="Market data did not load" action={keepExploring}>
+            {error ?? 'The price service returned nothing for this window.'} This is a loading
+            problem, not a flat market.
+          </Unavailable>
+        </div>
       ) : (
-        <Overview
-          data={data}
-          days={days}
-          refreshing={refreshing}
-          windowControl={
-            <div className="segmented" role="radiogroup" aria-label="Window">
-              {WINDOWS.map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  role="radio"
-                  aria-checked={days === w}
-                  onClick={() => setDays(w)}
-                >
-                  {w} days
-                </button>
-              ))}
-            </div>
-          }
-          filter={filter}
-          onPick={pick}
-          onClear={() => setFilter(null)}
-        />
+        <>
+          {lagging ? (
+            <Unavailable
+              compact
+              title={
+                error
+                  ? `Showing the overview from ${formatDate(data.date || data.headline.asOfDate)}`
+                  : 'Newer prices have not fully arrived'
+              }
+              action={error ? keepExploring : undefined}
+            >
+              {error
+                ? `${error} The figures below are the last complete overview.`
+                : `The latest complete snapshot is ${formatDate(data.date || data.headline.asOfDate)}; later days are still loading or repeat earlier prices.`}
+            </Unavailable>
+          ) : null}
+          <Overview
+            data={data}
+            days={days}
+            refreshing={refreshing}
+            windowControl={windowControl}
+            filter={filter}
+            onPick={pick}
+            onClear={() => setFilter(null)}
+          />
+        </>
       )}
     </div>
   );

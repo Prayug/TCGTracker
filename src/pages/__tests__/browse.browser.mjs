@@ -3,11 +3,15 @@
  * Real-browser check of the catalog filters, run by hand against a local dev
  * server (it is not part of the vitest suite, which has no layout engine):
  *
- *   node src/pages/__tests__/browse.browser.mjs [base-url] [--shots dir]
+ *   node src/pages/__tests__/browse.browser.mjs [base-url] [--shots dir] [--query words]
  *
  * Covers what jsdom cannot: real focus order and the drawer's focus trap,
- * 44px touch targets, scroll restoration after Back and reload. Exits 1 on
- * the first failed expectation, after printing every result.
+ * 44px touch targets, scroll restoration after Back and reload. Exits 1 if
+ * any expectation failed, after printing every result.
+ *
+ * --query is a search with more than 120 matches in the database behind the
+ * server (default "pikachu"; a small fixture catalog needs a set name instead).
+ * PW_CHROMIUM_PATH points at a preinstalled Chromium when the pinned build is absent.
  */
 import { chromium } from '@playwright/test';
 import fs from 'node:fs';
@@ -15,8 +19,11 @@ import path from 'node:path';
 
 const args = process.argv.slice(2);
 const base = (args.find((a) => a.startsWith('http')) ?? 'http://127.0.0.1:5183').replace(/\/$/, '');
-const shotsAt = args.indexOf('--shots');
-const shots = shotsAt >= 0 ? args[shotsAt + 1] : null;
+const option = (name) => {
+  const at = args.indexOf(name);
+  return at >= 0 ? (args[at + 1] ?? null) : null;
+};
+const shots = option('--shots');
 if (!['127.0.0.1', 'localhost'].includes(new URL(base).hostname)) {
   console.error(`Refusing non-local URL: ${base}`);
   process.exit(2);
@@ -38,8 +45,13 @@ async function section(name, run) {
   }
 }
 
-const QUERY = 'pikachu';
-const browser = await chromium.launch();
+const QUERY = (option('--query') ?? 'pikachu').trim();
+/** The results heading for the search, e.g. `1,204 Pokémon cards match “pikachu”`. */
+const matchesQuery = (prefix = '') =>
+  new RegExp(`${prefix}cards match “${QUERY.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}”`);
+const browser = await chromium.launch(
+  process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}
+);
 
 async function open({ width, height, theme = 'light', game = 'pokemon' }) {
   const context = await browser.newContext({
@@ -172,7 +184,7 @@ await section('wide screen', async () => {
   const filteredLine = await page.getByText(/cards? match these filters/).textContent();
   check(
     'a price filter before any search lists the catalog',
-    /^[\d,]+ Pokémon cards match/.test(filteredLine ?? ''),
+    /^[\d,]+( of [\d,]+)? Pokémon cards match/.test(filteredLine ?? ''),
     filteredLine ?? ''
   );
   check(
@@ -192,12 +204,12 @@ await section('wide screen', async () => {
   await page.goto(`${base}/browse`);
   await page.getByLabel('Search the catalog').click();
   await page.keyboard.type(QUERY, { delay: 40 });
-  await page.getByText(/cards match “pikachu”/).waitFor();
+  await page.getByText(matchesQuery()).waitFor();
   check(
     'the search box keeps focus when results replace the landing page',
     await page.evaluate(() => document.activeElement?.id === 'catalog-q')
   );
-  const line = (await page.getByText(/cards match “pikachu”/).textContent()) ?? '';
+  const line = (await page.getByText(matchesQuery()).textContent()) ?? '';
   const total = Number((line.match(/^([\d,]+)/)?.[1] ?? '0').replace(/,/g, ''));
   check('the total covers every match, not one page', total > 60, line);
 
@@ -225,7 +237,7 @@ await section('wide screen', async () => {
   await shot(page, 'flow-search-results');
 
   // Visit a card and come back: same rows, same scroll, focus on the tile.
-  await page.goto(`${base}/browse?q=${QUERY}&view=list`);
+  await page.goto(`${base}/browse?q=${encodeURIComponent(QUERY)}&view=list`);
   await page.getByText(/^Showing 60 of/).waitFor();
   await page.mouse.wheel(0, 20000);
   await page.getByText(/^Showing 120 of/).waitFor();
@@ -314,12 +326,18 @@ await section('phone', async () => {
 
   await landingFilters(page).tap();
   await drawer(page).getByRole('group', { name: 'Set' }).waitFor();
-  await drawer(page).getByText('$150 and up').tap();
   const footerCount = drawer(page).locator('[aria-live="polite"]');
-  await footerCount.getByText(/^[\d,]+ cards?$/).waitFor();
-  const footerText = (await footerCount.textContent()) ?? '';
+  const wholeCatalog = ((await footerCount.textContent()) ?? '').trim();
+  await drawer(page).getByText('$150 and up').tap();
+  // "Done" becomes "Show results" once the filter is in the address; the count follows it.
   await drawer(page).getByRole('button', { name: 'Show results' }).waitFor();
-  check('the drawer footer counts matches live', /^[\d,]+ cards?$/.test(footerText), footerText);
+  await footerCount.getByText(/^[\d,]+ cards?$/).waitFor();
+  const footerText = ((await footerCount.textContent()) ?? '').trim();
+  check(
+    'the drawer footer counts matches live',
+    /^[\d,]+ cards?$/.test(footerText) && footerText !== wholeCatalog,
+    `${wholeCatalog} -> ${footerText}`
+  );
   await drawer(page).getByRole('button', { name: 'Show results' }).tap();
   await drawer(page).waitFor({ state: 'detached' });
   check('closing keeps the chosen filter', new URL(page.url()).search === '?price=150-plus');
@@ -366,6 +384,8 @@ if (shots) {
           .click();
         await wide.page.getByText(/^Showing [\d,]+ of [\d,]+$/).waitFor();
         await wide.page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+        // Card art fades in after it loads.
+        await wide.page.waitForTimeout(900);
         await shot(wide.page, `${game}-${theme}-filtered`);
         await wide.context.close();
 

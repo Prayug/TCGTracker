@@ -17,6 +17,10 @@ interface PriceHistoryPoint {
   volume?: number;
   source: string;
   message?: string;
+  /** From /api/prices/history: the row restates an earlier figure. */
+  carriedForward?: boolean | null;
+  /** From /api/prices/history: the day the figure was actually read. */
+  observedDay?: string | null;
 }
 
 interface CardPriceHistoryResponse {
@@ -353,8 +357,17 @@ export class PriceHistoryApi {
   static formatPriceHistory(
     priceHistory: PriceHistoryPoint[],
     preferredVariant?: string
-  ): Array<{ date: string; price: number; source?: string }> {
-    const byDate = new Map<string, { price: number; score: number; source?: string }>();
+  ): Array<{
+    date: string;
+    price: number;
+    source?: string;
+    carriedForward?: boolean;
+    observedDay?: string;
+  }> {
+    const byDate = new Map<
+      string,
+      { price: number; score: number; source?: string; observedDay?: string }
+    >();
 
     priceHistory
       .filter((point) => resolveHistoryPointPrice(point) > 0)
@@ -373,6 +386,10 @@ export class PriceHistoryApi {
             price: normalizedPrice,
             score,
             source: point.source,
+            observedDay:
+              point.carriedForward && point.observedDay
+                ? point.observedDay.slice(0, 10)
+                : undefined,
           });
         }
       });
@@ -381,7 +398,15 @@ export class PriceHistoryApi {
       .map(([date, { price, source }]) => ({ date, price, source }))
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
-    return repairStalePlateauCliffs(deduped);
+    // A restated row keeps the day its figure was really read, so a headline
+    // or chart never dates a copy as a fresh observation. The mark is dropped
+    // where the plateau repair changed the row's price.
+    return repairStalePlateauCliffs(deduped).map((point) => {
+      const original = byDate.get(point.date);
+      return original?.observedDay && Math.abs(original.price - point.price) < 0.005
+        ? { ...point, carriedForward: true, observedDay: original.observedDay }
+        : point;
+    });
   }
 
   /**

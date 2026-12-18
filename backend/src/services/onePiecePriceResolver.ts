@@ -62,7 +62,11 @@ export function pickOnePieceFeed(
   const tcg = priced(tcgMarketPrice) ? tcgMarketPrice : null;
   const optcg = priced(optcgMarketPrice) ? optcgMarketPrice : null;
   if (tcg == null) {
-    return { priceSource: 'optcg', reason: optcg == null ? 'no_price' : 'only_feed', alternate: null };
+    return {
+      priceSource: 'optcg',
+      reason: optcg == null ? 'no_price' : 'only_feed',
+      alternate: null,
+    };
   }
   if (optcg == null) return { priceSource: 'tcgplayer', reason: 'only_feed', alternate: null };
   if (optcgStale) {

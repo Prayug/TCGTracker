@@ -83,7 +83,12 @@ function watch(page: Page, health: Health, origin: string): void {
     const detail = request.failure()?.errorText ?? '';
     // A request the page itself cancelled (navigation, AbortController) is not a failure.
     if (/abort|cancel/i.test(detail)) return;
-    health.apiFailures.push({ method: request.method(), path: url.pathname, status: 'failed', detail });
+    health.apiFailures.push({
+      method: request.method(),
+      path: url.pathname,
+      status: 'failed',
+      detail,
+    });
   });
 }
 
@@ -110,7 +115,11 @@ async function isolate(context: BrowserContext, health: Health): Promise<void> {
 }
 
 /** Apply the suite's isolation and health recording to a browser context. */
-export async function attach(context: BrowserContext, health: Health, origin: string): Promise<void> {
+export async function attach(
+  context: BrowserContext,
+  health: Health,
+  origin: string
+): Promise<void> {
   await isolate(context, health);
   for (const page of context.pages()) watch(page, health, origin);
   context.on('page', (page) => watch(page, health, origin));

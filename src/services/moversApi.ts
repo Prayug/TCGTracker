@@ -370,24 +370,83 @@ export function storedGame(): MoverGame {
   }
 }
 
-const emptyResponse = (days: number): TopMoversResponse => ({
-  date: null,
-  days,
-  gainers: [],
-  losers: [],
-});
+/** How long the older call shape waits for a ranking that is still being built. */
+const LEGACY_COMPUTING_LIMIT_MS = 60_000;
+
+/** Why the older call shape has no ranking to hand back. */
+export type MoversUnavailableReason =
+  | MoversFailureKind
+  | 'computing'
+  | 'no_data'
+  | 'no_baseline'
+  | 'unsupported';
+
+/** There is no ranking to show, which is not the same as a market where nothing moved. */
+export class MoversUnavailableError extends Error {
+  readonly reason: MoversUnavailableReason;
+  readonly failure: MoversFailure | null;
+
+  constructor(reason: MoversUnavailableReason, failure: MoversFailure | null = null) {
+    super(`Movers unavailable: ${reason}`);
+    this.name = 'MoversUnavailableError';
+    this.reason = reason;
+    this.failure = failure;
+  }
+}
+
+/** States in which empty lists mean "nothing was compared", not "nothing moved". */
+function notComparedReason(data: TopMoversResponse): MoversUnavailableReason | null {
+  const status = data.market?.status;
+  return status === 'no_data' ||
+    status === 'no_baseline' ||
+    status === 'unsupported' ||
+    status === 'computing'
+    ? status
+    : null;
+}
+
+export interface LegacyMoversOptions {
+  /** Injected in tests. */
+  wait?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
 
 /**
  * Older call shape (`days, limit`) kept for surfaces that have not moved to
  * `useMarketMovers`. It follows the game stored by the header switch.
+ *
+ * Resolves with a ranking the server actually produced (live, or the last good
+ * copy, each carrying its own `date`). Rejects with `MoversUnavailableError`
+ * when there is none: the request failed with nothing saved, the ranking is
+ * still being built, or no prices were compared. It never invents empty lists.
  */
 export async function getMoversLegacy(
   basis: MoverBasis,
   days: number,
-  limit: number
+  limit: number,
+  options: LegacyMoversOptions = {}
 ): Promise<TopMoversResponse> {
-  const result = await fetchMovers({ game: storedGame(), basis, days, limit });
-  return result.data ?? emptyResponse(days);
+  const now = options.now ?? Date.now;
+  const wait =
+    options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const query: MoversQuery = { game: storedGame(), basis, days, limit };
+  const startedAt = now();
+  for (;;) {
+    const result = await fetchMovers(query);
+    if (result.computing && !result.data) {
+      if (now() - startedAt >= LEGACY_COMPUTING_LIMIT_MS) {
+        throw new MoversUnavailableError('computing');
+      }
+      await wait(Math.min(Math.max(result.retryAfterMs ?? 3000, 1000), 15_000));
+      continue;
+    }
+    if (!result.data) {
+      throw new MoversUnavailableError(result.failure?.kind ?? 'server', result.failure);
+    }
+    const notCompared = notComparedReason(result.data);
+    if (notCompared) throw new MoversUnavailableError(notCompared, result.failure);
+    return result.data;
+  }
 }
 
 export function peekMoversLegacy(

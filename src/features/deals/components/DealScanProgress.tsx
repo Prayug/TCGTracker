@@ -43,13 +43,11 @@ export function DealScanProgress({
   dealsFound,
   compact = false,
   now,
-  notice = null,
 }: {
   meta: DealsMeta | null;
   dealsFound: number;
   compact?: boolean;
   now: number;
-  notice?: string | null;
 }) {
   const reduced = usePrefersReducedMotion();
   const view = scanProgressView(meta);
@@ -62,19 +60,15 @@ export function DealScanProgress({
         ? 'Counting'
         : '—';
 
-  const status = notice
-    ? notice
-    : paused
-      ? `eBay paused this scan. Next try in ${formatEbayWait(waitMs)}. Leave this page open.`
-      : !meta
-        ? 'Fetching the latest crawl status.'
-        : view.searchTotal === 0
-          ? 'Counting the searches for this game.'
-          : !view.searchLabel
-            ? `Queued. ${view.searchTotal} searches to run.`
-            : view.listingsFetched > view.listingsChecked + 10
-              ? `Comparing listings to market value: ${view.listingsChecked.toLocaleString()} of ${view.listingsFetched.toLocaleString()} checked.`
-              : 'Deals show up below as soon as a listing beats your filters.';
+  const status = paused
+    ? `eBay paused this scan. Next try in ${formatEbayWait(waitMs)}. Leave this page open.`
+    : view.searchTotal === 0
+      ? 'Counting the searches for this game.'
+      : !view.searchLabel
+        ? `Queued. ${view.searchTotal} searches to run.`
+        : view.listingsFetched > view.listingsChecked + 10
+          ? `Comparing listings to market value: ${view.listingsChecked.toLocaleString()} of ${view.listingsFetched.toLocaleString()} checked.`
+          : 'Deals show up below as soon as a listing beats your filters.';
 
   const afterThisSearch =
     view.searchTotal > 0 && view.searchIndex != null
@@ -104,7 +98,7 @@ export function DealScanProgress({
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <p className="text-[13.5px] font-medium">
-          {notice ? 'Reconnecting to the scan' : paused ? 'Scan paused by eBay' : 'Scanning eBay'}
+          {paused ? 'Scan paused by eBay' : 'Scanning eBay'}
         </p>
         <p className="text-[12px] text-ink-muted">{formatUpdatedAgo(meta?.fetchedAt, now)}</p>
       </div>
@@ -116,9 +110,7 @@ export function DealScanProgress({
           {view.searchPercent != null ? ` (${formatScanPercent(view.searchPercent)})` : ''}
         </p>
       ) : null}
-      <p className={cn('text-[12.5px]', paused || notice ? 'text-warn' : 'text-ink-muted')}>
-        {status}
-      </p>
+      <p className={cn('text-[12.5px]', paused ? 'text-warn' : 'text-ink-muted')}>{status}</p>
     </section>
   );
 }

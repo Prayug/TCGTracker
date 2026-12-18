@@ -42,7 +42,12 @@ afterAll(async () => {
 
 /** Daily history that ends at exactly `ENTRY` on the prediction date. */
 const historyTo = (end: string, endPrice: number, seed: number) => {
-  const quotes = syntheticPath({ start: addDays(end, -20), points: 21, startPrice: endPrice, seed });
+  const quotes = syntheticPath({
+    start: addDays(end, -20),
+    points: 21,
+    startPrice: endPrice,
+    seed,
+  });
   quotes[quotes.length - 1] = [end, endPrice];
   return quotes;
 };
@@ -64,10 +69,12 @@ async function addPrediction(
 }
 
 const rawResult = async (id: number) =>
-  (await dbAll<Record<string, number | string | null>>(
-    `SELECT * FROM prediction_results WHERE prediction_id = ?`,
-    [id]
-  ))[0];
+  (
+    await dbAll<Record<string, number | string | null>>(
+      `SELECT * FROM prediction_results WHERE prediction_id = ?`,
+      [id]
+    )
+  )[0];
 
 describe('raw forward tracker', () => {
   it('waits for the window, then scores on the entry feed only', async () => {
@@ -140,7 +147,11 @@ describe('raw forward tracker', () => {
     await addRawQuotes(uid, [[addDays(T, 1), 70]], 'tcgdex');
 
     expect(await resolveRawEntry(uid, T, 55)).toEqual({ date: T, price: 55, basis: 'raw:tcgdex' });
-    expect(await resolveRawEntry(uid, T, ENTRY)).toEqual({ date: T, price: ENTRY, basis: 'raw:tcgcsv' });
+    expect(await resolveRawEntry(uid, T, ENTRY)).toEqual({
+      date: T,
+      price: ENTRY,
+      basis: 'raw:tcgcsv',
+    });
     expect(await resolveRawEntry('nobody:holofoil', T, ENTRY)).toBeNull();
   });
 });
@@ -162,7 +173,11 @@ describe('slab forward tracker', () => {
     });
 
     expect(await updateSlabActualResults({ now: addDays(T, 7) })).toEqual({ updated: 2 });
-    const rows = await dbAll<{ prediction_id: number; actual_7d_price: number; actual_7d_return: number }>(
+    const rows = await dbAll<{
+      prediction_id: number;
+      actual_7d_price: number;
+      actual_7d_return: number;
+    }>(
       `SELECT prediction_id, actual_7d_price, actual_7d_return
        FROM slab_prediction_results ORDER BY prediction_id`
     );
@@ -207,8 +222,8 @@ describe('scoreForwardPrediction', () => {
   it('is pending with no labels and never invents an outcome', () => {
     const score = scoreForwardPrediction(prediction, {});
     expect(score.status).toBe('pending');
-    expect(Object.values(score.windows).every((w) => w.price === null && w.actualReturn === null)).toBe(
-      true
-    );
+    expect(
+      Object.values(score.windows).every((w) => w.price === null && w.actualReturn === null)
+    ).toBe(true);
   });
 });

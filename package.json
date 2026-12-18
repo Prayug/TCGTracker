@@ -19,7 +19,9 @@
     "test:run": "vitest run",
     "preview": "vite preview",
     "prepare": "husky install",
-    "type-check": "tsc -b"
+    "type-check": "tsc -b",
+    "verify": "scripts/verify.sh",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",

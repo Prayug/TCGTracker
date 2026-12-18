@@ -72,7 +72,16 @@ for (let i = 2; i < args.length; i += 1) {
 }
 
 const engine = opt.browser === 'webkit' ? webkit : chromium;
-const browser = await engine.launch();
+// When the Chromium build this Playwright version pins is not installed, use a
+// preinstalled one: PW_CHROMIUM_PATH, or the path a managed container provides.
+const preinstalled = [process.env.PW_CHROMIUM_PATH, '/opt/pw-browsers/chromium'].find(
+  (candidate) => candidate && fs.existsSync(candidate)
+);
+const browser = await engine.launch(
+  engine === chromium && preinstalled && !fs.existsSync(chromium.executablePath())
+    ? { executablePath: preinstalled }
+    : {}
+);
 const context = await browser.newContext({
   viewport: { width: opt.w, height: opt.h },
   deviceScaleFactor: opt.w <= 480 ? 2 : 1,

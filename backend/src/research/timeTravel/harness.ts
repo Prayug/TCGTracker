@@ -156,7 +156,10 @@ async function calibrationInputFingerprint(cutoff: string, policy: LabelPolicy):
   return fingerprint(known);
 }
 
-async function rawInputs(cutoff: string, cardIds?: string[]): Promise<Record<string, FrozenInputs>> {
+async function rawInputs(
+  cutoff: string,
+  cardIds?: string[]
+): Promise<Record<string, FrozenInputs>> {
   const mappings = await dbAll<{
     cardId: string;
     uid: string;
@@ -186,7 +189,10 @@ async function rawInputs(cutoff: string, cardIds?: string[]): Promise<Record<str
   return inputs;
 }
 
-async function slabInputs(cutoff: string, cardIds?: string[]): Promise<Record<string, FrozenInputs>> {
+async function slabInputs(
+  cutoff: string,
+  cardIds?: string[]
+): Promise<Record<string, FrozenInputs>> {
   const rows = await dbAll<{
     cardId: string;
     variantKey: string;
@@ -391,7 +397,8 @@ export function compareViews(before: FrozenView, after: FrozenView): TimeTravelR
     if (!a || !b) {
       moved.add(id);
       // In a seeded sample one card entering the pool can displace another.
-      const cause = causeFor(id) === 'leak' && sampled && poolChanged ? 'revised_history' : causeFor(id);
+      const cause =
+        causeFor(id) === 'leak' && sampled && poolChanged ? 'revised_history' : causeFor(id);
       drifts.push({ cause, id, field: 'universe', before: Boolean(a), after: Boolean(b) });
       continue;
     }
@@ -407,7 +414,13 @@ export function compareViews(before: FrozenView, after: FrozenView): TimeTravelR
   const ranksBefore = steady(before.ranks);
   const ranksAfter = steady(after.ranks);
   if (ranksBefore.join('\n') !== ranksAfter.join('\n')) {
-    drifts.push({ cause: 'leak', id: null, field: 'ranks', before: ranksBefore, after: ranksAfter });
+    drifts.push({
+      cause: 'leak',
+      id: null,
+      field: 'ranks',
+      before: ranksBefore,
+      after: ranksAfter,
+    });
   }
 
   const calibrationCause: DriftCause = labelsRevised ? 'revised_calibration_labels' : 'leak';

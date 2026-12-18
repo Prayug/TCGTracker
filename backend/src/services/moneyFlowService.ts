@@ -33,6 +33,7 @@ import {
   peekMoversSummary,
   refreshMoverWindow,
   saveStoredSummary,
+  warmMoverSummaries,
   type MoverMarketStatus,
   type MoverMember,
   type MoverStatus,
@@ -100,8 +101,7 @@ function flowKey(windowDays: number): string {
 
 function toTagged(member: MoverMember, finish: MoneyFlowFinish): TaggedMover {
   const info = member.info;
-  const productName =
-    info?.productName || member.meta.productName || member.cardId || member.key;
+  const productName = info?.productName || member.meta.productName || member.cardId || member.key;
   const setName = info?.setName || member.meta.groupName || null;
   const era = classifyMoneyFlowEra({ id: info?.setId ?? null, name: setName });
   const specials = detectSpecialCohorts({ name: productName, rarity: info?.rarity ?? null, era });
@@ -361,4 +361,28 @@ export async function warmMoneyFlow(deps: MoneyFlowDeps = defaultDeps): Promise<
       logger.error('Money flow warm-up failed', { windowDays, error: (err as Error).message });
     }
   }
+}
+
+let marketWarmUp: Promise<void> | null = null;
+
+/**
+ * Build every mover window and overview this process has not built yet, once,
+ * in the background and one at a time. The first reader of any market endpoint
+ * starts it, so the other windows are ready before anyone opens them; a reader
+ * never waits on it. Returns the single run so callers that must can await it.
+ */
+export function ensureMarketWarm(): Promise<void> {
+  if (!marketWarmUp) {
+    marketWarmUp = (async () => {
+      await warmMoverSummaries();
+      await warmMoneyFlow();
+    })().catch((err) => {
+      logger.error('Market warm-up failed', { error: (err as Error).message });
+    });
+  }
+  return marketWarmUp;
+}
+
+export function resetMarketWarmForTests(): void {
+  marketWarmUp = null;
 }

@@ -9,6 +9,7 @@ import {
   isCurrencyCode,
   isQuotePurpose,
   isRawCondition,
+  settleQueries,
   summarize,
   type CardQuoteQuery,
   type QuoteClock,
@@ -33,6 +34,8 @@ const text = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 
 type Parsed = { ok: true; query: CardQuoteQuery } | { ok: false; error: string };
+
+const AMBIGUOUS_PRINT = 'More than one printing carries this id. Ask by catalog id.';
 
 function parseQuery(cardId: unknown, source: Record<string, unknown>): Parsed {
   const id = text(cardId);
@@ -114,12 +117,24 @@ export function createQuotesRouter(clock: QuoteClock = { now: () => new Date() }
       return;
     }
     try {
-      const result = await getCardQuote(parsed.query, clock);
+      const [settled] = await settleQueries([parsed.query]);
+      if (settled.kind === 'ambiguous') {
+        res.status(409).json({
+          error: AMBIGUOUS_PRINT,
+          cardId: settled.requestedId,
+          ambiguous: true,
+          candidates: settled.candidates,
+        });
+        return;
+      }
+      const result = await getCardQuote(settled.query, clock);
       if (!result) {
         res.status(404).json({ error: 'Card not found.', cardId: parsed.query.cardId });
         return;
       }
-      res.json({ data: result });
+      res.json(
+        settled.requestedId ? { data: result, requestedId: settled.requestedId } : { data: result }
+      );
     } catch (error) {
       logger.error('Quote resolution failed', { error: (error as Error).message });
       res.status(500).json({ error: 'Could not resolve a quote.' });
@@ -135,7 +150,25 @@ export function createQuotesRouter(clock: QuoteClock = { now: () => new Date() }
       return;
     }
     try {
-      const [a, b] = await getCardQuotes([first.query, second.query], clock, first.query.cutoff);
+      const [settled] = await settleQueries([first.query]);
+      if (settled.kind === 'ambiguous') {
+        res.status(409).json({
+          error: AMBIGUOUS_PRINT,
+          cardId: settled.requestedId,
+          ambiguous: true,
+          candidates: settled.candidates,
+        });
+        return;
+      }
+      const cardId = settled.query.cardId;
+      const [a, b] = await getCardQuotes(
+        [
+          { ...first.query, cardId },
+          { ...second.query, cardId },
+        ],
+        clock,
+        first.query.cutoff
+      );
       if (!a || !b) {
         res.status(404).json({ error: 'Card not found.', cardId: first.query.cardId });
         return;
@@ -157,21 +190,43 @@ export function createQuotesRouter(clock: QuoteClock = { now: () => new Date() }
       res.status(400).json({ error: `Between 1 and ${MAX_BATCH} cards per request.` });
       return;
     }
+    if (cutoff && pricing.marketDayOfInstant(cutoff) == null) {
+      res.status(400).json({ error: 'cutoff must be an ISO instant or a YYYY-MM-DD day.' });
+      return;
+    }
     const parsed = items.map((item) => parseQuery(item.cardId, item.source));
-    const queries: CardQuoteQuery[] = [];
-    for (const entry of parsed) if (entry.ok) queries.push(entry.query);
+    const valid: CardQuoteQuery[] = [];
+    for (const entry of parsed) if (entry.ok) valid.push(entry.query);
     try {
+      const settled = await settleQueries(valid);
+      const queries: CardQuoteQuery[] = [];
+      for (const entry of settled) if (entry.kind === 'query') queries.push(entry.query);
       const results = await getCardQuotes(queries, clock, cutoff);
+      let settledCursor = 0;
       let cursor = 0;
       const data = parsed.map((entry, index) => {
         if (!entry.ok) {
           return { cardId: text(items[index].cardId), found: false, error: entry.error };
         }
+        const item = settled[settledCursor++];
+        if (item.kind === 'ambiguous') {
+          return {
+            cardId: item.requestedId,
+            found: false,
+            ambiguous: true,
+            error: AMBIGUOUS_PRINT,
+            candidates: item.candidates,
+          };
+        }
         const result = results[cursor++];
         if (!result) return { cardId: entry.query.cardId, found: false, error: 'Card not found.' };
-        return detail
-          ? { cardId: result.cardId, found: true, quote: summarize(result), receipt: result.receipt }
-          : { cardId: result.cardId, found: true, quote: summarize(result) };
+        return {
+          cardId: result.cardId,
+          found: true,
+          ...(item.requestedId ? { requestedId: item.requestedId } : {}),
+          quote: summarize(result),
+          ...(detail ? { receipt: result.receipt } : {}),
+        };
       });
       res.json({ policyVersion: pricing.QUOTE_POLICY_VERSION, count: data.length, data });
     } catch (error) {
@@ -221,31 +276,36 @@ export function createQuotesRouter(clock: QuoteClock = { now: () => new Date() }
     }
   });
 
-  router.post('/quarantine', authenticate, requireAdmin, async (req: AuthRequest, res: Response) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const uniqueIdentifier = text(body.uniqueIdentifier);
-    const reason = text(body.reason);
-    if (!uniqueIdentifier || !reason) {
-      res.status(400).json({ error: 'uniqueIdentifier and reason are required.' });
-      return;
+  router.post(
+    '/quarantine',
+    authenticate,
+    requireAdmin,
+    async (req: AuthRequest, res: Response) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const uniqueIdentifier = text(body.uniqueIdentifier);
+      const reason = text(body.reason);
+      if (!uniqueIdentifier || !reason) {
+        res.status(400).json({ error: 'uniqueIdentifier and reason are required.' });
+        return;
+      }
+      try {
+        const entry = await quarantineMapping({
+          uniqueIdentifier,
+          cardId: text(body.cardId),
+          provider: text(body.provider),
+          providerProductId: text(body.providerProductId),
+          reason,
+          evidence: body.evidence,
+          actor: `user:${req.user?.id ?? 'unknown'}`,
+          at: clock.now().toISOString(),
+        });
+        res.status(201).json({ data: entry });
+      } catch (error) {
+        logger.error('Quarantine write failed', { error: (error as Error).message });
+        res.status(500).json({ error: 'Could not quarantine the mapping.' });
+      }
     }
-    try {
-      const entry = await quarantineMapping({
-        uniqueIdentifier,
-        cardId: text(body.cardId),
-        provider: text(body.provider),
-        providerProductId: text(body.providerProductId),
-        reason,
-        evidence: body.evidence,
-        actor: `user:${req.user?.id ?? 'unknown'}`,
-        at: clock.now().toISOString(),
-      });
-      res.status(201).json({ data: entry });
-    } catch (error) {
-      logger.error('Quarantine write failed', { error: (error as Error).message });
-      res.status(500).json({ error: 'Could not quarantine the mapping.' });
-    }
-  });
+  );
 
   router.post(
     '/quarantine/:id/release',

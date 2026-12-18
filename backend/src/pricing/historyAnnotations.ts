@@ -1,4 +1,9 @@
-import { annotateDailyRows, rowEvidenceKey, type CompletedRun, type DailyRow } from './carryForward';
+import {
+  annotateDailyRows,
+  rowEvidenceKey,
+  type CompletedRun,
+  type DailyRow,
+} from './carryForward';
 import { loadCompletedRuns } from './observationStore';
 import { getCardQuote, summarize, type QuoteClock, type QuoteSummary } from './quoteService';
 import type { pricing } from '@tcgtracker/shared';

@@ -57,7 +57,13 @@ async function addCards(n: number): Promise<void> {
     const uid = await addRawCard({ cardId: `cal-${i}`, cardName: `Calibration Card ${i}` });
     await addRawQuotes(
       uid,
-      syntheticPath({ start: addDays(T, -59), points: 150, startPrice: 30 + i, drift: 0.001, seed: i })
+      syntheticPath({
+        start: addDays(T, -59),
+        points: 150,
+        startPrice: 30 + i,
+        drift: 0.001,
+        seed: i,
+      })
     );
   }
 }
@@ -179,9 +185,7 @@ describe('point-in-time calibration', () => {
       relation,
       seed: 1,
     });
-    await dbRun(
-      `UPDATE calibration_samples SET source = 'backtest', label_policy_version = NULL`
-    );
+    await dbRun(`UPDATE calibration_samples SET source = 'backtest', label_policy_version = NULL`);
     expect(await buildCalibrationModel(30, T)).toBeNull();
   });
 });
@@ -286,7 +290,11 @@ describe('forward-test outcomes', () => {
       [labelPolicySince]
     );
   }
-  const RAW = { runs: 'prediction_runs', predictions: 'card_predictions', results: 'prediction_results' };
+  const RAW = {
+    runs: 'prediction_runs',
+    predictions: 'card_predictions',
+    results: 'prediction_results',
+  };
   const SLAB = {
     runs: 'slab_prediction_runs',
     predictions: 'slab_predictions',
@@ -325,9 +333,9 @@ describe('forward-test outcomes', () => {
     expect(await collectSlabForwardTestSamples(undefined, { now: addDays(T, 40) })).toBe(0);
     await dbRun(`UPDATE slab_prediction_results SET label_policy_since = ?`, [addDays(T, 7)]);
     expect(await collectSlabForwardTestSamples(undefined, { now: addDays(T, 40) })).toBe(1);
-    expect(
-      await count(`SELECT COUNT(*) AS n FROM calibration_samples WHERE asset = 'psa10'`)
-    ).toBe(1);
+    expect(await count(`SELECT COUNT(*) AS n FROM calibration_samples WHERE asset = 'psa10'`)).toBe(
+      1
+    );
   });
 });
 

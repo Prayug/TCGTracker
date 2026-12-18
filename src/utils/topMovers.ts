@@ -329,10 +329,32 @@ export function describeMovers(input: MoverViewInput, options: MoverViewOptions)
     return { ...base, kind: 'loading', tone: 'quiet', title: null, detail: null };
   }
 
-  const status = market?.status ?? (shownCount > 0 ? 'healthy' : 'no_data');
+  if (!market && shownCount === 0) {
+    // A server older than this client sends lists with no account of what it compared.
+    return {
+      ...base,
+      kind: 'no_data',
+      tone: 'notice',
+      title: 'No movers came back',
+      detail:
+        'The price service sent empty lists without saying which prices it compared, so this says nothing about the market. Search still works.',
+      canRetry: true,
+    };
+  }
+
+  const status = market?.status ?? 'healthy';
   const counts = market?.counts ?? null;
   const span = base.span;
   const spanText = span ? `between ${span.replace(' to ', ' and ').replace(/ \(.*\)$/, '')}` : '';
+  // An old comparison is never read out as today's market, whatever it found.
+  const staleAge = market?.freshness.ageDays;
+  const staleNote =
+    market?.freshness.state === 'stale'
+      ? ` These prices are ${staleAge != null ? plural(staleAge, 'day') : 'several days'} old. ${lateFeedSentence(
+          market.snapshots,
+          now
+        )}`
+      : '';
 
   switch (status) {
     case 'unsupported':
@@ -379,9 +401,11 @@ export function describeMovers(input: MoverViewInput, options: MoverViewOptions)
         kind: 'real_zero',
         tone: 'notice',
         title: `Nothing moved by ${money(market?.floor.minAbsDollar ?? 1)} or more`,
-        detail: counts
-          ? `${plural(counts.denominator, 'print')} compared ${spanText}: ${counts.unchanged.toLocaleString('en-US')} did not change and ${counts.belowMoveFloor.toLocaleString('en-US')} moved by less than ${money(market?.floor.minAbsDollar ?? 1)}.`
-          : `Prices were compared ${spanText} and none moved enough to rank.`,
+        detail: `${
+          counts
+            ? `${plural(counts.denominator, 'print')} compared ${spanText}: ${counts.unchanged.toLocaleString('en-US')} did not change and ${counts.belowMoveFloor.toLocaleString('en-US')} moved by less than ${money(market?.floor.minAbsDollar ?? 1)}.`
+            : `Prices were compared ${spanText} and none moved enough to rank.`
+        }${staleNote}`,
       };
     case 'no_qualifying':
       return {
@@ -389,11 +413,13 @@ export function describeMovers(input: MoverViewInput, options: MoverViewOptions)
         kind: 'no_qualifying',
         tone: 'notice',
         title: 'No moves passed the checks',
-        detail: counts
-          ? counts.denominator === 0
-            ? `${plural(counts.universe, 'print')} priced on ${formatMarketDay(asOfDate, now)}, but none has a usable earlier price from the same source.`
-            : `${plural(counts.movedBeforeQuality, 'print')} moved ${spanText}, but each was a single jump, a one-day spike or too thinly observed to trust.`
-          : 'Prices moved, but none of the moves could be confirmed.',
+        detail: `${
+          counts
+            ? counts.denominator === 0
+              ? `${plural(counts.universe, 'print')} priced on ${formatMarketDay(asOfDate, now)}, but none has a usable earlier price from the same source.`
+              : `${plural(counts.movedBeforeQuality, 'print')} moved ${spanText}, but each was a single jump, a one-day spike or too thinly observed to trust.`
+            : 'Prices moved, but none of the moves could be confirmed.'
+        }${staleNote}`,
       };
     default:
       break;
@@ -408,10 +434,11 @@ export function describeMovers(input: MoverViewInput, options: MoverViewOptions)
       kind: 'no_qualifying',
       tone: 'notice',
       title: requested ? `No movers over ${money(requested)}` : 'No movers to show',
-      detail:
+      detail: `${
         hidden > 0 && requested
           ? `${plural(hidden, 'mover')} ${spanText} cost under ${money(requested)}.`
-          : `Nothing qualified ${spanText}.`,
+          : `Nothing qualified ${spanText}.`
+      }${staleNote}`,
     };
   }
   if (status === 'stale') {

@@ -63,6 +63,9 @@ export function gradingSpreadEconomics(input: {
   psa10: number;
   psa9?: number | null;
 }): GradingSpreadEconomics | null {
+  // A figure outside the engine's exact range is a bad row, not a price.
+  if (!cost.isWorkableDollars(input.raw) || !cost.isWorkableDollars(input.psa10)) return null;
+  if (input.psa9 != null && !cost.isWorkableDollars(input.psa9)) return null;
   const rawCents = cost.toCents(input.raw);
   const psa10Cents = cost.toCents(input.psa10);
   const {

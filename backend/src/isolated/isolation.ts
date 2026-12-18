@@ -170,6 +170,24 @@ export function isolatedEnvOverrides(envVars: NodeJS.ProcessEnv): Record<string,
   return overrides;
 }
 
+/**
+ * Environment keys that route requests through a proxy. A proxy on loopback
+ * would carry a request past the loopback-only network guard, so an isolated
+ * process removes them and connects directly, where the guard can refuse it.
+ */
+export function proxyEnvKeys(envVars: NodeJS.ProcessEnv): string[] {
+  const pattern =
+    /^(?:(?:global_agent_|npm_config_|yarn_|docker_)?(?:all|http|https|ftp)_proxy|npm_config_proxy|node_use_env_proxy)$/i;
+  return Object.keys(envVars).filter((key) => pattern.test(key));
+}
+
+/** Remove every proxy setting from the environment; returns the keys removed. */
+export function scrubProxyEnv(envVars: NodeJS.ProcessEnv): string[] {
+  const removed = proxyEnvKeys(envVars);
+  for (const key of removed) delete envVars[key];
+  return removed;
+}
+
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '::ffff:127.0.0.1']);
 
 /** Whether an outbound connection is allowed from an isolated process. */

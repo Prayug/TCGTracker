@@ -228,11 +228,7 @@ export async function getUsdRawPricesForCards(
       else pcByCard.set(r.cardId, [r]);
     }
     for (const cardId of chunk) {
-      const picked = pickUsdRawPrice(
-        byCard.get(cardId) || [],
-        pcByCard.get(cardId) || [],
-        options
-      );
+      const picked = pickUsdRawPrice(byCard.get(cardId) || [], pcByCard.get(cardId) || [], options);
       if (picked) out.set(cardId, picked);
     }
   }

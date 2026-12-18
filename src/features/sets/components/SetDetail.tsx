@@ -781,9 +781,10 @@ function ChecklistTile({
             <CardArt
               card={c}
               flat
-              className="opacity-30 grayscale transition-[filter,opacity] duration-300 group-hover:opacity-90 group-hover:grayscale-0"
+              className="peer opacity-30 grayscale transition-[filter,opacity] duration-300 group-hover:opacity-90 group-hover:grayscale-0"
             />
-            <span className="pointer-events-none absolute inset-x-0 bottom-[8%] text-center font-mono text-[11px] font-medium text-ink-muted group-hover:opacity-0">
+            {/* The no-artwork slip prints the number itself; a second one would sit on its label. */}
+            <span className="pointer-events-none absolute inset-x-0 bottom-[8%] text-center font-mono text-[11px] font-medium text-ink-muted group-hover:opacity-0 peer-has-[.art-slip]:hidden">
               {c.number ? `#${c.number}` : 'Missing'}
             </span>
           </button>

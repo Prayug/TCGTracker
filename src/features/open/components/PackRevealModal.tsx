@@ -7,9 +7,9 @@ import { PackFan } from './PackFan';
 import { opRarityStyle, OP_RARITY_LABELS } from './opRarityStyles';
 import { rarityRank } from '../services/onePiecePackService';
 import { formatCurrency } from '../../../utils/cardDisplay';
-import { BookPlus, Check, Sparkles, X } from 'lucide-react';
+import { BookPlus, Check, Sparkles } from 'lucide-react';
 import { cn } from '../../../lib/utils';
-import { fanCardsForPack } from '../services/packOdds';
+import { fanCardsForPack, valueOfCards } from '../services/packOdds';
 
 interface PackRevealModalProps {
   pack: OpenedPack | null;
@@ -42,8 +42,9 @@ export const PackRevealModal: React.FC<PackRevealModalProps> = ({
 
   const revealOrder = useMemo(() => (pack ? fanCardsForPack(pack) : []), [pack]);
 
-  const liveValue = useMemo(
-    () => flippedIndices.reduce((sum, i) => sum + (revealOrder[i]?.marketPrice ?? 0), 0),
+  // Only cards that have been turned over count, and only the priced ones add up.
+  const revealed = useMemo(
+    () => valueOfCards(flippedIndices.map((i) => revealOrder[i])),
     [flippedIndices, revealOrder]
   );
 
@@ -65,16 +66,20 @@ export const PackRevealModal: React.FC<PackRevealModalProps> = ({
   const footer = (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-baseline gap-2">
-        <span className="section-label">Pack value</span>
+        <span className="section-label">{allFlipped ? 'Pack value' : 'Revealed so far'}</span>
         <motion.span
-          key={liveValue.toFixed(2)}
+          key={revealed.cents ?? 'none'}
           initial={{ opacity: 0.55, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.2 }}
           className="text-xl font-bold tabular-nums text-ink-primary"
+          data-testid="pack-running-value"
         >
-          {formatCurrency(liveValue)}
+          {revealed.cents == null ? '—' : formatCurrency(revealed.cents / 100)}
         </motion.span>
+        {revealed.unpriced > 0 ? (
+          <span className="text-xs text-ink-muted">{revealed.unpriced} unpriced</span>
+        ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -110,26 +115,24 @@ export const PackRevealModal: React.FC<PackRevealModalProps> = ({
   );
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="pack" footer={footer} variant="stage">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="pack"
+      footer={footer}
+      variant="stage"
+      ariaLabel={`${pack.setName} pack, simulated`}
+    >
       <div className="flex h-full flex-col">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <p className="section-label">Pack opening · {pack.code}</p>
-            <h3 className="text-xl font-bold text-ink-primary">
-              {pack.setName}
-              <span className="ml-2 align-middle text-xs font-medium text-ink-muted">
-                {revealOrder.length} cards
-              </span>
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-lg p-2 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
-          >
-            <X className="h-5 w-5" />
-          </button>
+        {/* The dialog supplies the close button; the title leaves room for it. */}
+        <div className="pr-10">
+          <p className="section-label">Pack opening · {pack.code}</p>
+          <h3 className="text-xl font-bold text-ink-primary">
+            {pack.setName}
+            <span className="ml-2 align-middle text-xs font-medium text-ink-muted">
+              {revealOrder.length} cards
+            </span>
+          </h3>
         </div>
 
         {allFlipped && hits.length > 0 && (

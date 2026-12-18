@@ -248,7 +248,14 @@ export async function mapRawCard(
     `INSERT OR REPLACE INTO card_mappings
        (cardId, productId, cardName, setId, setName, cardNumber, rarity, uniqueIdentifier, imageSmall, imageLarge)
      VALUES (?, 1000, ?, 'test1', 'Test Set', '1', ?, ?, ?, ?)`,
-    [info.cardId, info.name, info.rarity ?? 'Rare Holo', key, info.image ?? null, info.image ?? null]
+    [
+      info.cardId,
+      info.name,
+      info.rarity ?? 'Rare Holo',
+      key,
+      info.image ?? null,
+      info.image ?? null,
+    ]
   );
 }
 

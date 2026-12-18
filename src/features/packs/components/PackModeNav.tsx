@@ -2,6 +2,7 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useGame } from '../../../contexts/GameContext';
 import { cn } from '../../../lib/utils';
+import { playMoneyPacksLabel, SET_SIMULATOR_LABEL } from '../packNav';
 
 /**
  * The two simulators, named for what they are. Play-money packs are value
@@ -23,11 +24,11 @@ export const PackModeNav: React.FC = () => {
       className="flex flex-wrap gap-x-6 gap-y-1 border-b border-rule"
     >
       <NavLink to="/packs" className={item}>
-        {isOnePiece ? 'One Piece' : 'Pokémon'} play-money packs
+        {playMoneyPacksLabel(isOnePiece)}
         <span className="ml-1.5 text-[12px] font-normal text-ink-muted">value brackets</span>
       </NavLink>
       <NavLink to="/open" className={item}>
-        One Piece set simulator
+        {SET_SIMULATOR_LABEL}
         <span className="ml-1.5 text-[12px] font-normal text-ink-muted">
           boosters, boxes, cases
         </span>

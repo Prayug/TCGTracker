@@ -1,22 +1,27 @@
 /* @refresh reset */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Bookmark, RefreshCw } from 'lucide-react';
 import { PageHeader, PageShell } from '../../../components/layout/PageShell';
 import { Price } from '../../../components/exchange/Price';
 import { PageEmptyState } from '../../../components/common/PageEmptyState';
 import { useCardModal } from '../../../contexts/CardModalContext';
 import { formatCurrency, formatPercent } from '../../../utils/cardDisplay';
-import { DEALS_LOAD_GAVE_UP, useDeals } from '../hooks/useDeals';
+import { sendMatchFeedback } from '../../../services/dealsApi';
+import { useAuth } from '../../../hooks/useAuth';
+import { useDeals } from '../hooks/useDeals';
 import { useSavedDeals } from '../hooks/useSavedDeals';
+import type { EmptyAction } from '../feedView';
+import { formatWait } from '../feedView';
 import type { Deal, DealFeedTab } from '../types';
-import { ebayRetryRemainingMs, formatEbayWait, isLiveAuction, isWaitingOnEbay } from '../types';
+import { isLiveAuction } from '../types';
 import { scanProgressView } from '../scanProgress';
 import { DealDetail } from './DealDetail';
+import type { MatchVerdictHandler } from './DealDetail';
+import { DealFeedStatus } from './DealFeedStatus';
 import { DealFeed } from './DealFeed';
 import { DealFilters } from './DealFilters';
 import { DealScanProgress } from './DealScanProgress';
 import { DealSummary } from './DealSummary';
-import { InlineNotice } from '@/components/common/InlineNotice';
 
 const TABS: { id: DealFeedTab; label: string }[] = [
   { id: 'best', label: 'Best Deals' },
@@ -38,30 +43,34 @@ export function DealsPage() {
     result,
     deals,
     loading,
-    error,
+    view,
+    emptyView,
+    now,
+    pausedHidden,
+    taxRate,
+    setTaxRate,
     refresh,
     fullRescan,
     relaxFilters,
+    resetFilters,
+    game,
   } = useDeals();
   const { saved, savedIds, loading: savedLoading, toggleSave, dismiss } = useSavedDeals();
+  const { isAuthenticated, openAuthModal } = useAuth();
   const { openCard } = useCardModal();
   const [selected, setSelected] = useState<Deal | null>(null);
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
-  const [now, setNow] = useState(() => Date.now());
-  const waitingForEbay = isWaitingOnEbay(result?.meta, now);
-  const waitMs = ebayRetryRemainingMs(result?.meta, now);
-  const scanning = Boolean(result?.meta.scanning);
+  const [verdictNote, setVerdictNote] = useState<string | null>(null);
+  const scanning = view.scanning;
   const quickScan = result?.meta.scanMode === 'quick';
   const scan = scanProgressView(result?.meta);
-  const showScan = !result || scanning;
-  const reconnecting = Boolean(!result && (loading || error));
-  const gaveUp = error === DEALS_LOAD_GAVE_UP;
-
-  useEffect(() => {
-    if (!showScan) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [showScan]);
+  const retryAt = result?.meta.stateDetail?.retryAt
+    ? Date.parse(result.meta.stateDetail.retryAt)
+    : NaN;
+  const waitingForEbay =
+    view.state === 'upstream_quota' && Number.isFinite(retryAt) && retryAt > now;
+  const offline = view.state === 'offline';
+  const reviewCount = result?.review.length ?? 0;
 
   const visibleDeals = useMemo(
     () => deals.filter((deal) => !dismissed.has(deal.listingId)),
@@ -95,6 +104,33 @@ export function DealsPage() {
     }
   };
 
+  const handleVerdict: MatchVerdictHandler = async (deal, verdict, reason) => {
+    if (!isAuthenticated) {
+      setVerdictNote('Sign in to record a verdict on a match.');
+      openAuthModal('login');
+      return;
+    }
+    try {
+      await sendMatchFeedback(deal, game, verdict, reason, tab === 'review' ? 'review' : 'deal');
+      if (verdict === 'incorrect') {
+        setDismissed((prev) => new Set(prev).add(deal.listingId));
+        setSelected(null);
+        setVerdictNote(null);
+      } else {
+        setVerdictNote('Recorded. Thank you.');
+      }
+    } catch {
+      setVerdictNote('Could not record that. Your connection may be down; try again.');
+    }
+  };
+
+  const handleEmptyAction = (action: EmptyAction) => {
+    if (action === 'show_smaller_discounts') relaxFilters();
+    else if (action === 'reset_filters') resetFilters();
+    else if (action === 'refresh') refresh();
+    else setActiveTab('review');
+  };
+
   const handleOpenCard = (deal: Deal) => {
     openCard({
       id: deal.cardId,
@@ -111,10 +147,10 @@ export function DealsPage() {
     <PageShell wide>
       <PageHeader
         title="eBay deals"
-        description="Live listings for this game compared to TCGTracker market value. If eBay rate-limits, leave this page open."
+        description="eBay listings for this game compared with market prices. Buying and bidding stay with you on eBay; nothing is bought, bid on or sent to a seller from here."
         actions={
           <div className="flex items-center gap-2">
-            {!scanning && !waitingForEbay && result?.meta.ebayConfigured && (
+            {!scanning && !waitingForEbay && !offline && result?.meta.ebayConfigured && (
               <button
                 type="button"
                 onClick={fullRescan}
@@ -128,26 +164,22 @@ export function DealsPage() {
               type="button"
               onClick={refresh}
               title="Check listings posted since the last scan"
-              disabled={waitingForEbay}
+              disabled={waitingForEbay || offline}
               className="btn-secondary"
             >
               <RefreshCw
-                className={`h-4 w-4${scanning || (reconnecting && !gaveUp) ? ' animate-spin motion-reduce:animate-none' : ''}`}
+                className={`h-4 w-4${scanning || loading ? ' animate-spin motion-reduce:animate-none' : ''}`}
                 aria-hidden
               />
               {waitingForEbay
-                ? `Waiting ${formatEbayWait(waitMs)}`
+                ? `eBay ${formatWait(retryAt - now)}`
                 : scanning
                   ? scan.searchIndex && scan.searchTotal
                     ? `${quickScan ? 'Checking new' : 'Scanning'} ${scan.searchIndex}/${scan.searchTotal}`
                     : quickScan
                       ? 'Checking new'
                       : 'Scanning'
-                  : reconnecting
-                    ? gaveUp
-                      ? 'Retry'
-                      : 'Connecting'
-                    : 'Refresh'}
+                  : 'Refresh'}
             </button>
           </div>
         }
@@ -164,34 +196,23 @@ export function DealsPage() {
         </div>
       )}
 
-      {error && visibleDeals.length > 0 && <InlineNotice>{error}</InlineNotice>}
+      <DealFeedStatus
+        view={view}
+        refresh={result?.meta.refresh}
+        pausedHidden={pausedHidden}
+        now={now}
+      />
 
       {summary && <DealSummary summary={summary} />}
 
-      {showScan ? (
+      {result && scanning ? (
         <DealScanProgress
-          meta={result?.meta ?? null}
-          dealsFound={summary?.dealsFound ?? result?.summary.dealsFound ?? 0}
+          meta={result.meta}
+          dealsFound={summary?.dealsFound ?? result.summary.dealsFound ?? 0}
           compact={visibleDeals.length > 0}
           now={now}
-          notice={!result ? error : null}
         />
-      ) : result?.meta && result.meta.listingsScanned > 0 ? (
-        <p className="text-sm text-ink-secondary">
-          Compared {result.meta.listingsScanned.toLocaleString()} live eBay listings to TCGTracker
-          market value.
-        </p>
       ) : null}
-
-      {result?.meta?.error === 'rate_limited' && !scanning && (
-        <p className="text-[13px] text-warn" role="status">
-          {`eBay rate-limited the scan${
-            result.meta.listingsScanned
-              ? ` after ${result.meta.listingsScanned.toLocaleString()} listings`
-              : ''
-          }. Wait a minute, then tap Refresh.`}
-        </p>
-      )}
 
       <div
         role="tablist"
@@ -212,11 +233,38 @@ export function DealsPage() {
             }`}
           >
             {item.label}
+            {item.id === 'review' && reviewCount > 0 ? ` (${reviewCount})` : ''}
           </button>
         ))}
       </div>
 
       {tab !== 'saved' && <DealFilters filters={filters} onChange={setFilters} />}
+
+      {tab !== 'saved' && (
+        <label className="flex flex-wrap items-center gap-2 text-[13px] text-ink-secondary">
+          Your sales tax, %
+          <input
+            type="number"
+            inputMode="decimal"
+            min={0}
+            max={25}
+            step={0.05}
+            defaultValue={taxRate ?? ''}
+            placeholder="Not included"
+            onBlur={(event) => {
+              const value = event.target.value.trim() === '' ? null : Number(event.target.value);
+              if (value !== taxRate)
+                setTaxRate(value != null && Number.isFinite(value) ? value : null);
+            }}
+            className="input h-9 w-32"
+          />
+          <span className="text-ink-muted">
+            {taxRate != null
+              ? 'Added to every delivered total.'
+              : 'Left out of delivered totals until you add it.'}
+          </span>
+        </label>
+      )}
 
       {tab === 'saved' ? (
         savedLoading ? (
@@ -283,21 +331,28 @@ export function DealsPage() {
       ) : (
         <DealFeed
           deals={visibleDeals}
-          loading={loading}
-          error={error}
+          emptyView={result ? emptyView : null}
           tab={tab}
-          cardId={cardId}
-          meta={result?.meta ?? null}
           savedIds={savedIds}
-          onOpen={setSelected}
+          onOpen={(deal) => {
+            setVerdictNote(null);
+            setSelected(deal);
+          }}
           onSave={(deal) => void toggleSave(deal)}
           onDismiss={(deal) => void handleDismiss(deal)}
           onOpenCard={handleOpenCard}
-          onRelaxFilters={relaxFilters}
+          onEmptyAction={handleEmptyAction}
         />
       )}
 
-      {selected && <DealDetail deal={selected} onClose={() => setSelected(null)} />}
+      {selected && (
+        <DealDetail
+          deal={selected}
+          onClose={() => setSelected(null)}
+          onVerdict={(deal, verdict, reason) => void handleVerdict(deal, verdict, reason)}
+          verdictNote={verdictNote}
+        />
+      )}
     </PageShell>
   );
 }

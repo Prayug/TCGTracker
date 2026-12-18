@@ -667,7 +667,9 @@ async function computeWindow(
   for (const date of [...countDates].sort()) {
     const bySource = splitBySource(await scanDay(feed, date));
     for (const plan of plans) {
-      const ownDay = plan.ineligible ? !currentBySource.has(plan.source) : plan.choice.asOfDate === date;
+      const ownDay = plan.ineligible
+        ? !currentBySource.has(plan.source)
+        : plan.choice.asOfDate === date;
       if (!ownDay) continue;
       const rows = bySource.get(plan.source) ?? [];
       if (plan.ineligible && rows.length === 0) continue;
@@ -964,7 +966,9 @@ async function computeWindow(
     .slice(0, 16);
 
   logger.info(
-    `Movers ${feed.game}/${feed.basis} ${days}d: as of ${asOfDate ?? 'n/a'}, ${result.counts.qualified} of ${result.counts.denominator} compared in ${Math.round(performance.now() - startedAt)}ms (${Object.entries(phases)
+    `Movers ${feed.game}/${feed.basis} ${days}d: as of ${asOfDate ?? 'n/a'}, ${result.counts.qualified} of ${result.counts.denominator} compared in ${Math.round(performance.now() - startedAt)}ms (${Object.entries(
+      phases
+    )
       .map(([name, ms]) => `${name} ${ms}`)
       .join(', ')})`
   );
@@ -1488,9 +1492,7 @@ export async function getMovers(
 
   const floor = Math.max(request.minPrice ?? 0, summary.floor.minPrice);
   const visible = summary.movers.filter((m) => m.currentPrice >= floor);
-  const gainers = visible
-    .filter((m) => m.changePercent > 0)
-    .slice(0, request.limit);
+  const gainers = visible.filter((m) => m.changePercent > 0).slice(0, request.limit);
   const losers = visible
     .filter((m) => m.changePercent < 0)
     .sort((a, b) => a.changePercent - b.changePercent)

@@ -122,6 +122,15 @@ mapping when the stored one is empty.
 `GET /api/market-insights/buy-thesis/:cardId` adds `priceBasis` (finish, feed, kind, condition, observed day, the
 matching quote line and reference).
 
+### One Piece ids
+
+The catalog id (`set::imageId::name`) is the only key that is unique per printing. An image id such as
+`OP05-119` can be carried by more than one printing (a reprint filed under another set, a serial-numbered
+copy). `/api/quotes` accepts an image id only when exactly one printing carries it and answers with the
+catalog id in `cardId` plus `requestedId`. When several carry it the answer is `409` with
+`{ ambiguous: true, candidates: [{ catalogId, cardImageId, cardSetId, cardName, setId, setName }] }`
+(in a batch: `found: false, ambiguous: true, candidates`), ordered by catalog id. Nothing is chosen by price.
+
 ## Known limits
 
 - Observations are loaded for the 120 days before the cutoff. An older figure is not seen at all.

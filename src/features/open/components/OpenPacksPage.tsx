@@ -5,6 +5,7 @@ import { PageHeader, PageShell } from '../../../components/layout/PageShell';
 import { ErrorState, LoadingRows } from '../../../components/exchange/States';
 import { useGame } from '../../../contexts/GameContext';
 import { PackModeNav } from '../../packs/components/PackModeNav';
+import { playMoneyPacksLabel, SET_SIMULATOR_LABEL } from '../../packs/packNav';
 import { OddsRow, OpenedPack, PullCard, BoxSession, BulkOpenSession } from '../types';
 import {
   getDefaultSetCode,
@@ -86,7 +87,7 @@ export const OpenPacksPage: React.FC<OpenPacksPageProps> = ({ service }) => {
   return (
     <PageShell>
       <PageHeader
-        title="One Piece set simulator"
+        title={SET_SIMULATOR_LABEL}
         meta="Simulated"
         description="Opens One Piece boosters, boxes and cases at community-estimated rates. It has no Pokémon sets."
       />
@@ -107,7 +108,7 @@ export const OpenPacksPage: React.FC<OpenPacksPageProps> = ({ service }) => {
             Switch to One Piece
           </button>
           <Link to="/packs" className="btn-secondary">
-            Pokémon play-money packs
+            {playMoneyPacksLabel(false)}
           </Link>
         </div>
       </section>
@@ -123,6 +124,7 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
   const [oddsReload, setOddsReload] = useState(0);
   const [rip, setRip] = useState<RipState>({ status: 'idle' });
   const ripAbort = useRef<AbortController | null>(null);
+  const slowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [sessionPacks, setSessionPacks] = useState<OpenedPack[]>([]);
   const [boxSession, setBoxSession] = useState<BoxSession | null>(null);
@@ -136,7 +138,7 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
   const [bulkCount, setBulkCount] = useState(5);
   const [lastBulkCount, setLastBulkCount] = useState(5);
 
-  const sets = setsState.status === 'ready' ? setsState.sets : [];
+  const sets = useMemo(() => (setsState.status === 'ready' ? setsState.sets : []), [setsState]);
   const isOpening = rip.status === 'loading';
 
   useEffect(() => {
@@ -189,18 +191,27 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
     return () => controller.abort();
   }, [service, selectedCode, oddsReload]);
 
+  /** Stop waiting on the rip in flight: its request and its timer both end here. */
+  const dropRip = useCallback(() => {
+    ripAbort.current?.abort();
+    ripAbort.current = null;
+    if (slowTimer.current) clearTimeout(slowTimer.current);
+    slowTimer.current = null;
+  }, []);
+
   // Leaving the page drops whatever rip is still waiting.
-  useEffect(() => () => ripAbort.current?.abort(), []);
+  useEffect(() => dropRip, [dropRip]);
 
   const runOpening = useCallback(
     async (opening: SetOpening) => {
-      ripAbort.current?.abort();
+      dropRip();
       const controller = new AbortController();
       ripAbort.current = controller;
       setRip({ status: 'loading', opening, slow: false });
-      const slowTimer = setTimeout(() => {
+      const timer = setTimeout(() => {
         if (!controller.signal.aborted) setRip({ status: 'loading', opening, slow: true });
       }, SLOW_AFTER_MS);
+      slowTimer.current = timer;
       try {
         const result = await service.resolveOpening(opening, { signal: controller.signal });
         if (controller.signal.aborted) return;
@@ -222,10 +233,11 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
         if (controller.signal.aborted) return;
         setRip({ status: 'failed', opening, error: asSimError(error) });
       } finally {
-        clearTimeout(slowTimer);
+        clearTimeout(timer);
+        if (slowTimer.current === timer) slowTimer.current = null;
       }
     },
-    [service]
+    [service, dropRip]
   );
 
   const startOpening = (kind: OpeningKind, boxCount = 1) => {
@@ -235,8 +247,7 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
   };
 
   const cancelOpening = () => {
-    ripAbort.current?.abort();
-    ripAbort.current = null;
+    dropRip();
     setRip({ status: 'idle' });
   };
 
@@ -279,7 +290,7 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
   return (
     <PageShell>
       <PageHeader
-        title="One Piece set simulator"
+        title={SET_SIMULATOR_LABEL}
         meta="Simulated"
         description="Pick a set and open a pack, box or case at community-estimated rates for that set. Pulls you keep go to a simulated collection, separate from your vault."
       />
@@ -310,25 +321,20 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
             <label htmlFor="op-set-select" className="text-[13px] font-medium">
               Set
             </label>
-            <div className="relative min-w-[15rem]">
-              <select
-                id="op-set-select"
-                value={selectedCode}
-                onChange={(e) => setSelectedCode(e.target.value)}
-                disabled={isOpening}
-                className="input h-10 w-full cursor-pointer appearance-none pr-10"
-              >
-                {sets.map((s) => (
-                  <option key={s.code} value={s.code}>
-                    {s.code} — {s.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
-                aria-hidden
-              />
-            </div>
+            {/* Selects carry the app's own caret, so none is drawn here. */}
+            <select
+              id="op-set-select"
+              value={selectedCode}
+              onChange={(e) => setSelectedCode(e.target.value)}
+              disabled={isOpening}
+              className="input h-10 w-auto min-w-[15rem] cursor-pointer pr-10"
+            >
+              {sets.map((s) => (
+                <option key={s.code} value={s.code}>
+                  {s.code} · {s.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* What to open */}

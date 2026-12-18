@@ -11,6 +11,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 ENV PORT=5001
+# app.py binds to loopback unless HOST is set; inside a container it must listen on all interfaces.
+ENV HOST=0.0.0.0
 ENV FLASK_DEBUG=false
 
 EXPOSE 5001

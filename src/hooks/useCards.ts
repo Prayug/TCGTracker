@@ -173,6 +173,8 @@ const IDLE_MEMORY: MemoryState = {
   cap: Infinity,
 };
 
+const NO_FACETS: CatalogFacets = { sets: [], rarities: [], types: [], finishes: [] };
+
 /**
  * Catalog results for the Browse page.
  *
@@ -189,10 +191,14 @@ export function useCatalogBrowse(
   options: { mode: CatalogBrowseMode; initialCount?: number }
 ): CatalogBrowse {
   const { mode } = options;
-  const initialCount = useRef(options.initialCount ?? CATALOG_PAGE_SIZE);
+  /** What a restored view had on screen, and the view it was saved for (the first one asked). */
+  const restored = useRef<{ count: number; key: string | null }>({
+    count: options.initialCount ?? CATALOG_PAGE_SIZE,
+    key: null,
+  });
   const [server, setServer] = useState<ServerState>(IDLE_SERVER);
   const [memory, setMemory] = useState<MemoryState>(IDLE_MEMORY);
-  const [revealed, setRevealed] = useState(initialCount.current);
+  const [revealed, setRevealed] = useState(restored.current.count);
   const [legacy, setLegacy] = useState(browseEndpointMissing);
   const [attempt, setAttempt] = useState(0);
   const moreAbort = useRef<AbortController | null>(null);
@@ -209,11 +215,17 @@ export function useCatalogBrowse(
   const useServer = game === 'pokemon' && !legacy;
   const universeKey = `${game}|${language}|${q.trim().toLowerCase()}`;
   const serverKey = `${universeKey}|${sort}|${quick}|${set}|${rarity}|${type}|${price}|${finish}|${mode}`;
-  // One Piece without a search is scoped by the chosen set.
-  const memoryKey =
-    game === 'onepiece' && !q.trim()
-      ? `${universeKey}|set:${set}|${mode}`
-      : `${universeKey}|${mode}`;
+  // One Piece without a search (one letter is too short to search by) is scoped by the chosen set.
+  const scopedBySet = game === 'onepiece' && q.trim().length < 2;
+  const memoryKey = scopedBySet ? `${universeKey}|set:${set}|${mode}` : `${universeKey}|${mode}`;
+
+  // Reading the count must not use it up: an effect can run twice for one view (StrictMode
+  // mounts, a retry), and each run has to ask for the same cards. A different view gets one page.
+  const firstCount = useCallback((viewKey: string): number => {
+    if (restored.current.key == null) restored.current.key = viewKey;
+    if (restored.current.key !== viewKey) restored.current.count = CATALOG_PAGE_SIZE;
+    return Math.max(restored.current.count, CATALOG_PAGE_SIZE);
+  }, []);
 
   /* ── server-paged results ── */
   useEffect(() => {
@@ -223,11 +235,7 @@ export function useCatalogBrowse(
     }
     const controller = new AbortController();
     moreAbort.current?.abort();
-    const limit =
-      mode === 'facets'
-        ? 0
-        : Math.min(Math.max(initialCount.current, CATALOG_PAGE_SIZE), MAX_REQUEST);
-    initialCount.current = CATALOG_PAGE_SIZE;
+    const limit = mode === 'facets' ? 0 : Math.min(firstCount(serverKey), MAX_REQUEST);
     setServer((prev) => ({
       key: serverKey,
       universeKey,
@@ -259,6 +267,8 @@ export function useCatalogBrowse(
         if (controller.signal.aborted) return;
         if (err instanceof BrowseEndpointMissing) {
           browseEndpointMissing = true;
+          // The older search answers for the same view, so it inherits a restored count.
+          restored.current.key = null;
           setLegacy(true);
           return;
         }
@@ -266,7 +276,7 @@ export function useCatalogBrowse(
         setServer((prev) => ({ ...prev, cards: [], status: 'error', loadingMore: false }));
       });
     return () => controller.abort();
-  }, [useServer, mode, serverKey, universeKey, stable, attempt]);
+  }, [useServer, mode, serverKey, universeKey, stable, attempt, firstCount]);
 
   const loadMoreServer = useCallback(() => {
     if (server.status !== 'ready' || server.loadingMore || server.total == null) return;
@@ -304,8 +314,7 @@ export function useCatalogBrowse(
     }
     let alive = true;
     const term = q.trim();
-    setRevealed(Math.max(initialCount.current, CATALOG_PAGE_SIZE));
-    initialCount.current = CATALOG_PAGE_SIZE;
+    setRevealed(firstCount(memoryKey));
     setMemory((prev) => ({
       ...IDLE_MEMORY,
       key: memoryKey,
@@ -350,8 +359,14 @@ export function useCatalogBrowse(
           finishes: [],
         };
         const chosen = set ? sets.find((s) => s.name === set) : undefined;
-        const cards =
+        const listed =
           chosen && mode === 'results' ? await onePieceApi.getSetCards(chosen.id) : null;
+        // A single letter cannot search the catalog, but it still narrows the chosen set.
+        const letter = term.toLowerCase();
+        const cards =
+          listed && letter
+            ? listed.filter((c) => `${c.name} ${c.number ?? ''}`.toLowerCase().includes(letter))
+            : listed;
         if (alive)
           setMemory({
             key: memoryKey,
@@ -369,7 +384,7 @@ export function useCatalogBrowse(
     return () => {
       alive = false;
     };
-  }, [useServer, mode, memoryKey, game, q, set, language, attempt]);
+  }, [useServer, mode, memoryKey, game, q, set, language, attempt, firstCount]);
 
   const memoryView = useMemo(() => {
     const cards = memory.cards ? dedupeCards(memory.cards) : null;
@@ -387,16 +402,20 @@ export function useCatalogBrowse(
     setAttempt((n) => n + 1);
   }, []);
 
+  // State set from an effect trails the query by one render. Until it catches up, nothing held
+  // was counted for the query being asked, so it reads as pending, never as the last answer.
   if (useServer) {
-    const total = server.status === 'ready' ? server.total : null;
+    const current = server.key === serverKey;
+    const sameSearch = server.universeKey === universeKey;
+    const total = current && server.status === 'ready' ? server.total : null;
     return {
       cards: mode === 'results' ? server.cards : [],
       total,
-      universe: server.universe,
-      facets: server.facets,
-      isLoading: server.status === 'loading',
+      universe: sameSearch ? server.universe : null,
+      facets: sameSearch ? server.facets : null,
+      isLoading: mode !== 'off' && (!current || server.status === 'loading'),
       isLoadingMore: server.loadingMore,
-      error: server.status === 'error' ? FAILED : null,
+      error: current && server.status === 'error' ? FAILED : null,
       hasMore: total != null && server.cards.length < total,
       loadMore: loadMoreServer,
       refetch,
@@ -405,20 +424,33 @@ export function useCatalogBrowse(
     };
   }
 
-  const ready = memory.status === 'ready' && memory.key === memoryKey;
-  const matching = ready && memoryView ? memoryView.matching : null;
+  const current = memory.key === memoryKey;
+  const ready = current && memory.status === 'ready';
+  const view = ready ? memoryView : null;
+  const matching = view ? view.matching : null;
+  let facets: CatalogFacets | null = view ? view.facets : null;
+  if (scopedBySet && memory.setOptions) {
+    // The set list is the way in: every set stays on offer whichever one is open and while
+    // the next one loads. The open set shows the prints listed for it.
+    facets = {
+      ...(facets ?? NO_FACETS),
+      sets: memory.setOptions.sets.map((option) =>
+        view && option.value === set ? { value: option.value, count: view.universe } : option
+      ),
+    };
+  }
   return {
     cards: mode === 'results' && matching ? matching.slice(0, revealed) : [],
     total: matching ? matching.length : null,
-    universe: ready && memoryView ? memoryView.universe : null,
-    facets: ready ? (memoryView?.facets ?? memory.setOptions) : null,
-    isLoading: memory.status === 'loading',
+    universe: view ? view.universe : null,
+    facets,
+    isLoading: mode !== 'off' && (!current || memory.status === 'loading'),
     isLoadingMore: false,
-    error: memory.status === 'error' ? FAILED : null,
+    error: current && memory.status === 'error' ? FAILED : null,
     hasMore: matching != null && revealed < matching.length,
     loadMore: () => setRevealed((n) => n + CATALOG_PAGE_SIZE),
     refetch,
-    cappedAt: ready && memoryView && memoryView.universe >= memory.cap ? memoryView.universe : null,
+    cappedAt: view && view.universe >= memory.cap ? view.universe : null,
     needsScope: ready && memory.needsScope,
   };
 }

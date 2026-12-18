@@ -24,6 +24,10 @@ AXES = ("centering", "corners", "edges", "surface")
 HEURISTIC_BAND = {"corners": 1.0, "edges": 1.0, "surface": 1.5}
 
 CERTIFICATION_NOTE = "This is an estimate from photos. It is not a grade from a grading company."
+DISTRIBUTION_WITHHELD = (
+    "No odds per grade are stated: there is no calibration on real graded cards to base them on. "
+    "Use the low to high range."
+)
 
 # What two straight-on photos cannot establish, however good they are.
 CANNOT_RULE_OUT: list[dict[str, str]] = [
@@ -75,7 +79,9 @@ def _side_axis(axis: str, side_result: dict[str, Any] | None) -> dict[str, Any] 
             "uncertainty": None,
         }
     else:
-        score = float(cat.score)
+        # The contract promises half steps. A classical detector's 9.3 would
+        # claim a precision that nothing here has measured.
+        score = _snap(cat.score)
         if axis == "centering":
             low = cat.score_low if cat.score_low is not None else score
             high = cat.score_high if cat.score_high is not None else score
@@ -300,3 +306,9 @@ def attach_contract(
         models.append(entry)
     result["models"] = models
     result["estimatedGradedValue"] = None
+
+    # A share per grade is a probability claim. It needs a calibration fitted on
+    # real graded cards (models/calibration.json has none), so the estimate is
+    # stated as a range and the distribution is withheld rather than shaped by hand.
+    result["overall"]["distribution"] = {"status": "withheld", "reason": DISTRIBUTION_WITHHELD, "bins": []}
+    result["psaDistribution"] = []

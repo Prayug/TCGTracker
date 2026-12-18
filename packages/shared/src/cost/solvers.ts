@@ -374,9 +374,19 @@ export type MinGemProbability =
       scenario: 'two-outcome';
     }
   | {
-      /** Even a miss matches the alternative: any chance will do. */
+      /** Both results match the alternative: any chance will do. */
       status: 'always';
       scenario: 'two-outcome';
+    }
+  | {
+      /**
+       * The miss matches the alternative and the hit does not, so the "hit" is
+       * the worse result and no minimum chance of it helps. Seen when a higher
+       * grade is priced under a lower one.
+       */
+      status: 'inverted';
+      scenario: 'two-outcome';
+      message: string;
     }
   | {
       /** Even a certain hit falls short of the alternative. */
@@ -396,7 +406,15 @@ export function solveMinGemProbability(input: GemProbabilityInput): MinGemProbab
   assertCents(input.missCents, 'miss value');
   assertCents(input.alternativeCents, 'alternative value');
   const { hitCents, missCents, alternativeCents } = input;
-  if (missCents >= alternativeCents) return { status: 'always', scenario: 'two-outcome' };
+  if (missCents >= alternativeCents) {
+    if (hitCents >= alternativeCents) return { status: 'always', scenario: 'two-outcome' };
+    return {
+      status: 'inverted',
+      scenario: 'two-outcome',
+      message:
+        'The miss matches the alternative and the hit does not, so there is no minimum chance to clear.',
+    };
+  }
   if (hitCents < alternativeCents) {
     return {
       status: 'impossible',

@@ -10,6 +10,7 @@ import { gradingMigrations } from '../../db/migrationModules/grading';
 import { createCaptureSessionStore } from '../../services/captureSessionStore';
 import { OperationLedger } from '../../services/vision/operationLedger';
 import { FakeVisionServer, startFakeVisionServer } from '../../test/fakeVisionServer';
+import { RECORDED_GRADE_ANSWER } from '../../test/fixtures/visionGradeRecorded';
 import { JPEG_BACK_B64, JPEG_EXIF_GPS_B64, JPEG_FRONT_B64 } from '../../test/fixtures/visionImages';
 import { createGradingRouter, OperationPayload } from '../grading';
 
@@ -221,6 +222,16 @@ describe('grading routes with a fake vision service', () => {
         reason: 'OpenCV is not installed in the vision service.',
       });
       expect(r.capabilities.grade).toMatchObject({ ready: false, code: 'vision_not_ready' });
+      // The service refuses a photo for identification too while its image
+      // pipeline is down, so the scanner must not offer to send one.
+      expect(r.referenceIndex.pokemon.cards).toBeGreaterThan(0);
+      expect(r.capabilities.identify.pokemon).toMatchObject({
+        ready: false,
+        code: 'vision_not_ready',
+        reason: 'OpenCV is not installed in the vision service.',
+      });
+      // A game with no index says so first: that is the thing to fix for it.
+      expect(r.capabilities.identify.onepiece.code).toBe('no_reference_index');
     });
 
     it('an older service without /readiness is not mistaken for a ready one', async () => {
@@ -387,6 +398,82 @@ describe('grading routes with a fake vision service', () => {
         estimated: 0,
         withheld: 1,
         avgGrade: null,
+      });
+    });
+
+    it('keeps the real service\u2019s answer intact: surface unknown, shadow model numbers not scores', async () => {
+      // The answer the Python service gave for a drawn card on 2026-12-18. It
+      // withholds surface, and its shadow models report 2, 4 and 7 for it.
+      fake.state.grade = 'recorded';
+      const token = tokenFor(7);
+      const res = await analyze(OP(12), { image: FRONT, backImage: BACK }, token);
+      expect(res.status).toBe(200);
+      const { grading } = res.body.data;
+      const reason = (RECORDED_GRADE_ANSWER.grading.surface as { withheldReason: string })
+        .withheldReason;
+      expect(reason).toMatch(/Surface wear was not scored/);
+      expect(grading.axes.surface).toMatchObject({
+        score: null,
+        status: 'withheld',
+        reason,
+        uncertainty: null,
+        sources: [],
+      });
+      expect(grading.surface).toMatchObject({
+        score: null,
+        withheld: true,
+        withheldReason: reason,
+      });
+      expect(grading.front.surface.score).toBeNull();
+      expect(grading.back.surface.score).toBeNull();
+      expect(grading.axes.centering).toMatchObject({
+        score: 10,
+        status: 'measured',
+        uncertainty: { low: 10, high: 10, basis: 'border-fit' },
+      });
+      expect(grading.axes.corners.uncertainty).toEqual({
+        low: 9,
+        high: 10,
+        basis: 'heuristic-band',
+      });
+      expect(grading.overall).toMatchObject({
+        estimate: 10,
+        status: 'measured',
+        low: 8,
+        high: 10,
+        axesUsed: ['centering', 'corners', 'edges'],
+        axesWithheld: [{ axis: 'surface', reason }],
+        sidesUsed: ['front', 'back'],
+        method: 'bottleneck',
+      });
+      expect(grading.estimatedGradedValue).toBeNull();
+      // The shadow outputs are passed on as what they are, beside the report.
+      expect(grading.models).toEqual(RECORDED_GRADE_ANSWER.grading.models);
+      expect(grading.cannotRuleOut).toEqual(RECORDED_GRADE_ANSWER.grading.cannotRuleOut);
+
+      const [row] = await all<Record<string, unknown>>(db, 'SELECT * FROM grading_reports');
+      expect(row).toMatchObject({
+        grade: 10,
+        grade_status: 'measured',
+        centering_score: 10,
+        corners_score: 10,
+        edges_score: 10,
+        surface_score: null,
+        // The service names the models that scored; the active one is the engine on record.
+        engine_version: 'classical-cv@cv-2.0.0',
+      });
+      const history = await request(app)
+        .get('/api/grading/history')
+        .set('Authorization', `Bearer ${token}`);
+      expect(history.body.data.history[0]).toMatchObject({
+        grade: 10,
+        gradeStatus: 'measured',
+        gradeLow: 8,
+        gradeHigh: 10,
+      });
+      expect(history.body.data.history[0].axes.surface).toEqual({
+        score: null,
+        status: 'withheld',
       });
     });
 

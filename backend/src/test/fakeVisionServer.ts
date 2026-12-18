@@ -10,6 +10,7 @@
 import { createHash } from 'crypto';
 import http from 'http';
 import type { AddressInfo } from 'net';
+import { RECORDED_GRADE_ANSWER } from './fixtures/visionGradeRecorded';
 
 export type ReadinessScenario =
   | 'ready'
@@ -31,7 +32,9 @@ export type AnswerScenario =
   | 'not-ready'
   | 'internal-error'
   | 'garbage'
-  | 'hang';
+  | 'hang'
+  /** Grade only: an answer recorded from the real service (see fixtures/visionGradeRecorded). */
+  | 'recorded';
 
 export interface FakeVisionState {
   readiness: ReadinessScenario;
@@ -502,6 +505,7 @@ export async function startFakeVisionServer(port = 0): Promise<FakeVisionServer>
       if (kind === 'identify') {
         return answer(200, { success: true, identification: identification(scenario) });
       }
+      if (scenario === 'recorded') return answer(200, { ...RECORDED_GRADE_ANSWER });
       return answer(200, {
         success: true,
         grading: gradingBody(scenario, typeof body.backImage === 'string'),

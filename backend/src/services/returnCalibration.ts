@@ -328,11 +328,19 @@ export async function harvestBacktestSamples(
       continue;
     }
     try {
-      const result = await runBacktest(cutoff, windowDays, undefined, undefined, sampleSize, undefined, {
-        now,
-        seed: options.seed,
-        purpose: 'calibration_harvest',
-      });
+      const result = await runBacktest(
+        cutoff,
+        windowDays,
+        undefined,
+        undefined,
+        sampleSize,
+        undefined,
+        {
+          now,
+          seed: options.seed,
+          purpose: 'calibration_harvest',
+        }
+      );
       stored += await storeBacktestSamples(result);
     } catch (err) {
       logger.warn(`Calibration harvest failed for cutoff ${cutoff} (${windowDays}d):`, err);

@@ -1,78 +1,28 @@
 import { VaultCard } from '../types/pokemon';
 import { authService } from './authService';
-import { fetchRemoteVault, pushVaultToRemote } from './portfolioApiService';
+import { vaultClient } from '../features/vault/sync';
 
-const VAULT_STORAGE_KEY_LEGACY = 'tcg_vault_cards';
-const VAULT_STORAGE_KEY_POKEMON = 'tcg_vault_cards_pokemon';
-const VAULT_STORAGE_KEY_ONEPIECE = 'tcg_vault_cards_onepiece';
-const SYNC_FLAG_KEY = 'tcg_vault_synced';
-
+/**
+ * Called after sign-in. Sends this device's pending changes for the account,
+ * pulls what changed on the server and merges it lot by lot. Local lots are
+ * never replaced because the account has rows, and a guest vault is never
+ * merged into an account that already holds lots without the collector's
+ * decision (see `vaultClient.guestImportPreview`).
+ */
 export async function syncVaultOnLogin(): Promise<void> {
-  const user = authService.getUser();
-  if (!user) return;
-
-  try {
-    const local = readLocalVault();
-    const remote = await fetchRemoteVault();
-
-    if (remote.length > 0) {
-      writeLocalVault(remote);
-      localStorage.setItem(SYNC_FLAG_KEY, '1');
-      return;
-    }
-
-    if (local.length > 0) {
-      await pushVaultToRemote(local);
-      localStorage.setItem(SYNC_FLAG_KEY, '1');
-    }
-  } catch (error) {
-    console.warn('Vault sync failed — using local data:', error);
-  }
-}
-
-export async function syncVaultToServer(cards: VaultCard[]): Promise<void> {
   if (!authService.getUser()) return;
-  try {
-    await pushVaultToRemote(cards);
-  } catch (error) {
-    console.warn('Failed to sync vault to server:', error);
-  }
+  vaultClient.ensureProjection();
+  const status = await vaultClient.sync();
+  if (status.lastError) throw new Error(status.lastError);
 }
 
-function readLocalVault(): VaultCard[] {
-  const migrate = (key: string) => {
-    const stored = localStorage.getItem(key);
-    if (stored) {
-      try {
-        return JSON.parse(stored);
-      } catch {
-        return [];
-      }
-    }
-    return [];
-  };
-
-  // Read from legacy key if newer keys are empty (migration path)
-  const pokemonCards = migrate(VAULT_STORAGE_KEY_POKEMON);
-  const onePieceCards = migrate(VAULT_STORAGE_KEY_ONEPIECE);
-
-  if (pokemonCards.length === 0 && onePieceCards.length === 0) {
-    const legacy = migrate(VAULT_STORAGE_KEY_LEGACY);
-    if (legacy.length > 0) {
-      // Migrate legacy data — assume Pokemon if no game field
-      localStorage.setItem(VAULT_STORAGE_KEY_POKEMON, JSON.stringify(legacy));
-      localStorage.removeItem(VAULT_STORAGE_KEY_LEGACY);
-      return legacy;
-    }
-  }
-
-  return [...pokemonCards, ...onePieceCards];
-}
-
-function writeLocalVault(cards: VaultCard[]): void {
-  const pokemonCards = cards.filter((c) => !c.game || c.game === 'pokemon');
-  const onePieceCards = cards.filter((c) => c.game === 'onepiece');
-  localStorage.setItem(VAULT_STORAGE_KEY_POKEMON, JSON.stringify(pokemonCards));
-  localStorage.setItem(VAULT_STORAGE_KEY_ONEPIECE, JSON.stringify(onePieceCards));
-  window.dispatchEvent(new CustomEvent('tcg:vault-updated'));
+/**
+ * Kept for callers that used to push a whole array. The array is ignored: a
+ * list of cards can be one game's holdings, so it can never mean "this is the
+ * whole vault". Changes reach the server as the operations recorded by
+ * `vaultService` / `vaultClient`.
+ */
+export async function syncVaultToServer(_cards?: VaultCard[]): Promise<void> {
+  if (!authService.getUser()) return;
+  await vaultClient.sync();
 }

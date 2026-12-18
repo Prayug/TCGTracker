@@ -16,7 +16,7 @@ export interface ListingKindResult {
   exclusion: ListingExclusion | null;
   /** The words that decided it, for the review screen and the benchmark. */
   evidence: string | null;
-  /** Copies the price covers when the title states a quantity above one. */
+  /** Copies the price covers: one for a single, the stated count for a multiple, null when an excluded title states none. */
   quantity: number | null;
   /** Exclusion words that appear only in the description. */
   descriptionFlags: ListingExclusion[];
@@ -149,5 +149,5 @@ export function classifyListingKind(title: string, description?: string | null):
   if (quantity != null) {
     return { exclusion: 'lot', evidence: `quantity ${quantity}`, quantity, descriptionFlags };
   }
-  return { exclusion: null, evidence: null, quantity: null, descriptionFlags };
+  return { exclusion: null, evidence: null, quantity: 1, descriptionFlags };
 }

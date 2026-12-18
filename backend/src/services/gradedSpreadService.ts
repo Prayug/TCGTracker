@@ -79,7 +79,15 @@ export function spreadEconomics(input: {
    */
   declaredValue?: number | null;
 }): { gradingFee: number | null; netAfterFee: number | null } {
-  if (input.rawPrice == null || !(input.rawPrice > 0) || !(input.gradedPrice > 0)) {
+  if (
+    input.rawPrice == null ||
+    !(input.rawPrice > 0) ||
+    !(input.gradedPrice > 0) ||
+    // A figure outside the engine's exact range is a bad row, not a price.
+    !cost.isWorkableDollars(input.rawPrice) ||
+    !cost.isWorkableDollars(input.gradedPrice) ||
+    (input.declaredValue != null && !cost.isWorkableDollars(input.declaredValue))
+  ) {
     return { gradingFee: null, netAfterFee: null };
   }
   const rawCents = cost.toCents(input.rawPrice);

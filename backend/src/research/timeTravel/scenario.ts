@@ -98,7 +98,11 @@ export async function buildScenario(cutoff = SCENARIO_CUTOFF): Promise<Scenario>
   const rawCardIds: string[] = [];
   for (let i = 1; i <= 14; i++) {
     const cardId = `tt-raw-${pad(i)}`;
-    const uid = await addRawCard({ cardId, cardName: `Raw Card ${pad(i)}`, cardNumber: `${i}/100` });
+    const uid = await addRawCard({
+      cardId,
+      cardName: `Raw Card ${pad(i)}`,
+      cardNumber: `${i}/100`,
+    });
     const quotes = syntheticPath({
       start,
       points: HISTORY_DAYS + 1,
@@ -202,7 +206,13 @@ export async function appendFuture(scenario: Scenario): Promise<void> {
   });
   await addRawQuotes(
     rawWinner,
-    syntheticPath({ start: winnerStart, points: FUTURE_DAYS, startPrice: 30, drift: 0.06, seed: 401 })
+    syntheticPath({
+      start: winnerStart,
+      points: FUTURE_DAYS,
+      startPrice: 30,
+      drift: 0.06,
+      seed: 401,
+    })
   );
   const slabWinner = syntheticPath({
     start: winnerStart,

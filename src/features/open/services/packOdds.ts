@@ -231,6 +231,34 @@ export function packMarketValue(pack: OpenedPack): number {
   return fanCardsForPack(pack).reduce((sum, c) => sum + (c.marketPrice ?? 0), 0);
 }
 
+export interface CardsValue {
+  /** Sum of the priced cards in whole cents; null when none of them has a price. */
+  cents: number | null;
+  priced: number;
+  /** Cards with no market price. They are counted here, never read as $0. */
+  unpriced: number;
+}
+
+/** What a group of pulled cards is worth, keeping unpriced cards apart from the sum. */
+export function valueOfCards(
+  cards: ReadonlyArray<Pick<PullCard, 'marketPrice'> | null | undefined>
+): CardsValue {
+  let cents = 0;
+  let priced = 0;
+  let unpriced = 0;
+  for (const card of cards) {
+    if (!card) continue;
+    const price = card.marketPrice;
+    if (price != null && Number.isFinite(price) && price > 0) {
+      cents += Math.round(price * 100);
+      priced += 1;
+    } else {
+      unpriced += 1;
+    }
+  }
+  return { cents: priced > 0 ? cents : null, priced, unpriced };
+}
+
 function poolForHit(pools: RarityPools, rarity: OpRarity): PullCard[] {
   const map: Partial<Record<OpRarity, PullCard[]>> = {
     R: pools.R,

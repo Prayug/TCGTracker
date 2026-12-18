@@ -19,7 +19,7 @@ import { unifiedAlertService } from '../../services/unifiedAlertService';
 import { formatCurrency } from '../../utils/cardDisplay';
 import { PRICE_RANGES, type PriceRangeKey, slicePriceHistory } from '../../utils/chartDomain';
 import { useCardResearch, gradeLabel, graderLabel, type AnyCard } from './useCardResearch';
-import { figuresDisagree, resolveQuote } from './quote';
+import { compareFigures, resolveQuote, thesisFigure } from './quote';
 import { GradingCalculator } from './GradingCalculator';
 import { InvestmentResearch } from './InvestmentResearch';
 import { cn } from '@/lib/utils';
@@ -108,6 +108,8 @@ export function CardResearchPage() {
     catalogPrice: card?.marketPrice ?? null,
     finishLabel: finish?.label ?? 'Normal',
     isOnePiece: r.isOP,
+    finishKey: r.finish,
+    server: r.serverQuote,
   });
   const ranged = useMemo(() => slicePriceHistory(r.history, range), [r.history, range]);
   const first = ranged.find((p) => p.price > 0)?.price ?? null;
@@ -117,7 +119,16 @@ export function CardResearchPage() {
   const hi = ranged.length ? Math.max(...ranged.map((p) => p.price)) : null;
 
   const rawForGrading = quote.value;
-  const thesisDisagrees = figuresDisagree(r.thesis?.currentPrice, quote.value);
+  // Reconciled by what each number measures (finish, kind, condition, day),
+  // never by how far apart they are.
+  const thesisBasis = thesisFigure(r.thesis);
+  const thesisComparison = thesisBasis ? compareFigures(quote.basis, thesisBasis) : null;
+  const thesisDisagrees = Boolean(
+    thesisComparison &&
+      thesisComparison.comparable &&
+      (thesisComparison.sameBasisDisagreement ||
+        thesisComparison.differences.some((d) => d.code !== 'observed_day'))
+  );
 
   const goBack = () => {
     if (routeState.from) navigate(-1);
@@ -259,7 +270,7 @@ export function CardResearchPage() {
       kind: 'Model input',
       value: r.thesis.currentPrice,
       note: thesisDisagrees
-        ? 'Does not match this finish. See Investment research.'
+        ? (thesisComparison?.headline ?? 'Does not match this finish. See Investment research.')
         : 'Used by the analysis below',
       warn: thesisDisagrees,
     });

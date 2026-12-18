@@ -11,7 +11,11 @@
 import { pricing } from '@tcgtracker/shared';
 import { getDb } from '../../db/database';
 import { annotateDailyRows, rowEvidenceKey } from '../../pricing/carryForward';
-import { loadCompletedRuns, orderFinishes, type FinishOption } from '../../pricing/observationStore';
+import {
+  loadCompletedRuns,
+  orderFinishes,
+  type FinishOption,
+} from '../../pricing/observationStore';
 import { getCardQuote, type CardQuote } from '../../pricing/quoteService';
 import { PREDICTION_PRICE_SOURCES, PREDICTION_SOURCES_SQL } from '../predictionSources';
 import { analyzeBuyThesis } from './analyze';
@@ -220,9 +224,7 @@ async function loadPriceHistory(
       return list[list.length - 1].date;
     };
     const candidates = PREDICTION_PRICE_SOURCES.filter((source) => realBySource.has(source));
-    candidates.sort(
-      (x, y) => latestDay(y).localeCompare(latestDay(x)) || rank(x) - rank(y)
-    );
+    candidates.sort((x, y) => latestDay(y).localeCompare(latestDay(x)) || rank(x) - rank(y));
     feed = candidates[0] ?? null;
   }
   if (feed == null) return { points: [], feed: null, restatedRowsDropped: 0 };

@@ -434,10 +434,14 @@ router.get('/onepiece/:catalogId', async (req: Request, res: Response): Promise<
 router.get('/money-flow', async (req: Request, res: Response) => {
   const requestedDays = parseInt(req.query.days as string, 10) || 7;
   const days = requestedDays === 90 ? 90 : requestedDays === 30 ? 30 : 7;
-  const game = typeof req.query.game === 'string' && req.query.game ? req.query.game : 'pokemon';
+  // Only a missing game means Pokémon; anything else unrecognised is answered as unsupported.
+  const rawGame = req.query.game;
+  const game = rawGame == null || rawGame === '' ? 'pokemon' : String(rawGame);
   try {
-    const { getMoneyFlow } = await import('../services/moneyFlowService');
+    const { getMoneyFlow, ensureMarketWarm } = await import('../services/moneyFlowService');
     const payload = await getMoneyFlow(days, { game });
+    // Queued behind this window: the others are built before anyone asks for them.
+    void ensureMarketWarm();
     if (payload.market.status === 'computing') {
       // Nothing complete to serve yet: say so, and let the client come back.
       res.setHeader('Cache-Control', 'no-store');
@@ -464,8 +468,9 @@ router.get('/top-movers', async (req: Request, res: Response) => {
   const requestedFloor = Number.parseFloat(req.query.minPrice as string);
   const limit = Math.min(Math.max(requestedLimit, 1), 50);
   try {
-    const { normalizeMoverWindow, unsupportedMoversResponse } =
-      await import('../services/moverSummaryService');
+    const { normalizeMoverWindow, unsupportedMoversResponse } = await import(
+      '../services/moverSummaryService'
+    );
     const { parseMoverGame } = await import('../services/moverFeeds');
     const days = normalizeMoverWindow(clampNumber(requestedDays, 1, 365));
     const game = parseMoverGame(req.query.game);
@@ -475,6 +480,7 @@ router.get('/top-movers', async (req: Request, res: Response) => {
           minPrice: Number.isFinite(requestedFloor) && requestedFloor > 0 ? requestedFloor : null,
         })
       : unsupportedMoversResponse(String(req.query.game), 'raw', days, new Date());
+    void (await import('../services/moneyFlowService')).ensureMarketWarm();
     if (payload.market.status === 'computing') {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Retry-After', '3');
@@ -500,8 +506,9 @@ router.get('/top-slab-movers', async (req: Request, res: Response) => {
   const limit = Math.min(Math.max(requestedLimit, 1), 50);
   try {
     const { getSlabTopMovers } = await import('../services/slabTopMovers');
-    const { normalizeMoverWindow, unsupportedMoversResponse } =
-      await import('../services/moverSummaryService');
+    const { normalizeMoverWindow, unsupportedMoversResponse } = await import(
+      '../services/moverSummaryService'
+    );
     const { parseMoverGame } = await import('../services/moverFeeds');
     const days = normalizeMoverWindow(clampNumber(requestedDays, 1, 365));
     const game = parseMoverGame(req.query.game);
@@ -511,6 +518,7 @@ router.get('/top-slab-movers', async (req: Request, res: Response) => {
           minPrice: Number.isFinite(requestedFloor) && requestedFloor > 0 ? requestedFloor : null,
         })
       : unsupportedMoversResponse(String(req.query.game), 'psa10', days, new Date());
+    void (await import('../services/moneyFlowService')).ensureMarketWarm();
     if (payload.market.status === 'computing') {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Retry-After', '3');

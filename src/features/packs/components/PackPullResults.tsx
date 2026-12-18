@@ -45,7 +45,8 @@ function SummaryBand({
           </p>
         </div>
         <div className="px-3 py-2.5 sm:px-4">
-          <p className="text-[11.5px] font-medium text-ink-muted">P/L</p>
+          {/* Play money against the pack price: never the vault's profit and loss. */}
+          <p className="text-[11.5px] font-medium text-ink-muted">Versus price</p>
           <p
             className={cn(
               'mt-0.5 text-lg font-bold tabular-nums leading-none sm:text-xl',

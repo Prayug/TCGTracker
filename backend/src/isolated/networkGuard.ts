@@ -47,10 +47,21 @@ function readTarget(args: unknown[]): ConnectTarget {
   return {};
 }
 
+/**
+ * The unguarded `connect`, kept on the prototype itself. `net` is one object per
+ * process while this module can be loaded more than once (each Jest test file
+ * gets its own copy), so a later copy replaces an earlier guard instead of
+ * wrapping it.
+ */
+const UNGUARDED = Symbol.for('tcgtracker.isolated.unguardedConnect');
+type GuardedPrototype = { [UNGUARDED]?: typeof net.Socket.prototype.connect };
+
 export function installNetworkGuard(allowHosts: string[]): void {
   if (installed) return;
   installed = true;
-  originalConnect = net.Socket.prototype.connect;
+  const prototype = net.Socket.prototype as typeof net.Socket.prototype & GuardedPrototype;
+  originalConnect = prototype[UNGUARDED] ?? prototype.connect;
+  prototype[UNGUARDED] = originalConnect;
   const original = originalConnect as (...a: unknown[]) => net.Socket;
 
   net.Socket.prototype.connect = function guardedConnect(this: net.Socket, ...args: unknown[]) {
@@ -72,7 +83,9 @@ export function installNetworkGuard(allowHosts: string[]): void {
 
 export function uninstallNetworkGuard(): void {
   if (!installed || !originalConnect) return;
-  net.Socket.prototype.connect = originalConnect;
+  const prototype = net.Socket.prototype as typeof net.Socket.prototype & GuardedPrototype;
+  prototype.connect = originalConnect;
+  delete prototype[UNGUARDED];
   originalConnect = null;
   installed = false;
 }

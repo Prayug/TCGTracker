@@ -28,7 +28,14 @@ beforeAll(async () => {
   await createSyntheticSchema();
   scenario = await buildScenario();
   const now = addDays(scenario.cutoff, 1);
-  rawRequest = { asset: 'raw', cutoff: scenario.cutoff, horizonDays: 30, sampleSize: 10, seed: 11, now };
+  rawRequest = {
+    asset: 'raw',
+    cutoff: scenario.cutoff,
+    horizonDays: 30,
+    sampleSize: 10,
+    seed: 11,
+    now,
+  };
   slabRequest = { asset: 'psa10', cutoff: scenario.cutoff, horizonDays: 30, now };
   frozenRaw = await freezeRun(rawRequest);
   frozenSlab = await freezeRun(slabRequest);
@@ -110,7 +117,9 @@ describe('after the future arrives', () => {
     expect(report.revisions.length).toBeGreaterThan(0);
     expect(report.revisions.every((d) => d.cause === 'revised_history' && d.id === uid)).toBe(true);
 
-    await dbRun(`DELETE FROM price_history WHERE uniqueIdentifier = ? AND source = 'tcgdex'`, [uid]);
+    await dbRun(`DELETE FROM price_history WHERE uniqueIdentifier = ? AND source = 'tcgdex'`, [
+      uid,
+    ]);
   });
 
   it('a calibration label backdated before the cutoff is reported as a revision', async () => {

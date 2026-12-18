@@ -7,9 +7,9 @@ import { PackFan } from './PackFan';
 import { opRarityStyle, OP_RARITY_LABELS } from './opRarityStyles';
 import { rarityRank } from '../services/onePiecePackService';
 import { formatCurrency } from '../../../utils/cardDisplay';
-import { BookPlus, Check, ChevronRight, Package, X } from 'lucide-react';
+import { BookPlus, Check, ChevronRight, Package } from 'lucide-react';
 import { cn } from '../../../lib/utils';
-import { fanCardsForPack, packMarketValue } from '../services/packOdds';
+import { fanCardsForPack, valueOfCards } from '../services/packOdds';
 
 interface BoxSessionModalProps {
   session: BoxSession | null;
@@ -17,6 +17,15 @@ interface BoxSessionModalProps {
   onClose: () => void;
   onSave: (cards: PullCard[], code: string, setName: string) => boolean;
 }
+
+interface PackProgress {
+  packId: string | null;
+  flipped: number[];
+  /** Every card of that pack has been turned. */
+  done: boolean;
+}
+
+const NO_PROGRESS: PackProgress = { packId: null, flipped: [], done: false };
 
 export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
   session,
@@ -26,24 +35,23 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
 }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [saved, setSaved] = useState(false);
-  const [packRipped, setPackRipped] = useState(false);
-  const [flippedIndices, setFlippedIndices] = useState<number[]>([]);
+  // What has been turned, tagged with the pack it was turned on: the next pack
+  // starts face down in the same render, so its cards are never counted early.
+  const [progress, setProgress] = useState<PackProgress>(NO_PROGRESS);
 
   useEffect(() => {
     if (isOpen && session) {
       setCurrentIndex(0);
       setSaved(false);
-      setPackRipped(false);
-      setFlippedIndices([]);
+      setProgress(NO_PROGRESS);
     }
   }, [isOpen, session]);
 
-  useEffect(() => {
-    setPackRipped(false);
-    setFlippedIndices([]);
-  }, [currentIndex]);
-
   const pack: OpenedPack | undefined = session?.packs[currentIndex];
+  const packId = pack?.id ?? null;
+  const onThisPack = progress.packId === packId;
+  const flippedIndices = onThisPack ? progress.flipped : NO_PROGRESS.flipped;
+  const packRipped = onThisPack && progress.done;
   const isDone = session ? currentIndex >= session.packs.length : false;
   const revealedCount = session ? Math.min(currentIndex + 1, session.packs.length) : 0;
 
@@ -57,24 +65,34 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
       .sort((a, b) => rarityRank(a.rarity) - rarityRank(b.rarity));
   }, [session, revealedCount]);
 
-  const liveBoxValue = useMemo(() => {
-    if (!session) return 0;
-    if (isDone) {
-      return session.packs.reduce((sum, p) => sum + packMarketValue(p), 0);
-    }
-    const completed = session.packs
-      .slice(0, currentIndex)
-      .reduce((sum, p) => sum + packMarketValue(p), 0);
-    const currentFlipped = flippedIndices.reduce(
-      (sum, i) => sum + (currentFanCards[i]?.marketPrice ?? 0),
-      0
-    );
-    return completed + currentFlipped;
+  // Finished packs count in full; the pack in hand counts only its turned cards.
+  const revealed = useMemo(() => {
+    if (!session) return valueOfCards([]);
+    const finished = session.packs
+      .slice(0, isDone ? session.packs.length : currentIndex)
+      .flatMap((p) => fanCardsForPack(p));
+    const inHand = isDone ? [] : flippedIndices.map((i) => currentFanCards[i]);
+    return valueOfCards([...finished, ...inHand]);
   }, [session, isDone, currentIndex, flippedIndices, currentFanCards]);
 
-  const handleFlippedChange = useCallback((indices: number[]) => {
-    setFlippedIndices(indices);
-  }, []);
+  const handleFlippedChange = useCallback(
+    (indices: number[]) =>
+      setProgress((prev) => ({
+        packId,
+        flipped: indices,
+        done: prev.packId === packId && prev.done,
+      })),
+    [packId]
+  );
+  const handlePackDone = useCallback(
+    () =>
+      setProgress((prev) => ({
+        packId,
+        flipped: prev.packId === packId ? prev.flipped : NO_PROGRESS.flipped,
+        done: true,
+      })),
+    [packId]
+  );
 
   if (!session) return null;
 
@@ -87,16 +105,20 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
   const footer = (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-baseline gap-2">
-        <span className="section-label">Box value</span>
+        <span className="section-label">{isDone ? 'Box value' : 'Revealed so far'}</span>
         <motion.span
-          key={liveBoxValue.toFixed(2)}
+          key={revealed.cents ?? 'none'}
           initial={{ opacity: 0.55, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.2 }}
           className="text-xl font-bold tabular-nums text-ink-primary"
+          data-testid="box-running-value"
         >
-          {formatCurrency(liveBoxValue)}
+          {revealed.cents == null ? '—' : formatCurrency(revealed.cents / 100)}
         </motion.span>
+        {revealed.unpriced > 0 ? (
+          <span className="text-xs text-ink-muted">{revealed.unpriced} unpriced</span>
+        ) : null}
       </div>
       <button
         type="button"
@@ -109,23 +131,21 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
   );
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="pack" footer={footer} variant="stage">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="pack"
+      footer={footer}
+      variant="stage"
+      ariaLabel={`${session.setName} booster box, simulated`}
+    >
       <div className="flex h-full flex-col">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className="section-label">
-              Booster box · {session.code} · {session.packs.length} packs
-            </p>
-            <h3 className="truncate text-xl font-bold text-ink-primary">{session.setName}</h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-lg p-2 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
-          >
-            <X className="h-5 w-5" />
-          </button>
+        {/* The dialog supplies the close button; the title leaves room for it. */}
+        <div className="min-w-0 pr-10">
+          <p className="section-label">
+            Booster box · {session.code} · {session.packs.length} packs
+          </p>
+          <h3 className="truncate text-xl font-bold text-ink-primary">{session.setName}</h3>
         </div>
 
         {/* Progress */}
@@ -214,7 +234,7 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
               <PackFan
                 key={pack.id}
                 cards={currentFanCards}
-                onDone={() => setPackRipped(true)}
+                onDone={handlePackDone}
                 onFlippedChange={handleFlippedChange}
               />
             </div>

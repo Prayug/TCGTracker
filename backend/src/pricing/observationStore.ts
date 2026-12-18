@@ -1,7 +1,12 @@
 import { pricing } from '@tcgtracker/shared';
 import { getDb } from '../db/database';
 import { allDbRows } from '../utils/dbAsync';
-import { annotateDailyRows, rowEvidenceKey, type CompletedRun, type DailyRow } from './carryForward';
+import {
+  annotateDailyRows,
+  rowEvidenceKey,
+  type CompletedRun,
+  type DailyRow,
+} from './carryForward';
 import { loadQuarantinedIdentifiers } from './mappingQuarantine';
 
 /**
@@ -130,7 +135,10 @@ export function orderFinishes(variantKeys: readonly string[]): FinishOption[] {
 }
 
 const isChannelLabel = (variantKey: string): boolean =>
-  variantKey.toLowerCase().replace(/[^a-z0-9]/g, '').startsWith('cardmarket');
+  variantKey
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .startsWith('cardmarket');
 
 /** Two rows that describe the same observation keep the first, in a fixed order. */
 function uniqueById(observations: pricing.PriceObservation[]): pricing.PriceObservation[] {
@@ -390,6 +398,73 @@ export async function loadOnePieceObservations(
         observations: uniqueById(observations),
       });
     }
+  }
+  return out;
+}
+
+/** One printing, as shown to a caller who has to choose between printings. */
+export interface OnePiecePrintRef {
+  catalogId: string;
+  cardImageId: string;
+  cardSetId: string;
+  cardName: string;
+  setId: string;
+  setName: string;
+}
+
+export type OnePieceIdMatch =
+  | { kind: 'print'; catalogId: string; matchedBy: 'catalog_id' | 'image_id' }
+  | { kind: 'ambiguous'; candidates: OnePiecePrintRef[] };
+
+/**
+ * Settles which printing a One Piece id names. The catalog id is the only key
+ * that is unique per printing; an image id (OP05-119, OP05-119_p1) can be
+ * carried by several (a reprint in another set, a serial-numbered copy), so it
+ * names a printing only when exactly one carries it. Otherwise every candidate
+ * is returned, ordered by catalog id, and nothing is chosen: never by price.
+ * Ids that match nothing are absent from the result.
+ */
+export async function matchOnePieceIds(
+  ids: readonly string[]
+): Promise<Map<string, OnePieceIdMatch>> {
+  const wanted = Array.from(new Set(ids.filter(Boolean)));
+  const out = new Map<string, OnePieceIdMatch>();
+  if (wanted.length === 0) return out;
+  const db = getDb();
+  const byImage = new Map<string, OnePiecePrintRef[]>();
+  for (const batch of chunked(wanted)) {
+    const marks = placeholders(batch.length);
+    const rows = await allDbRows<OnePiecePrintRef>(
+      db,
+      `SELECT catalogId, cardImageId, cardSetId, cardName, setId, setName
+       FROM onepiece_catalog
+       WHERE catalogId IN (${marks}) OR cardImageId IN (${marks})
+       ORDER BY catalogId ASC`,
+      [...batch, ...batch]
+    );
+    for (const row of rows) {
+      if (batch.indexOf(row.catalogId) >= 0) {
+        out.set(row.catalogId, {
+          kind: 'print',
+          catalogId: row.catalogId,
+          matchedBy: 'catalog_id',
+        });
+      }
+      const sharing = byImage.get(row.cardImageId) ?? [];
+      if (!sharing.some((print) => print.catalogId === row.catalogId)) sharing.push(row);
+      byImage.set(row.cardImageId, sharing);
+    }
+  }
+  for (const id of wanted) {
+    if (out.has(id)) continue;
+    const prints = byImage.get(id);
+    if (!prints || prints.length === 0) continue;
+    out.set(
+      id,
+      prints.length === 1
+        ? { kind: 'print', catalogId: prints[0].catalogId, matchedBy: 'image_id' }
+        : { kind: 'ambiguous', candidates: prints }
+    );
   }
   return out;
 }

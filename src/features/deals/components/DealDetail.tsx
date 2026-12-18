@@ -1,7 +1,28 @@
 import { X } from 'lucide-react';
 import { formatCurrency, formatPercent } from '../../../utils/cardDisplay';
-import type { Deal } from '../types';
-import { EVIDENCE_LABELS, RISK_FLAG_LABELS, isLiveAuction } from '../types';
+import type { Deal, IncorrectMatchReason } from '../types';
+import {
+  EVIDENCE_LABELS,
+  INCORRECT_MATCH_LABELS,
+  INCORRECT_MATCH_REASONS,
+  MATCH_CHECK_LABELS,
+  REVIEW_REASON_LABELS,
+  RISK_FLAG_LABELS,
+  isLiveAuction,
+} from '../types';
+import { moneyView } from '../moneyView';
+
+const CHECK_STATUS_LABELS = {
+  confirmed: 'Stated in the listing',
+  assumed: 'Assumed',
+  not_stated: 'Not stated',
+} as const;
+
+export type MatchVerdictHandler = (
+  deal: Deal,
+  verdict: 'correct' | 'incorrect',
+  reason: IncorrectMatchReason | null
+) => void;
 
 function formatUpdated(iso: string | null): string {
   if (!iso) return 'Unknown';
@@ -13,7 +34,20 @@ function formatUpdated(iso: string | null): string {
   return `Updated ${Math.round(hours / 24)}d ago`;
 }
 
-export function DealDetail({ deal, onClose }: { deal: Deal; onClose: () => void }) {
+export function DealDetail({
+  deal,
+  onClose,
+  onVerdict,
+  verdictNote,
+}: {
+  deal: Deal;
+  onClose: () => void;
+  /** One tap records whether this match is right; a wrong match takes its reason. */
+  onVerdict: MatchVerdictHandler;
+  /** What happened to the last tap, e.g. a sign-in prompt or a failure. */
+  verdictNote: string | null;
+}) {
+  const money = moneyView(deal);
   return (
     <>
       <div
@@ -77,7 +111,13 @@ export function DealDetail({ deal, onClose }: { deal: Deal; onClose: () => void 
               </div>
               <div>
                 <dt className="text-xs text-ink-muted">Shipping</dt>
-                <dd>{deal.shipping === 0 ? 'Free' : formatCurrency(deal.shipping)}</dd>
+                <dd>
+                  {deal.shippingKnown === false
+                    ? 'Not stated'
+                    : deal.shipping === 0
+                      ? 'Free'
+                      : formatCurrency(deal.shipping)}
+                </dd>
               </div>
               <div>
                 <dt className="text-xs text-ink-muted">Ends</dt>
@@ -128,16 +168,14 @@ export function DealDetail({ deal, onClose }: { deal: Deal; onClose: () => void 
           <section>
             <h3 className="section-label mb-2">Pricing Comparison</h3>
             <div className="rounded-xl border border-border-subtle bg-surface-inset p-3">
-              <p className="font-mono text-xl font-semibold text-ink-primary">
-                {formatCurrency(deal.allInCost)}{' '}
-                {isLiveAuction(deal) ? 'all-in at current bid' : 'all-in'}
-              </p>
-              <p className="text-sm text-ink-secondary">
-                {formatCurrency(deal.listingPrice)}
-                {deal.shipping > 0
-                  ? ` + ${formatCurrency(deal.shipping)} shipping`
-                  : ' · free shipping'}
-              </p>
+              <p className="text-xs text-ink-muted">{money.label}</p>
+              <p className="font-mono text-xl font-semibold text-ink-primary">{money.amount}</p>
+              <p className="text-sm text-ink-secondary">{money.parts.join(' + ')}</p>
+              <ul className="mt-1 text-xs text-ink-muted">
+                {money.caveats.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
               <p className="mt-2 text-sm">
                 Market value: {formatCurrency(deal.marketValue)}
                 {deal.nmMarketValue != null &&
@@ -167,7 +205,72 @@ export function DealDetail({ deal, onClose }: { deal: Deal; onClose: () => void 
                   Max bid for {deal.desiredAuctionMargin}% margin: {formatCurrency(deal.maxBid)}
                 </p>
               )}
+              {money.exit ? (
+                <div className="mt-3 border-t border-border-subtle pt-2">
+                  <p className="text-sm">
+                    If resold at market: {money.exit.proceeds} back
+                    {money.exit.net ? ` · ${money.exit.net}` : ''}
+                  </p>
+                  <p className="text-xs text-ink-muted">{money.exit.detail}</p>
+                </div>
+              ) : null}
             </div>
+          </section>
+
+          <section>
+            <h3 className="section-label mb-2">Is this the right card?</h3>
+            {deal.reviewReasons?.length ? (
+              <ul className="mb-2 space-y-1 text-sm text-warn">
+                {deal.reviewReasons.map((reason) => (
+                  <li key={reason}>{REVIEW_REASON_LABELS[reason]}</li>
+                ))}
+              </ul>
+            ) : null}
+            {deal.matchChecks?.length ? (
+              <dl className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-[13px]">
+                {deal.matchChecks.map((check) => (
+                  <div key={check.field} className="contents">
+                    <dt className="text-ink-secondary">{MATCH_CHECK_LABELS[check.field]}</dt>
+                    <dd className={check.status === 'confirmed' ? 'text-ink-primary' : 'text-warn'}>
+                      {CHECK_STATUS_LABELS[check.status]}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+            {deal.yourVerdict ? (
+              <p className="mb-2 text-[13px] text-ink-secondary">
+                You marked this match {deal.yourVerdict === 'correct' ? 'right' : 'wrong'}.
+              </p>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => onVerdict(deal, 'correct', null)}
+              className="btn-secondary h-9"
+            >
+              Yes, right card
+            </button>
+            <p className="mt-3 text-[13px] text-ink-secondary">No, it is a:</p>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {INCORRECT_MATCH_REASONS.map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => onVerdict(deal, 'incorrect', reason)}
+                  className="btn-ghost h-9 border border-border-subtle text-[12.5px]"
+                >
+                  {INCORRECT_MATCH_LABELS[reason]}
+                </button>
+              ))}
+            </div>
+            {verdictNote ? (
+              <p className="mt-2 text-[13px] text-ink-secondary" role="status">
+                {verdictNote}
+              </p>
+            ) : null}
+            <p className="mt-2 text-xs text-ink-muted">
+              A wrong match leaves your feed and is used to measure how often matching is right.
+            </p>
           </section>
 
           <section>

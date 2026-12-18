@@ -25,6 +25,7 @@ import { useGame } from '../../contexts/GameContext';
 import { useAuth } from '../../hooks/useAuth';
 import { env } from '../../config/env';
 import { browseSearchPath } from '../../utils/routes';
+import { packNavCommands } from '../../features/packs/packNav';
 
 const OPEN_EVENT = 'tcg:open-command-palette';
 
@@ -109,23 +110,8 @@ function getNavCommands(isOnePiece: boolean): NavCommand[] {
       keywords: 'binders plan planner page 3x3 organize collection',
       icon: Album,
     },
-    {
-      label: isOnePiece ? 'One Piece play-money packs' : 'Pokémon play-money packs',
-      to: '/packs',
-      keywords: 'packs pack shop play money tiered brackets rip simulator open /packs',
-      icon: Package,
-    },
-    // The set simulator only opens One Piece sets, so it is not offered under Pokémon.
-    ...(isOnePiece
-      ? [
-          {
-            label: 'One Piece set simulator',
-            to: '/open',
-            keywords: 'packs booster box case rip simulator open one piece /open',
-            icon: Package,
-          },
-        ]
-      : []),
+    // Which simulators are offered, and under what name, depends on the game.
+    ...packNavCommands(isOnePiece).map((command) => ({ ...command, icon: Package })),
     {
       label: 'Scan a card',
       to: '/scanner',

@@ -15,6 +15,8 @@ import gradingRouter from './routes/grading';
 import captureSessionsRouter from './routes/captureSessions';
 import tradesRouter from './routes/trades';
 import quotesRouter from './routes/quotes';
+import replayRouter from './routes/replay';
+import journalRouter from './routes/journal';
 import { getDb } from './db/database';
 import { isIsolatedEnv } from './isolated/isolation';
 import {
@@ -46,6 +48,7 @@ import { createAlertsRouter } from './routes/alerts';
 import { createPortfolioRouter } from './routes/portfolio';
 import { createBinderRouter } from './routes/binders';
 import { createWatchlistsRouter } from './routes/watchlists';
+import { createShowModeRouter } from './routes/showMode';
 
 export interface AppServices {
   authService: AuthService;
@@ -339,6 +342,9 @@ export function registerRoutes(app: express.Express, services: AppServices): voi
   app.use('/api/grading', gradingRouter);
   app.use('/api/trades', tradesRouter);
   app.use('/api/quotes', quotesRouter);
+  app.use('/api/show', createShowModeRouter(services));
+  app.use('/api/replay', replayRouter);
+  app.use('/api/journal', journalRouter);
   app.use('/api/capture-sessions', captureSessionLimiter, captureSessionsRouter);
 
   registerAdminRoutes(app);

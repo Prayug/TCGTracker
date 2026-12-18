@@ -97,7 +97,16 @@ const extraStorage = Object.fromEntries(
 );
 
 const engine = opt.browser === 'webkit' ? webkit : chromium;
-const browser = await engine.launch();
+// When the Chromium build this Playwright version pins is not installed, use a
+// preinstalled one: PW_CHROMIUM_PATH, or the path a managed container provides.
+const preinstalled = [process.env.PW_CHROMIUM_PATH, '/opt/pw-browsers/chromium'].find(
+  (candidate) => candidate && fs.existsSync(candidate)
+);
+const browser = await engine.launch(
+  engine === chromium && preinstalled && !fs.existsSync(chromium.executablePath())
+    ? { executablePath: preinstalled }
+    : {}
+);
 const index = [];
 
 for (const route of plan) {

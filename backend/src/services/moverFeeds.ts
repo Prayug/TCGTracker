@@ -201,10 +201,12 @@ export const pokemonRawFeed: MoverFeed = {
   latestDates: (limit, notBefore) =>
     walkDates(
       async (cursor) =>
-        (await dbGet<{ d: string | null }>(
-          'SELECT MAX(date) AS d FROM price_history WHERE date < ?',
-          [cursor]
-        ))?.d,
+        (
+          await dbGet<{ d: string | null }>(
+            'SELECT MAX(date) AS d FROM price_history WHERE date < ?',
+            [cursor]
+          )
+        )?.d,
       limit,
       notBefore
     ),
@@ -324,20 +326,24 @@ export const pokemonPsa10Feed: MoverFeed = {
   latestDates: (limit, notBefore) =>
     walkDates(
       async (cursor) =>
-        (await dbGet<{ d: string | null }>(
-          `SELECT MAX(date) AS d FROM graded_price_history
+        (
+          await dbGet<{ d: string | null }>(
+            `SELECT MAX(date) AS d FROM graded_price_history
            WHERE grader = 'psa' AND grade = '10' AND date < ?`,
-          [cursor]
-        ))?.d,
+            [cursor]
+          )
+        )?.d,
       limit,
       notBefore
     ),
   countOnDate: async (date) =>
-    (await dbGet<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM graded_price_history
+    (
+      await dbGet<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM graded_price_history
        WHERE grader = 'psa' AND grade = '10' AND date = ?`,
-      [date]
-    ))?.n ?? 0,
+        [date]
+      )
+    )?.n ?? 0,
   changeToken: () => tableChangeToken(pokemonPsa10Feed, 'graded_price_history'),
   scanDate: async (date) => {
     const rows = await dbAll<{
@@ -357,7 +363,8 @@ export const pokemonPsa10Feed: MoverFeed = {
     for (const row of rows) {
       const cents = toCents(row.price);
       if (cents <= 0) continue;
-      const productId = row.productId != null && row.productId !== '' ? String(row.productId) : null;
+      const productId =
+        row.productId != null && row.productId !== '' ? String(row.productId) : null;
       out.push({
         key: slabSeriesKey(row.cardId, row.variantKey),
         source: 'pricecharting',
@@ -408,7 +415,10 @@ export const pokemonPsa10Feed: MoverFeed = {
     type CatalogRow = FeedCatalogInfo & { variantKey: string };
     const byKey = new Map<string, CatalogRow>();
     const byCard = new Map<string, CatalogRow>();
-    const mappedImages = new Map<string, { imageSmall: string | null; imageLarge: string | null }>();
+    const mappedImages = new Map<
+      string,
+      { imageSmall: string | null; imageLarge: string | null }
+    >();
     for (const batch of chunks(cardIds, IN_CHUNK)) {
       const marks = batch.map(() => '?').join(',');
       const catalog = await dbAll<CatalogRow>(
@@ -494,18 +504,22 @@ export const onePieceRawFeed: MoverFeed = {
   latestDates: (limit, notBefore) =>
     walkDates(
       async (cursor) =>
-        (await dbGet<{ d: string | null }>(
-          'SELECT MAX(date) AS d FROM onepiece_price_history WHERE date < ?',
-          [cursor]
-        ))?.d,
+        (
+          await dbGet<{ d: string | null }>(
+            'SELECT MAX(date) AS d FROM onepiece_price_history WHERE date < ?',
+            [cursor]
+          )
+        )?.d,
       limit,
       notBefore
     ),
   countOnDate: async (date) =>
-    (await dbGet<{ n: number }>(
-      'SELECT COUNT(*) AS n FROM onepiece_price_history WHERE date = ?',
-      [date]
-    ))?.n ?? 0,
+    (
+      await dbGet<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM onepiece_price_history WHERE date = ?',
+        [date]
+      )
+    )?.n ?? 0,
   changeToken: () => tableChangeToken(onePieceRawFeed, 'onepiece_price_history'),
   scanDate: async (date) => {
     const rows = await dbAll<{ key: string; source: string; price: number | null }>(
@@ -517,7 +531,8 @@ export const onePieceRawFeed: MoverFeed = {
     const out: FeedRow[] = [];
     for (const row of rows) {
       const cents = toCents(row.price);
-      if (cents > 0) out.push({ key: row.key, source: row.source, cents, productId: null, meta: {} });
+      if (cents > 0)
+        out.push({ key: row.key, source: row.source, cents, productId: null, meta: {} });
     }
     return out;
   },

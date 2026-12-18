@@ -3,8 +3,10 @@ import {
   loadOnePieceObservations,
   loadPokemonObservations,
   loadSnapshotId,
+  matchOnePieceIds,
   type CardObservations,
   type FinishOption,
+  type OnePiecePrintRef,
 } from './observationStore';
 
 /**
@@ -128,12 +130,29 @@ export async function getCardQuotes(
   clock: QuoteClock,
   cutoffOverride?: string | null
 ): Promise<Array<CardQuote | null>> {
-  const cutoff = cutoffOverride && cutoffOverride.trim() !== '' ? cutoffOverride : defaultCutoff(clock);
-  const cutoffDay = pricing.marketDayOfInstant(cutoff) ?? cutoff.slice(0, 10);
-  const [loaded, snapshotId] = await Promise.all([loadFor(queries, cutoffDay), loadSnapshotId()]);
-  return queries.map((query) => {
+  const cutoff =
+    cutoffOverride && cutoffOverride.trim() !== '' ? cutoffOverride : defaultCutoff(clock);
+  // Each distinct cutoff loads its own rows, exactly as a single request for
+  // that cutoff would, so a list item and a single request share one answer
+  // and one trace reference.
+  const dayOf = (value: string): string => pricing.marketDayOfInstant(value) ?? value.slice(0, 10);
+  const effective = queries.map((query) => query.cutoff ?? cutoff);
+  const groups = new Map<string, CardQuoteQuery[]>();
+  queries.forEach((query, index) => {
+    const day = dayOf(effective[index]);
+    const group = groups.get(day);
+    if (group) group.push(query);
+    else groups.set(day, [query]);
+  });
+  const days = Array.from(groups.keys());
+  const [snapshotId, loadedByDay] = await Promise.all([
+    loadSnapshotId(),
+    Promise.all(days.map((day) => loadFor(groups.get(day) as CardQuoteQuery[], day))),
+  ]);
+  return queries.map((query, index) => {
+    const loaded = loadedByDay[days.indexOf(dayOf(effective[index]))];
     const rows = loaded.get(`${query.game}\u0001${query.cardId}`);
-    return rows ? resolveCardQuote(query, rows, query.cutoff ?? cutoff, snapshotId) : null;
+    return rows ? resolveCardQuote(query, rows, effective[index], snapshotId) : null;
   });
 }
 
@@ -143,6 +162,35 @@ export async function getCardQuote(
 ): Promise<CardQuote | null> {
   const [quote] = await getCardQuotes([query], clock, query.cutoff);
   return quote;
+}
+
+export type SettledQuery =
+  /** The query names one printing. `requestedId` is set when an image id was given instead of the catalog id. */
+  | { kind: 'query'; query: CardQuoteQuery; requestedId?: string }
+  /** A One Piece image id carried by more than one printing. The caller must name one by catalog id. */
+  | { kind: 'ambiguous'; requestedId: string; candidates: OnePiecePrintRef[] };
+
+/**
+ * Rewrites One Piece queries that carry an image id to the catalog id of the
+ * one printing it names, and marks those whose id is shared by several
+ * printings. Pokemon queries and unknown ids pass through unchanged.
+ */
+export async function settleQueries(queries: readonly CardQuoteQuery[]): Promise<SettledQuery[]> {
+  const onePieceIds = queries.filter((q) => q.game === 'onepiece').map((q) => q.cardId);
+  const matches = await matchOnePieceIds(onePieceIds);
+  return queries.map((query): SettledQuery => {
+    const match = query.game === 'onepiece' ? matches.get(query.cardId) : undefined;
+    if (!match) return { kind: 'query', query };
+    if (match.kind === 'ambiguous') {
+      return { kind: 'ambiguous', requestedId: query.cardId, candidates: match.candidates };
+    }
+    if (match.matchedBy === 'catalog_id') return { kind: 'query', query };
+    return {
+      kind: 'query',
+      query: { ...query, cardId: match.catalogId },
+      requestedId: query.cardId,
+    };
+  });
 }
 
 /** Compact form for list screens: the line at rest plus what is needed to open the receipt. */

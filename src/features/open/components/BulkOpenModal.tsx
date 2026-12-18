@@ -5,9 +5,9 @@ import { PullCardView } from './PullCardView';
 import { opRarityStyle, OP_RARITY_LABELS } from './opRarityStyles';
 import { rarityRank } from '../services/onePiecePackService';
 import { formatCurrency } from '../../../utils/cardDisplay';
-import { BookPlus, Check, Layers, Package, X } from 'lucide-react';
+import { BookPlus, Check, Layers, Package } from 'lucide-react';
 import { cn } from '../../../lib/utils';
-import { fanCardsForPack } from '../services/packOdds';
+import { fanCardsForPack, valueOfCards } from '../services/packOdds';
 
 interface BulkOpenModalProps {
   session: BulkOpenSession | null;
@@ -60,20 +60,31 @@ export const BulkOpenModal: React.FC<BulkOpenModalProps> = ({
     });
   }, [session]);
 
+  const allCards = useMemo(
+    () => (session ? session.boxes.flatMap((b) => b.packs.flatMap((p) => fanCardsForPack(p))) : []),
+    [session]
+  );
+  const total = useMemo(() => valueOfCards(allCards), [allCards]);
+
   if (!session) return null;
 
   const handleSave = () => {
-    const cards = session.boxes.flatMap((b) => b.packs.flatMap((p) => fanCardsForPack(p)));
-    setSaved(onSave(cards, session.code, session.setName));
+    setSaved(onSave(allCards, session.code, session.setName));
   };
 
   const footer = (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-baseline gap-2">
         <span className="section-label">Total value</span>
-        <span className="text-xl font-bold tabular-nums text-ink-primary">
-          {formatCurrency(session.totalValue)}
+        <span
+          className="text-xl font-bold tabular-nums text-ink-primary"
+          data-testid="bulk-total-value"
+        >
+          {total.cents == null ? '—' : formatCurrency(total.cents / 100)}
         </span>
+        {total.unpriced > 0 ? (
+          <span className="text-xs text-ink-muted">{total.unpriced} unpriced</span>
+        ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -110,24 +121,22 @@ export const BulkOpenModal: React.FC<BulkOpenModalProps> = ({
   );
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="pack" footer={footer} variant="stage">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="pack"
+      footer={footer}
+      variant="stage"
+      ariaLabel={`${session.setName} ${session.isCase ? 'case' : 'bulk opening'}, simulated`}
+    >
       <div className="flex h-full flex-col">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className="section-label">
-              {session.isCase ? 'Case rip' : 'Bulk rip'} · {session.code} · {session.boxCount}{' '}
-              {session.boxCount === 1 ? 'box' : 'boxes'} · {session.packCount} packs
-            </p>
-            <h3 className="truncate text-xl font-bold text-ink-primary">{session.setName}</h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded-lg p-2 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary"
-          >
-            <X className="h-5 w-5" />
-          </button>
+        {/* The dialog supplies the close button; the title leaves room for it. */}
+        <div className="min-w-0 pr-10">
+          <p className="section-label">
+            {session.isCase ? 'Case rip' : 'Bulk rip'} · {session.code} · {session.boxCount}{' '}
+            {session.boxCount === 1 ? 'box' : 'boxes'} · {session.packCount} packs
+          </p>
+          <h3 className="truncate text-xl font-bold text-ink-primary">{session.setName}</h3>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">

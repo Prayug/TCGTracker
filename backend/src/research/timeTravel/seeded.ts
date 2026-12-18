@@ -21,7 +21,11 @@ export function seededHash(seed: number | string, value: string): number {
  * highest-ranked pick, so samples at different cutoffs stay comparable.
  * Returned in ascending id order.
  */
-export function seededSample(ids: readonly string[], size: number, seed: number | string): string[] {
+export function seededSample(
+  ids: readonly string[],
+  size: number,
+  seed: number | string
+): string[] {
   const unique = [...new Set(ids)];
   if (size <= 0) return [];
   const ranked = unique

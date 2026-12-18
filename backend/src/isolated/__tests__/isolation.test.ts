@@ -7,7 +7,9 @@ import {
   isHostAllowed,
   isIsolatedDatabasePath,
   isolatedEnvOverrides,
+  proxyEnvKeys,
   readIsolation,
+  scrubProxyEnv,
   validateIsolatedBoot,
 } from '../isolation';
 import {
@@ -99,6 +101,41 @@ describe('isolated mode preflight', () => {
   });
 });
 
+describe('proxy settings in an isolated process', () => {
+  it('removes every proxy variable, whatever its case or prefix', () => {
+    const env: NodeJS.ProcessEnv = {
+      HTTPS_PROXY: 'http://127.0.0.1:9',
+      https_proxy: 'http://127.0.0.1:9',
+      HTTP_PROXY: 'http://127.0.0.1:9',
+      ALL_PROXY: 'socks5://127.0.0.1:9',
+      GLOBAL_AGENT_HTTPS_PROXY: 'http://127.0.0.1:9',
+      npm_config_https_proxy: 'http://127.0.0.1:9',
+      npm_config_proxy: 'http://127.0.0.1:9',
+      NODE_USE_ENV_PROXY: '1',
+      NO_PROXY: 'localhost',
+      PROXY_LIKE_NAME: 'kept',
+      DATABASE_PATH: ':memory:',
+    };
+    const removed = scrubProxyEnv(env);
+    expect(removed.sort()).toEqual(
+      [
+        'ALL_PROXY',
+        'GLOBAL_AGENT_HTTPS_PROXY',
+        'HTTPS_PROXY',
+        'HTTP_PROXY',
+        'NODE_USE_ENV_PROXY',
+        'https_proxy',
+        'npm_config_https_proxy',
+        'npm_config_proxy',
+      ].sort()
+    );
+    expect(proxyEnvKeys(env)).toEqual([]);
+    expect(env.NO_PROXY).toBe('localhost');
+    expect(env.PROXY_LIKE_NAME).toBe('kept');
+    expect(env.DATABASE_PATH).toBe(':memory:');
+  });
+});
+
 describe('isolated network guard', () => {
   afterEach(() => {
     uninstallNetworkGuard();
@@ -124,6 +161,22 @@ describe('isolated network guard', () => {
     expect(blockedConnections()).toEqual([
       expect.objectContaining({ host: 'api.ebay.com', port: 443 }),
     ]);
+  });
+
+  it('replaces an earlier guard instead of wrapping it, and restores the real connect', () => {
+    const unguarded = net.Socket.prototype.connect;
+    installNetworkGuard([]);
+    const first = net.Socket.prototype.connect;
+    expect(first).not.toBe(unguarded);
+    // A second copy of the module (as each test file loads) installs over the first.
+    jest.isolateModules(() => {
+      const second = jest.requireActual<typeof import('../networkGuard')>('../networkGuard');
+      second.installNetworkGuard([]);
+      expect(net.Socket.prototype.connect).not.toBe(first);
+      second.uninstallNetworkGuard();
+    });
+    expect(net.Socket.prototype.connect).toBe(unguarded);
+    uninstallNetworkGuard();
   });
 
   it('still connects to a loopback server', async () => {

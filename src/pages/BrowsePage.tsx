@@ -244,6 +244,8 @@ export function BrowsePage() {
   const rootRef = useRef<HTMLDivElement>(null);
   const railHeading = useRef<HTMLHeadingElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
+  /** Set while the drawer is in the page, including while it plays its exit. */
+  const drawerBody = useRef<HTMLDivElement>(null);
 
   const storeRailPref = (open: boolean) => {
     setRailPref(open);
@@ -292,17 +294,32 @@ export function BrowsePage() {
   useEffect(() => {
     if (wasOpen.current === panelOpen) return;
     wasOpen.current = panelOpen;
-    const frame = requestAnimationFrame(() => {
-      if (panelOpen) {
-        railHeading.current?.focus();
-        return;
-      }
-      const target = trigger.current?.isConnected
-        ? trigger.current
-        : findFiltersTrigger(rootRef.current);
-      target?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
+    let frame = 0;
+    let timer = 0;
+    if (panelOpen) {
+      frame = requestAnimationFrame(() => railHeading.current?.focus());
+    } else {
+      // A closing drawer holds its focus trap until its exit has played, then hands focus to
+      // whatever opened it, which is gone once results replace the landing page. So wait for
+      // the drawer to leave (about a second at most), and give focus to a control that exists.
+      let framesLeft = 90;
+      const restore = () => {
+        const target = trigger.current?.isConnected
+          ? trigger.current
+          : findFiltersTrigger(rootRef.current);
+        target?.focus();
+      };
+      const whenDrawerHasLeft = () => {
+        framesLeft -= 1;
+        if (drawerBody.current && framesLeft > 0) frame = requestAnimationFrame(whenDrawerHasLeft);
+        else timer = window.setTimeout(restore, 0);
+      };
+      frame = requestAnimationFrame(whenDrawerHasLeft);
+    }
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
   }, [panelOpen, isDrawer]);
 
   const onRailKeyDown = (e: React.KeyboardEvent) => {
@@ -450,6 +467,7 @@ export function BrowsePage() {
       onClose={closePanel}
       size="medium"
       ariaLabel="Catalog filters"
+      bodyRef={drawerBody}
       footer={
         <div className="flex items-center justify-between gap-3">
           <span className="font-mono text-[12.5px] text-ink-muted" aria-live="polite">

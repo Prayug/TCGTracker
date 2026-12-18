@@ -165,7 +165,24 @@ function emptyModel(error: string, defaults: CalculatorDefaults): CalculatorMode
   };
 }
 
+/**
+ * The engine refuses amounts it cannot hold exactly rather than lose cents.
+ * A mistyped field must not take the page down, so that refusal becomes the
+ * model's error and nothing is computed.
+ */
 export function buildCalculatorModel(inputs: CalculatorInputs): CalculatorModel {
+  try {
+    return computeCalculatorModel(inputs);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return emptyModel(
+      'One of these amounts is too large to work out exactly. Check for a mistyped figure.',
+      calculatorDefaults(inputs.grader, null)
+    );
+  }
+}
+
+function computeCalculatorModel(inputs: CalculatorInputs): CalculatorModel {
   const base = cost.DEFAULT_COST_ASSUMPTIONS;
   const outcomes: cost.GradeOutcomeInput[] = inputs.slabs.map((s) => ({
     key: s.key,

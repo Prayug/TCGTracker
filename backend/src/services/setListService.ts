@@ -31,6 +31,32 @@ const dbAll = <T>(sql: string, params: unknown[] = []): Promise<T[]> =>
     });
   });
 
+/** How long a failed set-metadata load is remembered before the upstream is tried again. */
+const SET_META_RETRY_MS = 60_000;
+let setMetaFailedAt: number | null = null;
+
+/**
+ * Series, logos and canonical ids come from the upstream set list. The sets
+ * themselves come from the local catalog, so an unreachable upstream leaves
+ * the list plainer, never empty or failing. Returns whether metadata is loaded.
+ */
+const loadSetMeta = async (now: number = Date.now()): Promise<boolean> => {
+  if (setMetaFailedAt != null && now - setMetaFailedAt < SET_META_RETRY_MS) return false;
+  try {
+    await setCodeService.initialize();
+    setMetaFailedAt = null;
+    return true;
+  } catch {
+    setMetaFailedAt = now;
+    return false;
+  }
+};
+
+/** Test hook: forget a remembered metadata failure. */
+export const resetSetMetaFailure = (): void => {
+  setMetaFailedAt = null;
+};
+
 const fetchRawSets = async (): Promise<RawSetRow[]> => {
   const catalogRows = await dbAll<RawSetRow>(
     `
@@ -60,15 +86,17 @@ const fetchRawSets = async (): Promise<RawSetRow[]> => {
 };
 
 export const getEnrichedSets = async (): Promise<EnrichedPokemonSet[]> => {
-  await setCodeService.initialize();
+  const hasMeta = await loadSetMeta();
 
   const rows = await fetchRawSets();
   const enriched: EnrichedPokemonSet[] = [];
 
   for (const row of rows) {
-    const apiMeta = setCodeService.resolveApiSet(row.id, row.name);
+    const apiMeta = hasMeta ? setCodeService.resolveApiSet(row.id, row.name) : undefined;
     const normalizedId =
-      apiMeta?.id || (await setCodeService.normalizeSetIdForImageUrl(row.id, row.name)) || row.id;
+      apiMeta?.id ||
+      (hasMeta ? await setCodeService.normalizeSetIdForImageUrl(row.id, row.name) : null) ||
+      row.id;
     const series = apiMeta?.series || '';
     const era = classifySetEra({
       id: apiMeta?.id || row.id,
@@ -101,7 +129,7 @@ export const getEnrichedSets = async (): Promise<EnrichedPokemonSet[]> => {
 };
 
 export const enrichSetById = async (setId: string): Promise<EnrichedPokemonSet | null> => {
-  await setCodeService.initialize();
+  const hasMeta = await loadSetMeta();
 
   const row = await new Promise<RawSetRow | undefined>((resolve, reject) => {
     getDb().get(
@@ -122,9 +150,11 @@ export const enrichSetById = async (setId: string): Promise<EnrichedPokemonSet |
 
   if (!row) return null;
 
-  const apiMeta = setCodeService.resolveApiSet(row.id, row.name);
+  const apiMeta = hasMeta ? setCodeService.resolveApiSet(row.id, row.name) : undefined;
   const normalizedId =
-    apiMeta?.id || (await setCodeService.normalizeSetIdForImageUrl(row.id, row.name)) || row.id;
+    apiMeta?.id ||
+    (hasMeta ? await setCodeService.normalizeSetIdForImageUrl(row.id, row.name) : null) ||
+    row.id;
   const series = apiMeta?.series || '';
   const era = classifySetEra({
     id: apiMeta?.id || row.id,

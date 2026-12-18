@@ -187,6 +187,11 @@ export function worthinessEconomics(input: {
   psa10Price: number;
   psa9Price?: number | null;
 }): WorthinessEconomics | null {
+  // A figure outside the engine's exact range is a bad row, not a price.
+  if (!cost.isWorkableDollars(input.rawPrice) || !cost.isWorkableDollars(input.psa10Price)) {
+    return null;
+  }
+  if (input.psa9Price != null && !cost.isWorkableDollars(input.psa9Price)) return null;
   const rawCents = cost.toCents(input.rawPrice);
   const psa9Cents =
     input.psa9Price != null && input.psa9Price > 0 ? cost.toCents(input.psa9Price) : null;
@@ -217,7 +222,7 @@ export function worthinessEconomics(input: {
   }
   const hurdle = cost.minGemProbabilityForDecision(result, '10', 'miss', 'sell-raw');
   const breakEvenGemRatePct =
-    hurdle == null || hurdle.status === 'impossible'
+    hurdle == null || hurdle.status === 'impossible' || hurdle.status === 'inverted'
       ? 100
       : hurdle.status === 'always'
         ? 0

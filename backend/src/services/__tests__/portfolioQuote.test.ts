@@ -115,7 +115,12 @@ describe('resolveVaultQuote', () => {
   });
 
   it('reads the legacy condition names as an ungraded Near Mint copy', async () => {
-    canonical.mockResolvedValue({ price: 12, uniqueIdentifier: 'u', date: '2026-12-17', source: '' });
+    canonical.mockResolvedValue({
+      price: 12,
+      uniqueIdentifier: 'u',
+      date: '2026-12-17',
+      source: '',
+    });
     for (const condition of ['raw', 'near-mint', 'NM']) {
       await expect(resolveVaultQuote(lot({ condition }), NOW)).resolves.toEqual({
         unitCents: 1200,
@@ -152,7 +157,12 @@ describe('resolveVaultQuote', () => {
 
   it('has no quote when nothing prices the lot: not zero', async () => {
     await expect(resolveVaultQuote(lot(), NOW)).resolves.toBeNull();
-    canonical.mockResolvedValue({ price: 0, uniqueIdentifier: 'u', date: '2026-12-17', source: 'x' });
+    canonical.mockResolvedValue({
+      price: 0,
+      uniqueIdentifier: 'u',
+      date: '2026-12-17',
+      source: 'x',
+    });
     await expect(resolveVaultQuote(lot({ card: { marketPrice: 0 } }), NOW)).resolves.toBeNull();
     canonical.mockRejectedValue(new Error('no such table'));
     await expect(resolveVaultQuote(lot(), NOW)).resolves.toBeNull();

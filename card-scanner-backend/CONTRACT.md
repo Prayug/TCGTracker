@@ -400,7 +400,12 @@ the fields below. New consumers should read only the new fields.
       "axesWithheld": [{ "axis": "surface", "reason": "Glare covers the lower right corner." }],
       "sidesUsed": ["front"],
       "method": "bottleneck",
-      "certification": "This is an estimate from photos. It is not a grade from a grading company."
+      "certification": "This is an estimate from photos. It is not a grade from a grading company.",
+      "distribution": {
+        "status": "withheld",
+        "reason": "No odds per grade are stated: there is no calibration on real graded cards to base them on. Use the low to high range.",
+        "bins": []
+      }
     },
     "claims": [
       {
@@ -413,6 +418,7 @@ the fields below. New consumers should read only the new fields.
         "label": "Whitening on the top left corner",
         "region": { "x": 0.0, "y": 0.0, "width": 0.14, "height": 0.14 },
         "regionSpace": "rectified",
+        "localized": true,
         "crop": "data:image/jpeg;base64,…",
         "mergedFrom": 2,
         "affectsScore": true
@@ -468,6 +474,16 @@ Rules the Node and TypeScript sides must preserve:
 - `overall.status` is `withheld` with `estimate: null` when fewer than two axes
   were measured or when centering, corners and edges are all withheld.
   `axesUsed` lists exactly the axes that fed `estimate`.
+- Axis scores and per-side scores are on half steps. `overall.estimate` is not:
+  with `method: "bottleneck"` it is `0.25 x mean + 0.75 x lowest` of the axes in
+  `axesUsed`, then lowered (never raised) by the flaws in `claims` that have
+  `affectsScore: true`, clamped to 1..10 and rounded to one decimal.
+  `overall.low` and `overall.high` are whole grades and widen when the surface
+  is withheld.
+- `overall.distribution` is `{ status: "withheld", reason, bins: [] }` until a
+  calibration fitted on real graded cards exists. The service states no chance
+  of a 10 or of any other grade, and the legacy `psaDistribution` is always
+  `[]`. Do not derive percentages from `estimate` on the client.
 - Legacy mirrors: `grading.grade` equals `overall.estimate` (so it can be
   `null`), and legacy `centering/corners/edges/surface.score` equal the axis
   scores, with `withheld: true` and `withheldReason` set when withheld.
@@ -487,6 +503,8 @@ are never used for training without a separate, explicit opt-in.
 - `/health` no longer reports features, providers or Ollama. Use `/readiness`.
 - `/api/reference-status` remains for old clients and now mirrors
   `/readiness.referenceIndex.pokemon` (`{ success, ready, cards, version }`).
+- `grading.psaDistribution` is always `[]`. It used to carry hand-shaped
+  percentages per grade (for example 48% for a 10) that no data supported.
 - `/api/grading-history/<cardId>` returns an empty list. The service no longer
   keeps graded photos in memory; history lives in the Node database.
 - `/api/grade-card-llm` returns `503 not_ready` unless `SCANNER_ENABLE_LLM=1`.

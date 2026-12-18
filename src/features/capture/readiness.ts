@@ -157,7 +157,7 @@ export function describeReadiness(
       code: 'api_offline',
       level: 'unavailable',
       title: 'The app server is not answering',
-      body: 'Photos you add stay in this tab and can be checked for blur and glare here. Send them once the connection is back.',
+      body: 'Nothing can be sent until the connection is back.',
       canSend: false,
       canLookUpTyped: false,
       phoneCapture: false,
@@ -237,7 +237,10 @@ export function describeReadiness(
         code: capability.code,
         level: 'unavailable',
         title: `${what} is not ready`,
-        body: 'The photo service is running but cannot measure photos yet. Photos you add stay in this tab and can be checked for blur and glare here.',
+        body:
+          task === 'grade'
+            ? 'The photo service is running but cannot measure photos yet.'
+            : 'The photo service is running but cannot read photos yet. Look the card up by name to carry on.',
         canSend: false,
         canLookUpTyped: false,
         fallbacks: UNAVAILABLE_FALLBACKS[task],
@@ -250,8 +253,8 @@ export function describeReadiness(
         title: `${what} is offline`,
         body:
           task === 'grade'
-            ? 'Photos you add stay in this tab and can be checked for blur and glare here. Send them for an estimate once it is back.'
-            : 'Look the card up by name to carry on. Photos you add stay in this tab and can be sent once it is back.',
+            ? 'Send your photos for an estimate once it is back.'
+            : 'Look the card up by name to carry on, or send your photos once it is back.',
         canSend: false,
         canLookUpTyped: false,
         fallbacks: UNAVAILABLE_FALLBACKS[task],

@@ -1,7 +1,14 @@
 import { buildApiUrl } from '../config/env';
 import '../config/apiClient';
 import axios from 'axios';
-import type { Deal, DealGame, DealSort, DealsResult, SavedEbayDeal } from '../features/deals/types';
+import type {
+  Deal,
+  DealGame,
+  DealSort,
+  DealsResult,
+  IncorrectMatchReason,
+  SavedEbayDeal,
+} from '../features/deals/types';
 
 export interface FetchDealsParams {
   game: DealGame;
@@ -22,6 +29,8 @@ export interface FetchDealsParams {
   desiredAuctionMargin?: number;
   /** 'full' walks every search again; true only checks listings new since the last scan. */
   refresh?: boolean | 'full';
+  /** The reader's sales tax as a percentage. Left out of totals when absent. */
+  taxRate?: number | null;
 }
 
 function toSearchParams(params: FetchDealsParams): URLSearchParams {
@@ -44,6 +53,7 @@ function toSearchParams(params: FetchDealsParams): URLSearchParams {
   if (params.desiredAuctionMargin != null) {
     q.set('desiredAuctionMargin', String(params.desiredAuctionMargin));
   }
+  if (params.taxRate != null && params.taxRate > 0) q.set('taxRate', String(params.taxRate));
   if (params.refresh) q.set('refresh', params.refresh === 'full' ? 'full' : '1');
   return q;
 }
@@ -107,6 +117,41 @@ export async function dismissDeal(listingId: string, game: DealGame): Promise<vo
   await axios.post(
     buildApiUrl(`/api/deals/${encodeURIComponent(listingId)}/dismiss`),
     { game },
+    { withCredentials: true }
+  );
+}
+
+/**
+ * Records the reader's verdict on a match. A rejected match needs a reason, and
+ * the server also removes it from this reader's feed.
+ */
+export async function sendMatchFeedback(
+  deal: Deal,
+  game: DealGame,
+  verdict: 'correct' | 'incorrect',
+  reason: IncorrectMatchReason | null,
+  feed: 'deal' | 'review'
+): Promise<void> {
+  await axios.post(
+    buildApiUrl(`/api/deals/${encodeURIComponent(deal.listingId)}/feedback`),
+    {
+      game,
+      verdict,
+      reason,
+      listingTitle: deal.listingTitle.slice(0, 400),
+      itemCountry: deal.itemCountry ?? null,
+      cardId: deal.cardId,
+      uniqueIdentifier: deal.uniqueIdentifier,
+      cardName: deal.cardName,
+      setId: deal.setId,
+      setName: deal.setName,
+      cardNumber: deal.cardNumber,
+      variantKey: deal.variantKey,
+      grader: deal.grader,
+      grade: deal.grade,
+      matchConfidence: deal.matchConfidence,
+      feed,
+    },
     { withCredentials: true }
   );
 }

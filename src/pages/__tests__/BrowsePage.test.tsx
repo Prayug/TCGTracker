@@ -692,6 +692,25 @@ describe('One Piece', () => {
     await screen.findByText('1 of 3 One Piece cards match these filters');
   });
 
+  it('keeps every set on offer, and the keyboard in the list, when one is chosen', async () => {
+    renderAt('/browse');
+    const u = user();
+    await u.click(screen.getByRole('button', { name: 'Filters' }));
+    const sets = await within(await findRail()).findByRole('group', { name: 'Set' });
+    const romance = within(sets).getByRole('radio', { name: 'Romance Dawn 121 cards' });
+
+    await u.click(romance);
+
+    await screen.findByText('3 One Piece cards match these filters');
+    // The list was not rebuilt while the set loaded, so the same control still has focus.
+    expect(romance).toBeInTheDocument();
+    expect(romance).toHaveFocus();
+    expect(romance).toBeChecked();
+    // Its count is now the prints that were listed; the other set is still there to switch to.
+    expect(romance).toHaveAccessibleName('Romance Dawn 3 cards');
+    expect(within(rail()).getByRole('radio', { name: 'Paramount War' })).toBeInTheDocument();
+  });
+
   it('asks for a set or a search when a filter has nothing to apply to', async () => {
     renderAt('/browse?price=150-plus');
     await screen.findByText('Choose a set or search a name');

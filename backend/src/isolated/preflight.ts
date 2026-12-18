@@ -11,6 +11,7 @@ import {
   isIsolatedEnv,
   isolatedEnvOverrides,
   readIsolation,
+  scrubProxyEnv,
   validateIsolatedBoot,
 } from './isolation';
 import { installNetworkGuard } from './networkGuard';
@@ -28,6 +29,8 @@ if (isIsolatedEnv()) {
   }
 
   Object.assign(process.env, isolatedEnvOverrides(process.env));
+  // A proxy on loopback would let a request out through an allowed address.
+  scrubProxyEnv(process.env);
   const cfg = readIsolation();
   fs.mkdirSync(cfg.mailSinkDir, { recursive: true });
   installNetworkGuard(cfg.allowHosts);

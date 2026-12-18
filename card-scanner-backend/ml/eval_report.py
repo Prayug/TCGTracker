@@ -14,6 +14,9 @@ Rules this script enforces:
   "not measured" for every provider. It never falls back to training crops.
 - The classical baseline, each ONNX specialist and the fused score are scored
   independently against the same cards, next to a constant-guess baseline.
+- Each provider gets the raw-score error (MAE with a bootstrap interval, bias)
+  and whole-grade agreement: exact, within one, quadratic weighted kappa, the
+  9-versus-10 table and the false gem rate, each with its count.
 
 The label is one overall grade per card, so per-axis numbers measure agreement
 with the overall grade (weak supervision), and the report says so.
@@ -35,6 +38,7 @@ if str(ROOT) not in sys.path:
 import numpy as np  # noqa: E402
 
 from ml import manifest as mf  # noqa: E402
+from ml.metrics import grade_metrics  # noqa: E402
 
 AXES = ("corners", "edges", "surface")
 PROVIDERS = ("classical", "onnx", "fusion")
@@ -65,6 +69,9 @@ def _metrics(pred: list[float], true: list[float], seed: int) -> dict[str, Any]:
         "withinHalf": round(float((err <= 0.5).mean()), 3),
         "withinOne": round(float((err <= 1.0).mean()), 3),
         "bias": round(float((p - t).mean()), 3),
+        # Agreement on whole grades: exact, within one, weighted kappa, the
+        # 9-versus-10 table and the false gem rate (ml/metrics.py).
+        "wholeGrade": grade_metrics(pred, true),
     }
 
 

@@ -37,9 +37,7 @@ describe('labelSeries', () => {
       expect(fast[i].status).toBe(slow.status);
       expect(fast[i].realizedReturn).toBe(slow.realizedReturn);
       expect(fast[i].realizedLagDays).toBe(slow.realizedLagDays);
-      expect(fast[i].exitIndex === null ? null : series[fast[i].exitIndex as number].date).toBe(
-        slow.exitDate
-      );
+      expect(fast[i].exitIndex === -1 ? null : series[fast[i].exitIndex].date).toBe(slow.exitDate);
     }
     // The series is built to exercise every status.
     expect([...statuses].sort()).toEqual(['immature', 'missing', 'resolved']);

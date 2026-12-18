@@ -394,6 +394,9 @@ function hurdleText(model: CalculatorModel): string | null {
   if (h.result.status === 'always') {
     return `Even ${h.missLabel} nets at least as much as selling raw, so in a ${h.hitLabel}-or-${h.missLabel} case grading comes out ahead either way.`;
   }
+  if (h.result.status === 'inverted') {
+    return `${h.hitLabel} nets less than selling raw now while ${h.missLabel} nets more, so there is no minimum chance of the ${h.hitLabel} to clear. Check those two prices.`;
+  }
   if (h.result.status === 'impossible') {
     return `Even a certain ${h.hitLabel} nets less than selling raw now.`;
   }

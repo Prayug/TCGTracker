@@ -51,7 +51,15 @@ describe('raw backtest label', () => {
     const uid = await addRawCard({ cardId: 'syn-start-only', cardName: 'Start Only' });
     await addRawQuotes(uid, history(1));
 
-    const result = await runBacktest(T, 90, ['syn-start-only'], FILTER, undefined, undefined, CLOCK);
+    const result = await runBacktest(
+      T,
+      90,
+      ['syn-start-only'],
+      FILTER,
+      undefined,
+      undefined,
+      CLOCK
+    );
 
     expect(result.cardResults).toHaveLength(1);
     expect(result.cardResults[0].actualReturn).toBeNull();
@@ -165,7 +173,10 @@ describe('raw and slab backtests share one tolerance', () => {
     await addRawQuotes(uid, [[exitDate, 60]]);
 
     await addSlabCard({ cardId: 'syn-slab', cardName: 'Slab Twin', currentPrice: 400 });
-    await addSlabQuotes('syn-slab', history(3).map(([d, p]) => [d, p * 10] as [string, number]));
+    await addSlabQuotes(
+      'syn-slab',
+      history(3).map(([d, p]) => [d, p * 10] as [string, number])
+    );
     await addSlabQuotes('syn-slab', [[exitDate, 600]]);
 
     const raw = await runBacktest(T, 90, ['syn-raw'], FILTER, undefined, undefined, CLOCK);

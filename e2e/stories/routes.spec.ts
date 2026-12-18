@@ -1,0 +1,99 @@
+/**
+ * Route smoke: every public route in src/App.tsx renders its primary content
+ * with no uncaught error, no unhandled rejection and no failed same-origin API
+ * call (the `health` fixture asserts those at the end of each test). It runs
+ * in every project, so each route is covered at phone and desktop size.
+ */
+import { test, expect, type Page } from '../support/test';
+
+interface RouteCase {
+  path: string;
+  /** A failed call this route is known to make for a guest, with the reason. */
+  knownGuestFailure?: { path: string; status: number[]; reason: string };
+  /** Routes whose content depends on the selected game are run for both. */
+  games?: Array<'pokemon' | 'onepiece'>;
+}
+
+const BOTH: Array<'pokemon' | 'onepiece'> = ['pokemon', 'onepiece'];
+
+const ROUTES: RouteCase[] = [
+  { path: '/', games: BOTH },
+  { path: '/browse', games: BOTH },
+  { path: '/card/swsh7-215' },
+  { path: '/prices' },
+  { path: '/market-insights' },
+  { path: '/investments' },
+  { path: '/deals' },
+  { path: '/money-flow', games: BOTH },
+  { path: '/vault' },
+  { path: '/wishlist' },
+  { path: '/trade' },
+  {
+    path: '/binders',
+    knownGuestFailure: {
+      path: '/api/binders',
+      status: [401],
+      reason: 'the binders page asks for server binders before checking for a session',
+    },
+  },
+  { path: '/sets', games: BOTH },
+  { path: '/sets/swsh7' },
+  { path: '/packs' },
+  { path: '/open' },
+  { path: '/scanner' },
+  { path: '/grading' },
+  { path: '/settings' },
+  { path: '/verify-email' },
+];
+
+async function openRoute(page: Page, path: string, game: 'pokemon' | 'onepiece'): Promise<void> {
+  await page.addInitScript((selected) => {
+    window.localStorage.setItem('tcgtracker_game', selected);
+  }, game);
+  await page.goto(path);
+  // Primary content: the page's main landmark with something a person can read.
+  const main = page.getByRole('main').first();
+  await expect(main).toBeVisible();
+  await expect
+    .poll(async () => ((await main.innerText()) ?? '').trim().length, {
+      message: `${path} renders readable content`,
+    })
+    .toBeGreaterThan(20);
+  await expect(page.getByText('Something went wrong')).toHaveCount(0);
+  // Let lazy sections and their requests settle so failures are recorded.
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByText('Something went wrong')).toHaveCount(0);
+}
+
+for (const route of ROUTES) {
+  for (const game of route.games ?? ['pokemon']) {
+    test(`${route.path} renders (${game})`, async ({ page, health }) => {
+      const known = route.knownGuestFailure;
+      if (known) health.allow(known.path, known.status, known.reason);
+      await openRoute(page, route.path, game);
+    });
+  }
+}
+
+test('an unknown address falls back to Home', async ({ page }) => {
+  await page.goto('/no-such-page');
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('main').first()).toBeVisible();
+});
+
+test('a seeded card shows its name and a price', async ({ page }) => {
+  await page.goto('/card/swsh7-215');
+  await expect(page.getByRole('heading', { name: /Umbreon VMAX/ }).first()).toBeVisible();
+  await expect(
+    page
+      .getByRole('main')
+      .getByText(/\$\s?\d/)
+      .first()
+  ).toBeVisible();
+});
+
+test('the Evolving Skies checklist lists its cards', async ({ page }) => {
+  await page.goto('/sets/swsh7');
+  await expect(page.getByText(/Evolving Skies/).first()).toBeVisible();
+  await expect(page.getByText(/Umbreon VMAX/).first()).toBeVisible();
+});

@@ -283,6 +283,27 @@ function visionProblem(outcome: Exclude<VisionCallOutcome, { kind: 'ok' }>): {
   }
 }
 
+/**
+ * Which engine produced the scores, for the record. The service names every
+ * model it ran under `grading.models`; only the ones in `active` mode changed a
+ * score, so those are the engine. Shadow models are not credited.
+ */
+function engineVersionOf(
+  body: Record<string, unknown>,
+  grading: Record<string, unknown>
+): string | null {
+  const active = (Array.isArray(grading.models) ? grading.models : [])
+    .filter(isRecord)
+    .filter((model) => model.mode === 'active' && typeof model.id === 'string' && model.id)
+    .map((model) =>
+      typeof model.version === 'string' && model.version
+        ? `${model.id}@${model.version}`
+        : String(model.id)
+    );
+  if (active.length > 0) return active.join(', ');
+  return typeof body.version === 'string' && body.version.trim() ? body.version.trim() : null;
+}
+
 function fingerprintOf(parts: Record<string, unknown>): string {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
@@ -496,7 +517,7 @@ export function createGradingRouter(overrides: Partial<GradingRouterDeps> = {}):
         frontImage: dataUrl(imageUrl) ?? toDataUrl(payload.front),
         backImage: dataUrl(backImageUrl) ?? (payload.back ? toDataUrl(payload.back) : null),
         thumb: payload.thumb,
-        engineVersion: typeof outcome.body.version === 'string' ? outcome.body.version : null,
+        engineVersion: engineVersionOf(outcome.body, grading),
         createdAt,
       })
     );

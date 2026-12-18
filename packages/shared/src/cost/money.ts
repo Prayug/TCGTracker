@@ -75,6 +75,22 @@ export function toCents(dollars: number, mode: RoundingMode = 'half-up'): Cents 
   return divRound(fixedDigits(dollars, 6), 10_000, mode);
 }
 
+/**
+ * Largest dollar amount the engine's callers should hand it: $10,000,000.
+ * Above this the exact integer products the engine relies on can overflow,
+ * and it throws rather than lose cents.
+ */
+export const MAX_WORKABLE_DOLLARS = 10_000_000;
+
+/** Whether a dollar figure is a finite amount inside the engine's exact range. */
+export function isWorkableDollars(dollars: unknown): dollars is number {
+  return (
+    typeof dollars === 'number' &&
+    Number.isFinite(dollars) &&
+    Math.abs(dollars) <= MAX_WORKABLE_DOLLARS
+  );
+}
+
 /** `toCents` for optional inputs: anything that is not a finite number stays unknown. */
 export function toCentsOrNull(dollars: unknown, mode: RoundingMode = 'half-up'): Cents | null {
   if (typeof dollars !== 'number' || !Number.isFinite(dollars)) return null;

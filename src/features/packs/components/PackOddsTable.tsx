@@ -21,7 +21,7 @@ function formatDay(value: string | null): string | null {
 }
 
 /** Where the numbers come from, in one sentence a collector can check. */
-export function oddsSourceLine(pool: PoolSummary, slabs: boolean): string {
+function oddsSourceLine(pool: PoolSummary, slabs: boolean): string {
   const values = slabs
     ? 'Card values are the latest market price for each card, or a verified PSA 10 price for a slab'
     : 'Card values are the latest market price for each card';

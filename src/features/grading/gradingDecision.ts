@@ -375,7 +375,7 @@ const PRICED_GRADES = [10, 9, 8] as const;
 
 const dollars = cost.fromCentsOrNull;
 const centsOrNull = (value: number | null | undefined): number | null =>
-  value != null && value > 0 ? cost.toCents(value) : null;
+  value != null && value > 0 && cost.isWorkableDollars(value) ? cost.toCents(value) : null;
 
 function gradesInRange(range: PsaRange): number[] {
   const out: number[] = [];
@@ -470,7 +470,7 @@ function buildEconomics(
       String(miss.grade),
       'sell-raw'
     );
-    if (solved) {
+    if (solved && solved.status !== 'inverted') {
       gemHurdle = {
         hitGrade: hit.grade,
         missGrade: miss.grade,

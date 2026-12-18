@@ -7,6 +7,12 @@ export const DRAW_REPLAY_TTL_MS = 30 * 60 * 1000;
 const DRAW_REPLAY_LIMIT = 5000;
 /** A draw waits this long for a pool that is still being built before answering. */
 export const DRAW_POOL_WAIT_MS = 6000;
+/**
+ * Longest a draw waits for card art the pool does not store. The lookup goes
+ * through the set catalog, which can be waiting on a provider; the pull is
+ * already decided by then, so it answers without art instead of holding the rip.
+ */
+export const IMAGE_LOOKUP_TIMEOUT_MS = 800;
 export const MAX_EXCLUDED_IDENTITIES = 2000;
 
 export interface PoolSummary {
@@ -127,6 +133,23 @@ export interface PackDrawDeps {
 
 function percent(weight: number): number {
   return (weight * 100) / ODDS_SCALE;
+}
+
+/** The work's value, or undefined once it has failed or taken longer than `ms`. */
+function settleWithin<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(undefined);
+      }
+    );
+  });
 }
 
 function summarize(state: PoolState): PoolSummary {
@@ -296,8 +319,9 @@ export class PackDrawService {
         large: entry.imageLarge ?? entry.imageSmall ?? undefined,
       };
     } else if (this.deps.resolveImages) {
-      // A missing image never fails a draw; the card just shows without art.
-      images = await this.deps.resolveImages(entry).catch(() => undefined);
+      // A missing or slow image never fails or holds a draw; the card just
+      // shows without art.
+      images = await settleWithin(this.deps.resolveImages(entry), IMAGE_LOOKUP_TIMEOUT_MS);
     }
     return {
       id: entry.cardId,

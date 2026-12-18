@@ -10,6 +10,7 @@ import { CardArt } from '../../../components/exchange/CardArt';
 import { EmptyState, ErrorState, LoadingRows } from '../../../components/exchange/States';
 import { formatCurrency } from '../../../utils/cardDisplay';
 import { formatChance, getPullTheme, packModeSummary } from '../packPresentation';
+import { playMoneyPacksLabel } from '../packNav';
 import {
   simulatedCollection,
   SimulatedCollection,
@@ -127,7 +128,7 @@ export const PackShop: React.FC<PackShopProps> = ({
   return (
     <div className="space-y-8">
       <PageHeader
-        title={isOnePiece ? 'One Piece play-money packs' : 'Pokémon play-money packs'}
+        title={playMoneyPacksLabel(isOnePiece)}
         meta="Simulated · play money"
         description={`Open simulated packs with every pull rate shown up front. Nothing is bought or sold, and results are not a forecast.${
           isOnePiece

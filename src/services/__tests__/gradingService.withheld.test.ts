@@ -8,6 +8,7 @@ import {
   toVisionError,
 } from '../gradingService';
 import { hasOverallEstimate } from '../../types/grading';
+import { RECORDED_API_GRADE } from './fixtures/apiGradeRecorded';
 
 const measured = (score: number) => ({
   score,
@@ -81,6 +82,52 @@ describe('parseGradingReport', () => {
       { axis: 'surface', reason: 'Glare covers the lower right corner.' },
     ]);
     expect(hasOverallEstimate(report)).toBe(true);
+  });
+
+  it('reads the answer recorded from the real service: surface stays unknown beside shadow numbers', () => {
+    const report = parseGradingReport(RECORDED_API_GRADE.grading);
+    const reason =
+      'Surface wear was not scored. From one straight-on photo per side, scratches and creases cannot be told apart from printed lines and artwork.';
+    // The shadow surface models reported 2, 4 and 7 for this card. None of them is a score.
+    const shadow = (
+      RECORDED_API_GRADE.grading.models as Array<{ id: string; mode: string }>
+    ).filter((m) => m.id.includes('surface'));
+    expect(shadow.length).toBeGreaterThan(0);
+    expect(shadow.every((m) => m.mode === 'shadow')).toBe(true);
+    expect(report.axes.surface).toEqual({
+      score: null,
+      status: 'withheld',
+      reason,
+      uncertainty: null,
+      sources: [],
+      sides: {
+        front: { score: null, status: 'withheld', reason, uncertainty: null },
+        back: { score: null, status: 'withheld', reason, uncertainty: null },
+      },
+    });
+    expect(report.surface).toMatchObject({ score: null, withheld: true, withheldReason: reason });
+    expect(report.front?.surface.score).toBeNull();
+    expect(report.back?.surface.score).toBeNull();
+    expect(report.axes.centering).toMatchObject({
+      score: 10,
+      status: 'measured',
+      uncertainty: { low: 10, high: 10, basis: 'border-fit' },
+    });
+    expect(report.overall).toMatchObject({
+      estimate: 10,
+      status: 'measured',
+      low: 8,
+      high: 10,
+      axesUsed: ['centering', 'corners', 'edges'],
+      axesWithheld: [{ axis: 'surface', reason }],
+    });
+    expect(report.cardConfirmed).toBe(false);
+    expect(report.estimatedGradedValue).toBeNull();
+    expect(hasOverallEstimate(report)).toBe(true);
+
+    const entry = historyEntryFromReport(report);
+    expect(entry.axes.surface).toEqual({ score: null, status: 'withheld' });
+    expect(entry).toMatchObject({ grade: 10, gradeStatus: 'measured', gradeLow: 8, gradeHigh: 10 });
   });
 
   it('reads a withheld overall estimate as no grade, never as 0', () => {

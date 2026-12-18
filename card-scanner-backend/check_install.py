@@ -1,27 +1,22 @@
+"""Print what this install can do. Reads nothing from the network.
+
+  python check_install.py
+"""
+
+from __future__ import annotations
+
+import json
 import sys
-import site
-import os
 
-print("Python executable:", sys.executable)
-print("\nSite packages:", site.getsitepackages())
+from readiness import build_readiness
+from service_config import Settings
 
-for sp in site.getsitepackages():
-    pcr_path = os.path.join(sp, 'pokemon_card_recognizer')
-    print(f"\nChecking: {pcr_path}")
-    print(f"Exists: {os.path.exists(pcr_path)}")
-    
-    if os.path.exists(pcr_path):
-        print(f"Contents: {os.listdir(pcr_path)[:10]}")
-        
-        # Check for __init__.py
-        init_file = os.path.join(pcr_path, '__init__.py')
-        print(f"Has __init__.py: {os.path.exists(init_file)}")
 
-print("\n" + "="*50)
-print("Trying to import...")
-try:
-    import pokemon_card_recognizer
-    print("✓ Successfully imported pokemon_card_recognizer")
-    print(f"Module location: {pokemon_card_recognizer.__file__}")
-except ImportError as e:
-    print(f"✗ Import failed: {e}")
+def main() -> int:
+    report = build_readiness(Settings.from_env())
+    print(json.dumps(report, indent=2))
+    return 0 if report["vision"]["ready"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

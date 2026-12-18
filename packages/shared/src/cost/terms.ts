@@ -412,16 +412,16 @@ export function allocateBatchCosts(
  * `cardIndex` 0 is the conservative share.
  */
 export function perCardShare(sharedCents: Cents, batchSize: number, cardIndex = 0): Cents {
-  if (!Number.isInteger(batchSize) || batchSize < 1) {
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
     throw new RangeError('batch size must be a whole number of at least 1');
   }
   if (!Number.isInteger(cardIndex) || cardIndex < 0 || cardIndex >= batchSize) {
     throw new RangeError('card index is outside the batch');
   }
-  return allocate(
-    sharedCents,
-    Array.from({ length: batchSize }, () => 1)
-  )[cardIndex];
+  assertNonNegativeCents(sharedCents, 'shared cost');
+  // Closed form of an equal `allocate`: no array the size of the batch.
+  const leftover = sharedCents % batchSize;
+  return (sharedCents - leftover) / batchSize + (cardIndex < leftover ? 1 : 0);
 }
 
 // ---------------------------------------------------------------------------

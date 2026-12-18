@@ -98,6 +98,8 @@ export interface DealPoller {
   start: () => void;
   stop: () => void;
   refresh: (kind: Exclude<RefreshKind, false>) => void;
+  /** Read the feed again without asking for a crawl (a setting that changes the figures changed). */
+  reload: () => void;
   visibilityChanged: () => void;
   onlineChanged: () => void;
   getState: () => PollerState;
@@ -220,6 +222,10 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
         return;
       }
       void request(kind, true);
+    },
+    reload() {
+      if (!running || !deps.isOnline()) return;
+      void request(false, true);
     },
     visibilityChanged() {
       if (!running) return;

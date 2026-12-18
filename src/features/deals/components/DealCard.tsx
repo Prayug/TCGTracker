@@ -2,7 +2,8 @@ import { Bookmark, ExternalLink, X } from 'lucide-react';
 import { formatCurrency, formatPercent } from '../../../utils/cardDisplay';
 import { Basis } from '../../../components/exchange/Price';
 import type { Deal } from '../types';
-import { RISK_FLAG_LABELS, isLiveAuction } from '../types';
+import { REVIEW_REASON_LABELS, RISK_FLAG_LABELS, isLiveAuction } from '../types';
+import { moneyView } from '../moneyView';
 import { cn } from '@/lib/utils';
 import { PriceRuler } from './PriceRuler';
 
@@ -29,6 +30,7 @@ function formatTimeRemaining(hours: number | null): string | null {
 export function DealCard({
   deal,
   saved,
+  review = false,
   onOpen,
   onSave,
   onDismiss,
@@ -36,6 +38,8 @@ export function DealCard({
 }: {
   deal: Deal;
   saved: boolean;
+  /** In the review queue: the match is not confirmed, so say why instead of calling it a deal. */
+  review?: boolean;
   onOpen: () => void;
   onSave: () => void;
   onDismiss: () => void;
@@ -44,6 +48,8 @@ export function DealCard({
   const remaining = formatTimeRemaining(deal.hoursRemaining);
   const visibleFlags = deal.riskFlags.slice(0, 2);
   const live = isLiveAuction(deal);
+  const money = moneyView(deal);
+  const reviewReasons = review ? (deal.reviewReasons ?? []) : [];
 
   return (
     <article className="grid grid-cols-[5.5rem_minmax(0,1fr)] sm:grid-cols-[6.5rem_minmax(0,1fr)] gap-x-4 border-b border-rule py-4">
@@ -106,15 +112,12 @@ export function DealCard({
 
         <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
           <div>
-            <dt className="text-meta text-ink-muted">{live ? 'Current bid' : 'Asking, all in'}</dt>
+            <dt className="text-meta text-ink-muted">{live ? 'Current bid' : money.label}</dt>
             <dd className="font-mono text-[17px] tabular-nums">
-              {formatCurrency(live ? deal.listingPrice : deal.allInCost)}
+              {live ? formatCurrency(deal.listingPrice) : money.amount}
             </dd>
-            {!live && deal.shipping > 0 ? (
-              <dd className="text-[11.5px] text-ink-muted">
-                {formatCurrency(deal.listingPrice)} + {formatCurrency(deal.shipping)} shipping
-              </dd>
-            ) : null}
+            <dd className="text-[11.5px] text-ink-muted">{money.parts.slice(1).join(' · ')}</dd>
+            {live ? <dd className="text-[11.5px] text-ink-muted">Not a final price</dd> : null}
           </div>
           <div>
             <dt className="text-meta text-ink-muted">Market estimate</dt>
@@ -144,6 +147,28 @@ export function DealCard({
             {formatCurrency(deal.discountAmount)} ({formatPercent(deal.discountPercent)}) under the
             market estimate
           </p>
+        ) : null}
+        {!live && money.exit?.net ? (
+          <p className="text-[12.5px] text-ink-secondary">
+            {money.exit.proceeds} back if resold at market, after fees: {money.exit.net}
+          </p>
+        ) : null}
+        {deal.relist ? (
+          <p className="text-[12.5px] text-ink-muted">
+            Relisted: the same seller listed this copy before
+          </p>
+        ) : null}
+        {deal.fromSnapshot ? (
+          <p className="text-[12.5px] text-ink-muted">
+            From the last finished scan; not yet seen by the scan running now
+          </p>
+        ) : null}
+        {reviewReasons.length ? (
+          <ul className="mt-1 text-[12.5px] text-warn">
+            {reviewReasons.map((reason) => (
+              <li key={reason}>{REVIEW_REASON_LABELS[reason]}</li>
+            ))}
+          </ul>
         ) : null}
         {deal.listingType === 'auction' && deal.maxBid != null ? (
           <p className="mt-1 text-[12.5px] text-ink-secondary">

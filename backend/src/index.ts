@@ -18,6 +18,7 @@ import { BinderService } from './services/binderService';
 import { WatchlistService } from './services/watchlistService';
 import { setCodeService } from './services/setCodeService';
 import { warmStrategyPanels } from './services/strategyBacktest/service';
+import { ensureMarketWarm } from './services/moneyFlowService';
 import { logger } from './utils/logger';
 import { readIsolation } from './isolated/isolation';
 
@@ -125,6 +126,9 @@ async function bootstrap() {
     (async () => {
       await new Promise((r) => setTimeout(r, 30_000));
       await warmStrategyPanels();
+      // Build the mover and overview summaries before the first visitor asks for
+      // them, one window at a time. Readers never wait on this run.
+      void ensureMarketWarm();
     })();
   } catch (error) {
     logger.error('Failed to start server', {

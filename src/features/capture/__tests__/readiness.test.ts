@@ -175,6 +175,42 @@ describe('describeReadiness', () => {
     expect(view).toMatchObject({ code: 'no_provider', level: 'unavailable', canSend: false });
   });
 
+  it('with the image pipeline down, the scanner does not offer to send a photo either', () => {
+    const result = ok({
+      vision: {
+        ready: false,
+        code: 'not_ready',
+        reason: 'OpenCV is not installed in the vision service.',
+        version: '2.0.0',
+        latencyMs: 9,
+      },
+      capabilities: {
+        identify: {
+          pokemon: capability(false, 'vision_not_ready'),
+          onepiece: capability(false, 'no_reference_index'),
+        },
+        grade: capability(false, 'vision_not_ready'),
+      },
+    });
+    const scanner = describeReadiness(result, 'identify', 'pokemon');
+    const grading = describeReadiness(result, 'grade', 'pokemon');
+    expect(scanner).toMatchObject({
+      code: 'vision_not_ready',
+      level: 'unavailable',
+      title: 'Photo recognition is not ready',
+      canSend: false,
+      canLookUpTyped: false,
+    });
+    expect(scanner.fallbacks).toContain('manual-lookup');
+    expect(grading).toMatchObject({
+      code: 'vision_not_ready',
+      level: 'unavailable',
+      title: 'Photo grading is not ready',
+      canSend: false,
+    });
+    expect(`${scanner.title} ${scanner.body}`).not.toMatch(OPERATOR_WORDS);
+  });
+
   it('a partial index still takes photos and says what is covered', () => {
     const view = describeReadiness(
       ok({

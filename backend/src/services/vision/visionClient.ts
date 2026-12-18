@@ -359,6 +359,15 @@ export function identifyCapability(vision: VisionReadiness, game: VisionGame): C
       reason: `No ${GAME_NAME[game]} reference cards have been indexed on the server yet.`,
     };
   }
+  // The service refuses any photo while its image pipeline is down, for
+  // identification as much as for grading.
+  if (!vision.ready) {
+    return {
+      ready: false,
+      code: 'vision_not_ready',
+      reason: vision.reason ?? 'The image pipeline on the server is not ready.',
+    };
+  }
   if (!vision.photoReader?.ready) {
     return {
       ready: false,

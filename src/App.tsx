@@ -42,6 +42,9 @@ const InsightsClarityDemo = import.meta.env.DEV
 const CompositionRoute = import.meta.env.DEV
   ? lazy(() => import('./dev/compositions').then((m) => ({ default: m.CompositionRoute })))
   : null;
+const SpecimenRoute = import.meta.env.DEV
+  ? lazy(() => import('./dev/specimen').then((m) => ({ default: m.SpecimenRoute })))
+  : null;
 const InvestmentsPage = lazy(() =>
   import('./features/investments/components/InvestmentsPage').then((m) => ({
     default: m.InvestmentsPage,
@@ -196,6 +199,7 @@ function AppRoutes() {
             {CompositionRoute ? (
               <Route path="/dev/compose/:variant/:screen/:id?" element={<CompositionRoute />} />
             ) : null}
+            {SpecimenRoute ? <Route path="/dev/specimen" element={<SpecimenRoute />} /> : null}
             <Route path="/investments" element={<InvestmentsPage />} />
             <Route path="/deals" element={<DealsPage />} />
             <Route
