@@ -13,6 +13,10 @@ Small working log for the long autonomous build. Refreshed at each checkpoint an
 
 No deploys, no live migration, no paid provider calls, no notifications, no real deal watcher, no writes to an external account. Never rewrite Git history. Keep scans, logs, real user data, database copies and model caches out of Git. Fixtures in the repository are small and synthetic. Keep CI honest: no disabled checks, no skipped tests, no blanket suppressions. Do not open a pull request, merge, or push to any branch other than `moonshot/collectors-annual` unless the owner asks.
 
+## Pushing without publishing
+
+The repository is public and Vercel builds a public preview for every pushed branch, with `/api` pointed at the live backend. `vercel.json` therefore turns deployments off for `moonshot/collectors-annual` and `moonshot/*` (`git.deploymentEnabled`). Keep working on `moonshot/collectors-annual`. If the environment forces a different branch name, add that name to the same rule before the first push. The owner can delete the rule when the work is ready to preview.
+
 ## What the cloud session does not have
 
 - The sanitized snapshot of the live market database (22 GB, personal tables emptied) stays on the Mac and is never uploaded. Real-data measurements taken before the move are in `docs/moonshot/evidence/`. Anything else must be verified on synthetic fixtures and reported as "not verified on real data". To rerun a real-data check later on the Mac: `scripts/isolated-api.sh shared 4101 <path to the snapshot>`.

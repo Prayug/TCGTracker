@@ -2,6 +2,12 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
+  "git": {
+    "deploymentEnabled": {
+      "moonshot/collectors-annual": false,
+      "moonshot/*": false
+    }
+  },
   "rewrites": [
     {
       "source": "/api/:path*",
