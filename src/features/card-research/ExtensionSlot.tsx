@@ -66,7 +66,7 @@ function ExtensionSection({
     <section
       id={ext.anchor}
       aria-labelledby={`${ext.anchor}-h`}
-      className="scroll-mt-40 md:scroll-mt-32"
+      className="scroll-mt-40 lg:scroll-mt-32"
       data-extension={ext.id}
     >
       <SectionHeader id={`${ext.anchor}-h`} title={ext.title} />

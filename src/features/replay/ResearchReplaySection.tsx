@@ -31,6 +31,7 @@ export default function ResearchReplaySection({ cardId, game, finish }: Research
 
   return (
     <ReplayWorkspace
+      embedded
       print={print}
       date={date}
       today={today}

@@ -213,3 +213,28 @@ describe('admin endpoints', () => {
     expect(configuredAdminUsername({}, false)).toBe(env.admin.username);
   });
 });
+
+describe('expiry and sign-out', () => {
+  it('refuses an expired token and clears the cookie on sign-out', async () => {
+    const expired = jwt.sign(
+      {
+        id: 1,
+        email: 'x@collectors.test',
+        username: 'x',
+        iat: Math.floor(Date.now() / 1000) - 120,
+      },
+      env.jwt.secret,
+      { expiresIn: 60 }
+    );
+    const res = await request(app)
+      .get('/api/portfolio/vault/lots')
+      .set('Authorization', `Bearer ${expired}`)
+      .expect(401);
+    expect(res.body.error).toBe('Token expired');
+
+    const out = await request(app).post('/api/auth/logout').expect(200);
+    const header = ([] as string[]).concat(out.headers['set-cookie'] ?? []).join(';');
+    expect(header).toMatch(/tcg_token=;/);
+    expect(header).toMatch(/Max-Age=0/);
+  });
+});

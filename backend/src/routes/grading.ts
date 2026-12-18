@@ -49,6 +49,7 @@ import {
   toDataUrl,
 } from '../services/vision/imageSanitizer';
 import {
+  OperationEntry,
   OperationKind,
   OperationLedger,
   OperationResponse,
@@ -453,6 +454,18 @@ export function createGradingRouter(overrides: Partial<GradingRouterDeps> = {}):
     return Boolean(held && row.operation_id && held.toLowerCase() === row.operation_id);
   }
 
+  /**
+   * An operation the ledger still remembers answers only the account that
+   * started it (anyone holding the id, for a guest's), as a stored report does.
+   */
+  function ownedEntry(
+    entry: OperationEntry<OperationPayload> | undefined,
+    req: AuthRequest
+  ): OperationEntry<OperationPayload> | undefined {
+    if (!entry) return undefined;
+    return entry.owner == null || userIdOf(req) === entry.owner ? entry : undefined;
+  }
+
   // ── Executing an operation ─────────────────────────────────────────────────
 
   async function executeIdentify(id: string, payload: IdentifyPayload) {
@@ -583,7 +596,8 @@ export function createGradingRouter(overrides: Partial<GradingRouterDeps> = {}):
     id: string,
     kind: OperationKind,
     fingerprint: string,
-    payload: OperationPayload
+    payload: OperationPayload,
+    owner: string | null
   ): Promise<OperationResponse> {
     const existing = deps.ledger.get(id);
     if (existing) {
@@ -634,7 +648,7 @@ export function createGradingRouter(overrides: Partial<GradingRouterDeps> = {}):
         throw error;
       }
     })();
-    deps.ledger.begin(id, kind, fingerprint, promise);
+    deps.ledger.begin(id, kind, fingerprint, promise, owner);
     const response = await promise;
     return resolveStored(response, response.body.replayed === true);
   }
@@ -750,7 +764,10 @@ export function createGradingRouter(overrides: Partial<GradingRouterDeps> = {}):
         hints,
         limit,
       });
-      send(res, await run(id, 'identify', fingerprint, { kind: 'identify', game, body }));
+      send(
+        res,
+        await run(id, 'identify', fingerprint, { kind: 'identify', game, body }, userIdOf(req))
+      );
     })
   );
 
@@ -820,18 +837,24 @@ export function createGradingRouter(overrides: Partial<GradingRouterDeps> = {}):
         scanMode: body.scanMode,
       });
       const thumb = input.thumb && input.thumb.startsWith('data:image/') ? input.thumb : null;
-      const response = await run(id, 'grade', fingerprint, {
-        kind: 'grade',
-        game: input.game,
-        body,
-        front,
-        back,
-        thumb,
-        userId: userIdOf(req),
-        cardId: input.cardId ?? null,
-        cardName: input.cardName ?? null,
-        cardConfirmed: input.cardConfirmed === true && Boolean(input.cardId && input.cardName),
-      });
+      const response = await run(
+        id,
+        'grade',
+        fingerprint,
+        {
+          kind: 'grade',
+          game: input.game,
+          body,
+          front,
+          back,
+          thumb,
+          userId: userIdOf(req),
+          cardId: input.cardId ?? null,
+          cardName: input.cardName ?? null,
+          cardConfirmed: input.cardConfirmed === true && Boolean(input.cardId && input.cardName),
+        },
+        userIdOf(req)
+      );
       send(res, response);
     })
   );
@@ -846,7 +869,8 @@ export function createGradingRouter(overrides: Partial<GradingRouterDeps> = {}):
       if (!UUID.test(id))
         return send(res, problem(400, 'operation_id_invalid', 'The operation id must be a UUID.'));
       res.setHeader('Cache-Control', 'no-store');
-      const entry = deps.ledger.get(id);
+      // Someone else's operation gets the same answer as an id never seen.
+      const entry = ownedEntry(deps.ledger.get(id), req);
       if (entry?.state === 'running') {
         return res.json({
           success: true,
@@ -904,7 +928,7 @@ export function createGradingRouter(overrides: Partial<GradingRouterDeps> = {}):
       const id = String(req.params.operationId).toLowerCase();
       if (!UUID.test(id))
         return send(res, problem(400, 'operation_id_invalid', 'The operation id must be a UUID.'));
-      const entry = deps.ledger.get(id);
+      const entry = ownedEntry(deps.ledger.get(id), req);
       if (!entry) {
         const report = await loadReport('operation_id', id);
         if (report && (report.row.user_id == null || userIdOf(req) === report.row.user_id)) {
@@ -926,7 +950,7 @@ export function createGradingRouter(overrides: Partial<GradingRouterDeps> = {}):
       if (entry.state === 'running')
         return send(res, await resolveStored(await entry.promise, true));
       if (entry.state === 'settled') return send(res, await resolveStored(entry.response, true));
-      send(res, await run(id, entry.kind, entry.fingerprint, entry.payload));
+      send(res, await run(id, entry.kind, entry.fingerprint, entry.payload, entry.owner));
     })
   );
 

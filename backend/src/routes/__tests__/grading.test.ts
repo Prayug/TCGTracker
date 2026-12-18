@@ -161,9 +161,10 @@ describe('grading routes with a fake vision service', () => {
       const saved = captureDir;
       captureDir = path.join(blocker, 'photos');
       try {
-        const raw = await request(app).get('/api/grading/readiness');
-        console.log('DEBUG', raw.status, JSON.stringify(raw.body).slice(0, 300));
-        const r = raw.body.data;
+        const res = await request(app).get('/api/grading/readiness');
+        // The whole readiness answer used to fail with a 500 here.
+        expect(res.status).toBe(200);
+        const r = res.body.data;
         expect(r.phoneCapture).toMatchObject({
           ready: false,
           reason: 'The server cannot store temporary photos right now.',

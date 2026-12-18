@@ -174,7 +174,9 @@ export function AppHeader() {
           <p className="flex items-center text-[20px] font-medium tracking-[-0.01em]">
             {area ? area.label : pathname.startsWith('/settings') ? 'Settings' : 'TCGTracker'}
           </p>
-          {area ? <SectionTabs area={area} className="flex items-stretch" /> : null}
+          {/* Between 768 and 1024 px the tabs would run into the controls on the
+              right, so they sit in the second row there, as on phones. */}
+          {area ? <SectionTabs area={area} className="hidden items-stretch lg:flex" /> : null}
         </div>
 
         <div className="ml-auto flex items-center gap-1 sm:gap-2">
@@ -206,11 +208,11 @@ export function AppHeader() {
         </div>
       </div>
 
-      {/* Mobile section tabs */}
+      {/* Section tabs on phones and tablets */}
       {area && area.sections.length > 0 ? (
         <SectionTabs
           area={area}
-          className="scrollbar-none flex h-10 items-stretch overflow-x-auto border-t border-border-subtle px-2 md:hidden"
+          className="scrollbar-none flex h-10 items-stretch overflow-x-auto border-t border-border-subtle px-2 md:px-4 lg:hidden"
         />
       ) : null}
     </header>

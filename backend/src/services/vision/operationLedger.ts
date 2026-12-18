@@ -19,6 +19,8 @@ interface Base {
   kind: OperationKind;
   /** Hash of what was asked. The same id with a different request is refused. */
   fingerprint: string;
+  /** The signed-in account that started it, or null for a guest. */
+  owner: string | null;
   touchedAt: number;
 }
 
@@ -65,13 +67,15 @@ export class OperationLedger<Payload> {
     id: string,
     kind: OperationKind,
     fingerprint: string,
-    promise: Promise<OperationResponse>
+    promise: Promise<OperationResponse>,
+    owner: string | null = null
   ): void {
     this.entries.delete(id);
     this.entries.set(id, {
       state: 'running',
       kind,
       fingerprint,
+      owner,
       promise,
       touchedAt: this.options.now(),
     });
@@ -85,6 +89,7 @@ export class OperationLedger<Payload> {
       state: 'settled',
       kind: entry.kind,
       fingerprint: entry.fingerprint,
+      owner: entry.owner,
       response,
       touchedAt: this.options.now(),
     });
@@ -99,6 +104,7 @@ export class OperationLedger<Payload> {
       state: 'interrupted',
       kind: entry.kind,
       fingerprint: entry.fingerprint,
+      owner: entry.owner,
       response,
       payload,
       touchedAt: this.options.now(),

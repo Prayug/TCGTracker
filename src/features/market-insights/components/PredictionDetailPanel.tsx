@@ -111,6 +111,7 @@ export function PredictionDetailPanel({
   onClose,
 }: Props) {
   const [explanation, setExplanation] = useState<string | null>(null);
+  const [explanationChecked, setExplanationChecked] = useState(false);
   const [explanationLoading, setExplanationLoading] = useState(false);
   const [showSignals, setShowSignals] = useState(false);
   const insightsApi = useInsightsApi();
@@ -118,6 +119,7 @@ export function PredictionDetailPanel({
   useEffect(() => {
     if (prediction) {
       setExplanation(null);
+      setExplanationChecked(false);
       setShowSignals(false);
     }
   }, [prediction]);
@@ -136,6 +138,7 @@ export function PredictionDetailPanel({
     try {
       const result = await insightsApi.getAiExplanation(prediction.cardId);
       setExplanation(result.explanation);
+      setExplanationChecked(result.checked);
     } catch (err: unknown) {
       setExplanation((err as Error)?.message || 'Analysis unavailable');
     } finally {
@@ -403,6 +406,11 @@ export function PredictionDetailPanel({
 
             {explanation && (
               <div className="mb-4 rounded-lg border border-border-default bg-surface-inset p-3">
+                {explanationChecked ? (
+                  <p className="mb-1 text-[11px] font-medium text-ink-muted">
+                    Checked against the evidence
+                  </p>
+                ) : null}
                 <p className="text-xs leading-relaxed text-ink-secondary">{explanation}</p>
               </div>
             )}

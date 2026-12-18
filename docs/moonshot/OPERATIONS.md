@@ -69,7 +69,7 @@ npx ts-node --transpile-only src/services/publicSnapshot/cli.ts --db <database f
 ```
 
 - Opens the database read-only and writes `manifest.json` plus one file per scope, named with its content hash: `home`, `sets.<game>`, `lookup.<game>` (Pokémon English, Pokémon Japanese, One Piece) and `market.cohorts`. The previous generation stays readable; the one before it is removed.
-- The manifest carries the format version, generation time, source time (newest data used), expiry (default 72 hours), and per scope its file, byte size, SHA-256, row count, coverage (`complete`, `partial`, or `empty` for a real zero); tables missing from the source are listed in the manifest instead of being reported as zero and redistribution class.
+- The manifest carries the format version, generation time, source time (newest data used), expiry (default 72 hours), and per scope its file, byte size, SHA-256, row count, coverage (`complete`, `partial`, or `empty` for a real zero) and redistribution class. Source tables missing from the database are listed under `excluded`, never reported as zero.
 - **What it never contains:** holdings, lots, accounts, listings, private images, secrets, or per-card prices. There is no recorded permission to republish per-product prices, so those stay in each browser's local cache only. Included: catalog facts (ids, names, sets, numbers, rarity, the publisher's image link) and derived aggregates (cohort counts and medians, with small cohorts withheld).
 - Serving: set `TCG_PUBLIC_SNAPSHOT_DIR=<directory>` on the API to serve the files at `/api/ops/snapshot/<file>` (manifest revalidated every minute, hashed files cached as immutable), or publish the directory on any static host so it outlives the API (**owner**: where to publish).
 - On the seed database: 8 scopes, about 0.5 MB, generated in seconds.
@@ -91,7 +91,7 @@ Every scheduled job runs through the job runner (`backend/src/ops`): one ledger 
 | price-catch-up             | every 10 min, and 16:00               | never late                       |
 | graded-history-catch-up    | every 6 h, 12:00, 18:00               | never late                       |
 
-- `TCG_JOBS_ROLE=all` (default) schedules in the API process; `serve` makes the API serve only; run `node dist/ops/worker.js` beside it for the jobs.
+- `TCG_JOBS_ROLE=all` (default) schedules in the API process; `serve` makes the API serve only; run `node dist/ops/worker.js` beside it for the jobs. Known gaps with `serve`: the API still runs its start-up tasks (stale run cleanup, set codes, an image backfill 15 s after start), and `/health` and `/api/health` still start a price recovery directly, outside the ledger and the lease. Until that is removed, keep monitors on `/api/ops/livez` and `/api/ops/readyz`.
 - `node dist/ops/worker.js ledger 30` prints the last runs; `node dist/ops/worker.js cancel <run id>` asks a run to stop. Signed-in admins can read `GET /api/ops/jobs` and post `/api/ops/jobs/runs/<id>/cancel`.
 - Notifications (alert delivery, the deal watcher's email) only leave the process on real time: a simulated clock, `TCG_FAKE_NOW`, `TCG_TEST_SEED` or `NODE_ENV=test` holds them back and marks the run.
 - Isolated mode (`TCG_ISOLATED=1`) keeps every job and start-up task off, in the API and in the worker.
@@ -122,7 +122,7 @@ Roll back the smallest thing that fixes the problem, in this order.
 
 1. **Site (frontend).** In the Vercel dashboard, promote the previous production deployment (Instant Rollback) (**owner**). Or revert the merge commit on `main` with `git revert` and let Vercel deploy it. Never force-push.
 2. **API origin.** Put the previous `/api/:path*` destination back in `vercel.json` (it is in the history of that file), merge to `main` (**owner**), then `scripts/smoke.sh https://<site> --site`.
-3. **API code.** On the host: stop the API (and the worker) by PID, check out the previous release in the deployment checkout, `npm ci && npm run build` in `backend/`, start it, run the smoke check. Migrations are additive (new tables and columns only), so the previous code runs on the newer schema. Do not run `down` migrations on production data.
+3. **API code (owner).** On the host: stop the API (and the worker) by PID, check out the previous release in the deployment checkout, `npm ci && npm run build` in `backend/`, start it, run the smoke check. Migrations are written to be additive and never drop user data, so the previous code normally runs on the newer schema; if a release reshaped a table the previous code reads, restore data as well (step 5). Do not run `down` migrations on production data.
 4. **Jobs only.** Set `TCG_JOBS_ROLE=serve` and stop the worker to stop all scheduled work without taking the site down. Cancel one run with `worker.js cancel <id>`.
 5. **Data (last resort, owner consent).** Stop the API and the worker. Move the current database and its `-wal`/`-shm` files aside; do not delete them. Restore the last backup that passed `scripts/restore-check.sh`, compare its SHA-256 with the `.sha256` written beside it, start the API, wait for `/api/ops/readyz`, run the smoke check. Anything written after that backup is only in the files you moved aside.
 

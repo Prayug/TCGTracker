@@ -8,6 +8,7 @@ import { REVIEW_REASON_LABELS, RISK_FLAG_LABELS, isLiveAuction } from '../types'
 import { formatCents, moneyView, underMarket } from '../moneyView';
 import { printLabel } from '../labels';
 import { qualifiedBecause } from '../qualified';
+import { safeHttpUrl } from '../safeHttpUrl';
 import { PriceRuler } from './PriceRuler';
 
 const CONFIDENCE_LABEL: Record<Deal['matchConfidenceTier'], string> = {
@@ -125,6 +126,7 @@ export function DealCard({
   const visibleFlags = deal.riskFlags.slice(0, 2);
   const live = isLiveAuction(deal);
   const money = moneyView(deal);
+  const listingHref = safeHttpUrl(deal.listingUrl);
   const reviewReasons = review ? (deal.reviewReasons ?? []) : [];
   const because = qualifiedBecause(deal);
   const caption = [
@@ -288,16 +290,18 @@ export function DealCard({
         ) : null}
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <a
-            href={deal.listingUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn-primary h-11 sm:h-9"
-          >
-            <ExternalLink className="h-4 w-4" aria-hidden />
-            View on eBay
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
+          {listingHref ? (
+            <a
+              href={listingHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-primary h-11 sm:h-9"
+            >
+              <ExternalLink className="h-4 w-4" aria-hidden />
+              View on eBay
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          ) : null}
           <button type="button" onClick={onOpen} className="btn-secondary h-11 sm:h-9">
             {review ? 'Check the match' : 'Compare'}
           </button>

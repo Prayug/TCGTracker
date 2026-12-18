@@ -156,3 +156,46 @@ describe('the planner reading', () => {
     });
   });
 });
+
+const { GameProvider } = await import('../../../../contexts/GameContext');
+
+describe('the planner game', () => {
+  const renderIn = (game: 'pokemon' | 'onepiece') => {
+    localStorage.setItem('tcgtracker_game', game);
+    return render(
+      <GameProvider>
+        <BinderPlanner
+          loading={false}
+          error={null}
+          plan={null}
+          constraintOptions={options}
+          generatePlan={async () => null}
+          fetchConstraints={async () => options}
+          clearError={() => undefined}
+        />
+      </GameProvider>
+    );
+  };
+  const pressedGame = () =>
+    screen.getByRole('group', { name: 'Game' }).querySelector('[aria-pressed="true"]')?.textContent;
+
+  afterEach(() => {
+    cleanup();
+    resetPlannerSession();
+    localStorage.removeItem('tcgtracker_game');
+  });
+
+  it('starts a fresh planner in the game the app is showing', () => {
+    resetPlannerSession();
+    renderIn('onepiece');
+    expect(pressedGame()).toBe('One Piece');
+  });
+
+  it('keeps the game of a page already being described', () => {
+    resetPlannerSession();
+    plannerActions.setGame('pokemon');
+    plannerActions.setPrompt('Umbreon page');
+    renderIn('onepiece');
+    expect(pressedGame()).toBe('Pokémon');
+  });
+});

@@ -98,3 +98,36 @@ describe('SellerCheck comps', () => {
     expect(dupes).toHaveLength(0);
   });
 });
+
+describe('SellerCheck resale when fees exceed the price', () => {
+  // A $1 card: the default 13.25% fee, $0.30 a sale and $1 postage take $1.43, so the sale nets -$0.43.
+  const cheap = { cents: 100, date: '2026-12-18', stale: false };
+  const cheapObserved = [
+    { date: '2026-12-01', price: 0.95 },
+    { date: '2026-12-10', price: 1 },
+    { date: '2026-12-18', price: 1.05 },
+  ];
+
+  it('the raw resale reads as a loss, not as money kept', () => {
+    render(check('cheap-1:normal', { basis: cheap, observed: cheapObserved }));
+    fireEvent.change(screen.getByLabelText('Seller’s price'), { target: { value: '0.50' } });
+    expect(screen.queryByText(/you keep/)).toBeNull();
+    const label = screen.getByText(/Resold raw at \$1\.00, after fees you lose/);
+    expect(label.nextElementSibling?.textContent).toMatch(/^\$0\.43/);
+  });
+
+  it('the raw-or-graded line says selling raw loses money', () => {
+    render(
+      check('cheap-1:normal', {
+        basis: cheap,
+        observed: cheapObserved,
+        slabs: [{ key: 'psa10', label: 'PSA 10', cents: 5_000 }],
+      })
+    );
+    fireEvent.change(screen.getByLabelText('Seller’s price'), { target: { value: '0.50' } });
+    expect(screen.queryByText(/you keep/)).toBeNull();
+    expect(
+      screen.getByText('Sells at the $1.00 basis; selling it loses $0.43 after fees and postage.')
+    ).toBeTruthy();
+  });
+});

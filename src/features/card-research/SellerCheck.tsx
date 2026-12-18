@@ -278,7 +278,9 @@ export function SellerCheck({
           {result.resale && !graded ? (
             <div className="border-t border-rule pt-2">
               <dt className="text-meta text-ink-muted">
-                Resold raw at {money(result.resale.saleCents)}, after fees you keep
+                {/* money() drops the sign: a cheap card can cost more to sell than it fetches. */}
+                Resold raw at {money(result.resale.saleCents)}, after fees you{' '}
+                {result.resale.netCents < 0 ? 'lose' : 'keep'}
               </dt>
               <dd className="font-mono tabular-nums">
                 {money(result.resale.netCents)}
@@ -329,7 +331,12 @@ export function SellerCheck({
           <ul className="mt-1 divide-y divide-rule text-[13.5px]">
             <OutcomeLine
               label="Resell raw"
-              detail={`Sells at the ${money(graded.raw.saleCents)} basis; you keep ${money(graded.raw.netCents)} after fees.`}
+              detail={`Sells at the ${money(graded.raw.saleCents)} basis; ${
+                // money() drops the sign: a cheap card can cost more to sell than it fetches.
+                graded.raw.netCents < 0
+                  ? `selling it loses ${money(graded.raw.netCents)} after fees and postage.`
+                  : `you keep ${money(graded.raw.netCents)} after fees.`
+              }`}
               profitCents={graded.raw.profitCents}
             />
             {graded.graded.map((g) => (

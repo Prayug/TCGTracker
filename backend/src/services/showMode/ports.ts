@@ -6,15 +6,28 @@
 
 import type { Database } from 'sqlite3';
 import type { BinderService } from '../binderService';
-import type { WatchlistEntry, WatchlistService, WatchlistSyncItem } from '../watchlistService';
+import {
+  parseWatchlistRowKey,
+  watchlistRowKey,
+  type WatchlistEntry,
+  type WatchlistService,
+  type WatchlistSyncItem,
+} from '../watchlistService';
 import { getDbRow } from '../../utils/dbAsync';
 
 /** A wishlist row exactly as it was, so undoing a purchase can put it back. */
 export type WantSnapshot = WatchlistEntry;
 
 export interface WantsPort {
-  /** Wishlist entries for any of these prints. */
-  find(userId: number, cards: Array<{ game: string; cardId: string }>): Promise<WantSnapshot[]>;
+  /**
+   * Open wishlist entries this purchase satisfies: same game and card, and either
+   * the same finish or a want that names no finish. A want for another finish of
+   * the card stays on the list.
+   */
+  find(
+    userId: number,
+    cards: Array<{ game: string; cardId: string; finish?: string | null }>
+  ): Promise<WantSnapshot[]>;
   /** The print was bought: take it off the wishlist. Safe to repeat. */
   resolve(userId: number, wants: WantSnapshot[]): Promise<void>;
   /** The purchase was undone: put the entries back. Safe to repeat. */
@@ -27,7 +40,10 @@ function syncItemFrom(row: WantSnapshot): WatchlistSyncItem {
   if (row.card_data) {
     try {
       const stored = JSON.parse(row.card_data) as WatchlistSyncItem;
-      if (stored && typeof stored === 'object' && stored.cardId === row.card_id) return stored;
+      // A want that names a finish is stored under `cardId::finish`, so compare row keys.
+      if (stored && typeof stored === 'object' && watchlistRowKey(stored) === row.card_id) {
+        return stored;
+      }
     } catch {
       // Fall through to the plain columns.
     }
@@ -48,9 +64,18 @@ export function watchlistWants(service: WatchlistService): WantsPort {
   return {
     async find(userId, cards) {
       if (cards.length === 0) return [];
-      const wanted = new Set(cards.map((card) => `${card.game}\u0001${card.cardId}`));
       const rows = await service.getForUser(userId, 'wishlist');
-      return rows.filter((row) => wanted.has(`${row.game}\u0001${row.card_id}`));
+      return rows.filter((row) => {
+        // `@` marks an acquired want kept as history: nothing left to resolve.
+        if (row.card_id.includes('@')) return false;
+        const key = parseWatchlistRowKey(row.card_id);
+        return cards.some(
+          (card) =>
+            card.game === row.game &&
+            card.cardId === key.cardId &&
+            (key.finish === null || key.finish === (card.finish ?? null))
+        );
+      });
     },
     async resolve(userId, wants) {
       for (const want of wants) await service.remove(userId, want.card_id, 'wishlist', want.game);

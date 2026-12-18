@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom';
 import { Check, Download, Search } from 'lucide-react';
 import { cardWishlistService, type WishlistItem } from '../../../services/cardWishlistService';
-import type { PokemonCard } from '../../../types/pokemon';
+import type { PokemonCard, VaultCard } from '../../../types/pokemon';
 import { useGame } from '../../../contexts/GameContext';
 import { useToast } from '../../../components/common/Toast';
 import { getCardQuote } from '../../../utils/cardPrice';
@@ -59,9 +59,19 @@ export const WishlistView: React.FC<{ pageSize?: number }> = ({ pageSize = PAGE 
   const q = params.get('q') ?? '';
   const handoffOpen = params.has('print');
   const handoffGame = params.get('game');
-  const [items, setItems] = useState<WishlistItem[]>([]);
+  // Read on the first render (no flash of "Your wishlist is empty"), and keyed by
+  // game so the render right after a game switch never shows the other game's wants.
+  const [stored, setStored] = useState<{ game: string; items: WishlistItem[] }>(() => ({
+    game,
+    items: cardWishlistService.getItems(game),
+  }));
+  const items = stored.game === game ? stored.items : cardWishlistService.getItems(game);
   const [buying, setBuying] = useState<Want | null>(null);
-  const [resolving, setResolving] = useState<{ want: Want; matches: Want[] } | null>(null);
+  const [resolving, setResolving] = useState<{
+    want: Want;
+    matches: Want[];
+    lotId: string | null;
+  } | null>(null);
   const [alertBusy, setAlertBusy] = useState<string | null>(null);
   const [limit, setLimit] = useState(pageSize);
 
@@ -93,7 +103,10 @@ export const WishlistView: React.FC<{ pageSize?: number }> = ({ pageSize = PAGE 
     if (message) showToast(message, 'success');
   };
 
-  const load = useCallback(() => setItems(cardWishlistService.getItems(game)), [game]);
+  const load = useCallback(
+    () => setStored({ game, items: cardWishlistService.getItems(game) }),
+    [game]
+  );
   useEffect(() => {
     load();
     window.addEventListener(WISHLIST_UPDATED_EVENT, load);
@@ -181,7 +194,7 @@ export const WishlistView: React.FC<{ pageSize?: number }> = ({ pageSize = PAGE 
     }
   };
 
-  const onPurchased = () => {
+  const onPurchased = (entry?: VaultCard) => {
     const want = buying;
     setBuying(null);
     if (!want) return;
@@ -191,15 +204,37 @@ export const WishlistView: React.FC<{ pageSize?: number }> = ({ pageSize = PAGE 
       game: want.game,
       finish: want.finish,
     });
-    if (matches.length > 0) setResolving({ want, matches });
+    if (matches.length > 0) setResolving({ want, matches, lotId: entry?.id ?? null });
+  };
+
+  /**
+   * When the resolve dialog closes, put focus back on the bought row (its
+   * opener, the vault dialog, is gone by then); a row that left the list for
+   * Acquired hands focus to the search box instead of the page body.
+   */
+  const refocusAfterResolve = (wantId: string) => {
+    window.setTimeout(() => {
+      const row = document.querySelector<HTMLElement>(`[data-want-id="${CSS.escape(wantId)}"]`);
+      const target =
+        row?.querySelector<HTMLElement>('[data-want-action="bought"]') ??
+        row?.querySelector<HTMLElement>('button') ??
+        document.getElementById('wish-q');
+      target?.focus();
+    }, 0);
+  };
+
+  const closeResolve = () => {
+    if (resolving) refocusAfterResolve(resolving.want.id);
+    setResolving(null);
   };
 
   const resolve = (ids: string[]) => {
     // The bought want's own game, not whichever game the page shows by now.
     const n = cardWishlistService.markAcquired(ids, resolving?.want.game ?? game, {
       via: 'vault',
+      lotId: resolving?.lotId ?? null,
     });
-    setResolving(null);
+    closeResolve();
     showToast(
       `${n === 1 ? 'One want' : `${n} wants`} marked acquired. Find them under Acquired.`,
       'success'
@@ -511,7 +546,7 @@ export const WishlistView: React.FC<{ pageSize?: number }> = ({ pageSize = PAGE 
         bought={resolving ? { name: resolving.want.name, finish: resolving.want.finish } : null}
         matches={resolving?.matches ?? []}
         onResolve={resolve}
-        onClose={() => setResolving(null)}
+        onClose={closeResolve}
       />
     </PageShell>
   );

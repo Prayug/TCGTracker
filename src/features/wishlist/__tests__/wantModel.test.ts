@@ -23,7 +23,6 @@ vi.mock('../../../services/watchlistSyncService', () => ({
 // the tests below import it again (from the module cache) after clearing storage.
 import '../../../services/cardWishlistService';
 
-
 const card = (id: string, extra: Record<string, unknown> = {}) =>
   ({
     id,

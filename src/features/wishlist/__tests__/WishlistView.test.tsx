@@ -21,7 +21,7 @@ vi.mock('../../vault/components/AddToVaultModal', () => ({
     isOpen: boolean;
     finish?: string | null;
     marketReferenceCents?: number | null;
-    onSuccess?: () => void;
+    onSuccess?: (entry: { id: string }) => void;
     onClose: () => void;
   }) => {
     if (props.isOpen) vaultDialog({ finish: props.finish, ref: props.marketReferenceCents });
@@ -30,7 +30,7 @@ vi.mock('../../vault/components/AddToVaultModal', () => ({
         <button
           type="button"
           onClick={() => {
-            props.onSuccess?.();
+            props.onSuccess?.({ id: 'vault-lot-7' });
             props.onClose();
           }}
         >
@@ -150,13 +150,15 @@ describe('WishlistView acquired flow', () => {
 
     const stored = JSON.parse(localStorage.getItem('tcg_card_wishlist_pokemon') ?? '[]') as Array<{
       id: string;
-      acquired?: { via: string } | null;
+      acquired?: { via: string; lotId?: string | null } | null;
     }>;
     expect(stored.map((s) => [s.id, s.acquired?.via ?? null])).toEqual([
       ['w-rev', 'vault'],
       ['w-norm', null],
       ['w-any', null],
     ]);
+    // The want names the vault copy that fulfilled it.
+    expect(stored[0].acquired?.lotId).toBe('vault-lot-7');
   });
 });
 

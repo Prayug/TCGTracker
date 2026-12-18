@@ -655,6 +655,39 @@ describe('album routes', () => {
     expect((await request(app).get('/api/binders/next-pocket')).status).toBe(401);
   });
 
+  it('accepts a draft with more than nine pockets on page 1, as the set page sends', async () => {
+    // Its own collector, so the other route tests see only their albums.
+    const drafter = await createUser(db, 'gary');
+    const slots = Array.from({ length: 12 }, (_, i) => ({
+      pageNumber: 1,
+      slotPosition: i,
+      cardId: `swsh7-${i + 1}`,
+    }));
+    const created = await request(app)
+      .post('/api/binders')
+      .set(drafter.auth)
+      .send({ name: 'Evolving Skies: missing', game: 'pokemon', slots });
+    expect(created.status).toBe(201);
+    const album = await request(app)
+      .get(`/api/binders/albums/${created.body.binder.id}`)
+      .set(drafter.auth);
+    expect(album.body.binder).toMatchObject({ layout: '3x3', pages: 2 });
+    expect(album.body.binder.slots.map((s: { index: number }) => s.index)).toEqual(
+      Array.from({ length: 12 }, (_, i) => i)
+    );
+    expect(album.body.binder.slots[9]).toMatchObject({ page: 2, row: 1, col: 1 });
+
+    // A page size alone picks the matching layout.
+    const twelve = await request(app)
+      .post('/api/binders')
+      .set(drafter.auth)
+      .send({ name: 'Twelve', game: 'pokemon', slotsPerPage: 12 });
+    const read = await request(app)
+      .get(`/api/binders/albums/${twelve.body.binder.id}`)
+      .set(drafter.auth);
+    expect(read.body.binder).toMatchObject({ layout: '3x4', slotsPerPage: 12 });
+  });
+
   it('creates, fills, shares without cost or account data, and resolves conflicts over HTTP', async () => {
     const created = await request(app)
       .post('/api/binders/albums')

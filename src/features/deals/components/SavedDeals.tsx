@@ -2,6 +2,7 @@ import { ExternalLink } from 'lucide-react';
 import { EmptyState } from '../../../components/exchange/States';
 import { formatCents } from '../moneyView';
 import { savedRowMoney } from '../savedMoney';
+import { safeHttpUrl } from '../safeHttpUrl';
 import type { Deal, SavedEbayDeal } from '../types';
 import { DealPair } from './DealCard';
 
@@ -102,6 +103,7 @@ export function SavedDeals({
         {saved.map((row) => {
           const deal = known.get(row.ebayListingId);
           const money = savedRowMoney(row);
+          const listingHref = safeHttpUrl(row.listingUrl);
           // An older server sends no basis at all; a row saved before it was recorded sends null.
           const notCompared = row.basis === null;
           const slab = row.basis?.condition === 'graded';
@@ -190,16 +192,18 @@ export function SavedDeals({
                   </p>
                 ) : null}
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <a
-                    href={row.listingUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-secondary h-11 sm:h-9"
-                  >
-                    <ExternalLink className="h-4 w-4" aria-hidden />
-                    View on eBay
-                    <span className="sr-only"> (opens in a new tab)</span>
-                  </a>
+                  {listingHref ? (
+                    <a
+                      href={listingHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-secondary h-11 sm:h-9"
+                    >
+                      <ExternalLink className="h-4 w-4" aria-hidden />
+                      View on eBay
+                      <span className="sr-only"> (opens in a new tab)</span>
+                    </a>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => onRemove(row.ebayListingId)}

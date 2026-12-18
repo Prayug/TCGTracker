@@ -601,11 +601,11 @@ export function CardResearchPage() {
 
           <SectionNav
             links={nav}
-            className="sticky top-[96px] z-20 -mx-4 mt-6 md:top-[var(--header-h)] border-y border-border-default bg-surface-base px-2 sm:-mx-6 sm:px-4 lg:mx-0 lg:px-0"
+            className="sticky top-[96px] z-20 -mx-4 mt-6 lg:top-[var(--header-h)] border-y border-border-default bg-surface-base px-2 sm:-mx-6 sm:px-4 lg:mx-0 lg:px-0"
           />
 
           <div className="mt-8 space-y-14">
-            <section id="sheet" aria-labelledby="sheet-h" className="scroll-mt-40 md:scroll-mt-32">
+            <section id="sheet" aria-labelledby="sheet-h" className="scroll-mt-40 lg:scroll-mt-32">
               <SectionHeading id="sheet" title="The sheet" />
               <div className="mt-4">
                 <ResearchSheet card={card} finishKey={r.isOP ? null : r.finish} onPick={onPick} />
@@ -615,7 +615,7 @@ export function CardResearchPage() {
             <section
               id="seller"
               aria-labelledby="seller-h"
-              className="scroll-mt-40 md:scroll-mt-32"
+              className="scroll-mt-40 lg:scroll-mt-32"
             >
               <SectionHeading id="seller" title="Is the seller’s price good for this copy?" />
               <div className="mt-4">
@@ -638,7 +638,7 @@ export function CardResearchPage() {
             <section
               id="history"
               aria-labelledby="history-h"
-              className="scroll-mt-40 md:scroll-mt-32"
+              className="scroll-mt-40 lg:scroll-mt-32"
             >
               <SectionHeading id="history" title="Observed prices">
                 <div className="segmented" role="group" aria-label="Time range">
@@ -722,7 +722,7 @@ export function CardResearchPage() {
             <section
               id="grading"
               aria-labelledby="grading-h"
-              className="scroll-mt-40 md:scroll-mt-32"
+              className="scroll-mt-40 lg:scroll-mt-32"
             >
               <SectionHeading id="grading" title="Grading economics">
                 <Link to="/grading" className="text-[13px] text-accent hover:underline">
@@ -777,7 +777,7 @@ export function CardResearchPage() {
               </div>
             </section>
 
-            <section id="sales" aria-labelledby="sales-h" className="scroll-mt-40 md:scroll-mt-32">
+            <section id="sales" aria-labelledby="sales-h" className="scroll-mt-40 lg:scroll-mt-32">
               <SectionHeading id="sales" title="Sales and other figures" />
               <p className="mt-2 text-meta text-ink-muted">
                 Sold-guide prices and the most recent recorded sale per grade, with the raw copy’s
@@ -897,7 +897,7 @@ export function CardResearchPage() {
               <section
                 id="research"
                 aria-labelledby="research-h"
-                className="scroll-mt-40 md:scroll-mt-32"
+                className="scroll-mt-40 lg:scroll-mt-32"
               >
                 <SectionHeading id="research" title="Recommendation" />
                 <InvestmentResearch
@@ -914,7 +914,7 @@ export function CardResearchPage() {
             <section
               id="details"
               aria-labelledby="details-h"
-              className="scroll-mt-40 md:scroll-mt-32"
+              className="scroll-mt-40 lg:scroll-mt-32"
             >
               <SectionHeading id="details" title="Details" />
               <dl className="mt-4 grid gap-x-10 gap-y-2 text-[13.5px] sm:grid-cols-2 lg:grid-cols-3">

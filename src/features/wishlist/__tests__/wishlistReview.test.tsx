@@ -402,7 +402,8 @@ describe('the acquired flow through the real vault dialog', () => {
       ).toEqual(['w-any', 'w-holo'])
     );
     const acquired = cardWishlistService.getItems('pokemon').find((i) => i.id === 'w-holo');
-    expect(acquired?.acquired?.via).toBe('vault');
+    // The want names the one vault lot that fulfilled it.
+    expect(acquired?.acquired).toMatchObject({ via: 'vault', lotId: 'lot-1' });
     expect(addToVault).toHaveBeenCalledTimes(1);
   });
 

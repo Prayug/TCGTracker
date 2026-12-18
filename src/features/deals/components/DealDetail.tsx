@@ -14,6 +14,7 @@ import {
 } from '../types';
 import { moneyView } from '../moneyView';
 import { qualifiedBecause } from '../qualified';
+import { safeHttpUrl } from '../safeHttpUrl';
 import { DealPair, SavingLine } from './DealCard';
 
 const CHECK_STATUS_LABELS = {
@@ -62,6 +63,7 @@ export function DealDetail({
   const money = moneyView(deal);
   const live = isLiveAuction(deal);
   const because = qualifiedBecause(deal);
+  const listingHref = safeHttpUrl(deal.listingUrl);
   const closeRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   // The page re-renders every few seconds; the latest close handler must not re-run the focus effect.
@@ -130,16 +132,18 @@ export function DealDetail({
         <div className="space-y-4 p-4">
           <DealPair deal={deal} lead />
           <p className="text-[13px] text-ink-secondary">{deal.listingTitle}</p>
-          <a
-            href={deal.listingUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn-primary h-11 w-full justify-center"
-          >
-            <ExternalLink className="h-4 w-4" aria-hidden />
-            View on eBay
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
+          {listingHref ? (
+            <a
+              href={listingHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-primary h-11 w-full justify-center"
+            >
+              <ExternalLink className="h-4 w-4" aria-hidden />
+              View on eBay
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          ) : null}
 
           <DetailSection title="What it costs delivered">
             <p className="text-meta text-ink-muted">{money.label}</p>

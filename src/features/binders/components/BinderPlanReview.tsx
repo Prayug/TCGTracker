@@ -4,6 +4,7 @@ import { Artwork } from '../../../components/exchange/Artwork';
 import { cn } from '@/lib/utils';
 import { usePlannerSession } from '../planner/session';
 import { formatCents, formatDay } from '../planner/subtotals';
+import { featuredShare, namesList } from '../planner/theme';
 import type { PlannedPocket, PlannerPlan } from '../planner/types';
 
 interface BinderPlanReviewProps {
@@ -26,6 +27,7 @@ export const BinderPlanReview: React.FC<BinderPlanReviewProps> = ({ plan, onSave
   const session = usePlannerSession();
   const [name, setName] = useState('');
   const { subtotals: s, basis, explanation } = plan;
+  const share = featuredShare(plan);
   const budget = s.budgetCents;
   const over = s.remainingCents != null && s.remainingCents < 0;
 
@@ -63,6 +65,14 @@ export const BinderPlanReview: React.FC<BinderPlanReviewProps> = ({ plan, onSave
           : ''}
         .
       </p>
+
+      {share && share.filled > 0 && share.featured < share.filled ? (
+        <p className="text-[13px] text-ink-secondary" role="status">
+          {share.featured === 0
+            ? `None of these cards show ${namesList(share.names)}: the page holds other prints that fit the rules and budget.`
+            : `${share.featured} of ${share.filled} cards ${share.featured === 1 ? 'shows' : 'show'} ${namesList(share.names)}; the remaining ${share.filled - share.featured} are prints that fit the rules and budget.`}
+        </p>
+      ) : null}
 
       {!explanation.feasible ? (
         <div className="space-y-2 border-l-2 border-warn bg-warn-muted px-3 py-2" role="status">

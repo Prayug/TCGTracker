@@ -38,15 +38,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
+      {/* Phones: under the header, clear of the bottom nav and of the actions at
+          the foot of bottom-sheet dialogs. Wider screens: bottom right. Toasts carry
+          no controls, so taps pass through them to whatever they overlap. */}
       <div
-        className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2"
+        className="pointer-events-none fixed inset-x-3 top-[calc(var(--header-h)+0.5rem)] z-[100] flex flex-col items-center gap-2 md:inset-x-auto md:bottom-4 md:right-4 md:top-auto md:items-end"
         role="status"
         aria-live="polite"
       >
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className={`rounded-lg border px-4 py-3 text-sm font-medium shadow-lg transition-all ${typeStyles[toast.type]}`}
+            className={`max-w-full rounded-lg border px-4 py-3 text-sm font-medium shadow-lg transition-all md:max-w-sm ${typeStyles[toast.type]}`}
           >
             {toast.message}
           </div>

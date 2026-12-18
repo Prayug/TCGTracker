@@ -255,12 +255,14 @@ function registerHealthRoutes(app: express.Express): void {
         prices,
       });
     } catch (error: any) {
+      // The raw message can name SQL or file paths: it stays in the log.
+      logger.error('Health check: price store check failed', { error: error?.message });
       res.json({
         status: 'healthy',
         timestamp: new Date().toISOString(),
         version: '1.0.0',
         environment: env.nodeEnv,
-        prices: { error: error.message },
+        prices: { error: 'Price store check failed' },
       });
     }
   });

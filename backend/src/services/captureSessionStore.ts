@@ -360,7 +360,15 @@ export function createCaptureSessionStore(
     game?: CaptureGame | null;
   }): CreatedCaptureSession {
     sweep();
-    ensureDir();
+    try {
+      ensureDir();
+    } catch {
+      throw new CaptureError(
+        'capture_storage_failed',
+        'The server cannot store temporary photos right now.',
+        503
+      );
+    }
     if (sessions.size >= options.maxSessions) {
       // Oldest unfinished sessions make room; their photos go with them.
       const oldest = [...sessions.values()].sort((a, b) => a.createdAt - b.createdAt);
@@ -499,12 +507,12 @@ export function createCaptureSessionStore(
       // reviews the pair (and can swap them) before sending.
       if (session.sides.length === 1) session.completedAt = options.now();
       persist(session);
-    } catch (error) {
+    } catch {
+      // The file system message names server paths, so it stays out of the answer.
       throw new CaptureError(
         'capture_storage_failed',
         'The photo could not be saved. Send it again.',
-        503,
-        { cause: (error as Error).message }
+        503
       );
     }
     return toView(session);
@@ -611,7 +619,12 @@ export function createCaptureSessionStore(
     }
   }
 
-  recover();
+  try {
+    recover();
+  } catch {
+    // No usable photo folder: the store still answers, readiness reports the phone
+    // link as unavailable (captureStorageStatus) and create() tries the folder again.
+  }
 
   return {
     create,

@@ -120,3 +120,36 @@ describe('formula-safe CSV from the API', () => {
     ).toBe("productName,price\n'=cmd,1.5");
   });
 });
+
+describe('file-serving routes', () => {
+  it('serve only generated snapshot names: traversal and other files read as missing', async () => {
+    /* eslint-disable @typescript-eslint/no-require-imports */
+    const fs = require('fs') as typeof import('fs');
+    const os = require('os') as typeof import('os');
+    const path = require('path') as typeof import('path');
+    const { createPublicSnapshotRouter } = require('../../routes/publicSnapshot');
+    /* eslint-enable @typescript-eslint/no-require-imports */
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tcg-snapshot-'));
+    const served = path.join(root, 'served');
+    fs.mkdirSync(served);
+    fs.writeFileSync(path.join(served, 'manifest.json'), '{"ok":true}');
+    fs.writeFileSync(path.join(root, 'secret.json'), '{"secret":true}');
+    const app = express();
+    app.use('/snapshot', createPublicSnapshotRouter(served));
+    try {
+      await request(app).get('/snapshot/manifest.json').expect(200);
+      for (const attempt of [
+        '/snapshot/..%2Fsecret.json',
+        '/snapshot/%2e%2e%2fsecret.json',
+        '/snapshot/..%5Csecret.json',
+        '/snapshot/secret.json',
+      ]) {
+        const res = await request(app).get(attempt);
+        expect(res.status).toBe(404);
+        expect(res.text).not.toContain('secret');
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

@@ -90,4 +90,18 @@ describe('SavedDeals', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
+
+  it('links an https listing but gives a javascript: or data: listing no link at all', () => {
+    const { container } = show([
+      base,
+      { ...base, id: 2, ebayListingId: 'v1|2|0', listingUrl: 'javascript:alert(1)' },
+      { ...base, id: 3, ebayListingId: 'v1|3|0', listingUrl: 'data:text/html,<b>x</b>' },
+    ]);
+    const hrefs = Array.from(container.querySelectorAll('a[href]')).map((a) =>
+      a.getAttribute('href')
+    );
+    expect(hrefs).toEqual(['https://www.ebay.com/itm/1']);
+    expect(screen.getAllByRole('link', { name: /View on eBay/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(3);
+  });
 });

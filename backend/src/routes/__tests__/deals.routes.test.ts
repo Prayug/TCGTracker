@@ -14,14 +14,20 @@ const mockGetDealsForCard = jest.fn();
 const mockReport = jest.fn();
 const mockRecord = jest.fn();
 const mockDismiss = jest.fn();
+const mockSaveDeal = jest.fn();
 
 jest.mock('../../services/ebayDealService', () => ({
   getDeals: (...args: unknown[]) => mockGetDeals(...args),
   getDealsForCard: (...args: unknown[]) => mockGetDealsForCard(...args),
   dismissDeal: (...args: unknown[]) => mockDismiss(...args),
   listSavedDeals: jest.fn(async () => []),
-  saveDeal: jest.fn(),
+  saveDeal: (...args: unknown[]) => mockSaveDeal(...args),
   unsaveDeal: jest.fn(),
+}));
+// A saved row comes back as stored; no database here.
+jest.mock('../../services/deals/savedDealBasis', () => ({
+  recordSavedDealBasis: jest.fn(async () => undefined),
+  withSavedDealBasis: jest.fn(async (_userId: number, rows: unknown[]) => rows),
 }));
 jest.mock('../../services/deals/matchFeedback', () => ({
   INCORRECT_MATCH_REASONS: [
@@ -140,5 +146,36 @@ describe('deals routes', () => {
   it('asks a guest to sign in before recording a verdict', async () => {
     const res = await request(app).post('/api/deals/L1/feedback').send(feedback);
     expect(res.status).toBe(401);
+  });
+
+  it('saves a listing only with an http(s) link, never a javascript: or data: one', async () => {
+    const save = {
+      game: 'pokemon',
+      cardId: 'swsh7-215',
+      uniqueIdentifier: 'swsh7-215|holofoil',
+      listingUrl: 'https://www.ebay.com/itm/200',
+      listingPrice: 30,
+      shippingPrice: 0,
+      marketPriceSnapshot: 35,
+      discountPercentSnapshot: 14,
+      matchConfidence: 0.9,
+    };
+    for (const listingUrl of ['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>']) {
+      const res = await request(app)
+        .post('/api/deals/L1/save')
+        .set('x-test-user', '7')
+        .send({ ...save, listingUrl });
+      expect(res.status).toBe(400);
+    }
+    expect(mockSaveDeal).not.toHaveBeenCalled();
+
+    mockSaveDeal.mockResolvedValueOnce({ ebayListingId: 'L1', ...save });
+    const res = await request(app).post('/api/deals/L1/save').set('x-test-user', '7').send(save);
+    expect(res.status).toBe(201);
+    expect(mockSaveDeal).toHaveBeenCalledWith(
+      7,
+      'L1',
+      expect.objectContaining({ listingUrl: 'https://www.ebay.com/itm/200' })
+    );
   });
 });

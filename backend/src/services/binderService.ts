@@ -409,6 +409,12 @@ export class BinderService {
     const perPage = input.layout
       ? ALBUM_LAYOUTS[input.layout].perPage
       : (input.slots_per_page ?? 9);
+    // A caller that only names a page size still gets the matching layout.
+    const layout =
+      input.layout ??
+      (Object.keys(ALBUM_LAYOUTS) as AlbumLayout[]).find(
+        (l) => ALBUM_LAYOUTS[l].perPage === perPage
+      );
     const columns = ['user_id', 'name', 'game', 'pages', 'slots_per_page'];
     const values: unknown[] = [
       userId,
@@ -417,9 +423,9 @@ export class BinderService {
       input.pages ?? 1,
       perPage,
     ];
-    if (input.layout) {
+    if (layout) {
       columns.push('layout');
-      values.push(input.layout);
+      values.push(layout);
     }
     columns.push('theme_description', 'budget_cents', 'constraints_json');
     values.push(

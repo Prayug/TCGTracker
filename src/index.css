@@ -380,6 +380,18 @@
       color 120ms var(--ease-out);
   }
 
+  /* On touch screens every shared button is at least a 44 px target; mouse
+     layouts keep the compact 36 px row. */
+  @media (pointer: coarse) {
+    .btn-primary,
+    .btn-secondary,
+    .btn-ghost,
+    .btn-destructive,
+    .btn-alert {
+      min-height: 44px;
+    }
+  }
+
   .btn-primary {
     background: var(--accent);
     color: var(--accent-foreground);

@@ -273,13 +273,24 @@ function FillDialog({
     if (!pocket) return;
     setBusy(true);
     setProblem(null);
-    try {
-      const next = await binderService.fillPocket(binder.id, {
+    const send = (expectedVersion: number | undefined) =>
+      binderService.fillPocket(binder.id, {
         index: pocket.index,
         lotId: lot.lotId,
         mirror,
-        expectedVersion: binder.version,
+        expectedVersion,
       });
+    try {
+      let next: Binder;
+      try {
+        next = await send(binder.version);
+      } catch (err) {
+        // Another tab changed the album: place the copy on the latest version,
+        // where the server checks locks and copies again.
+        if (!(err instanceof AlbumApiError && err.code === 'stale_version' && err.body.binder))
+          throw err;
+        next = await send((err.body.binder as Binder).version);
+      }
       onFilled(next, mirror ? 'Mirror' : 'Fill pocket');
       onClose();
     } catch (err) {

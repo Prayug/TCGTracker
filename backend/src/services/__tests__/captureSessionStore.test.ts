@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import {
   CaptureError,
+  captureStorageStatus,
   createCaptureSessionStore,
   isCaptureSessionId,
 } from '../captureSessionStore';
@@ -20,6 +21,32 @@ describe('captureSessionStore', () => {
   };
   afterAll(() => {
     for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('without a usable photo folder it still answers, reports it and refuses to pair', () => {
+    // A file where the folder should be: no folder can be made, even as root.
+    const blocker = path.join(tempDir(), 'not-a-folder');
+    fs.writeFileSync(blocker, '');
+    const store = createCaptureSessionStore({
+      dir: path.join(blocker, 'photos'),
+      now: () => 1_000,
+    });
+    expect(captureStorageStatus(store)).toEqual({
+      ready: false,
+      reason: 'The server cannot store temporary photos right now.',
+    });
+    let thrown: unknown;
+    try {
+      store.create({ purpose: 'grade' });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(CaptureError);
+    expect(thrown).toMatchObject({ code: 'capture_storage_failed', status: 503, detail: {} });
+    // Nothing that names a server path reaches the phone.
+    expect(
+      JSON.stringify({ ...(thrown as CaptureError), message: (thrown as Error).message })
+    ).not.toContain(blocker);
   });
 
   it('draws the id and both tokens from the injected random source', () => {

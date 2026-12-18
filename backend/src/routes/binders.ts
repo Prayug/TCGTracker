@@ -8,34 +8,68 @@ import { logger } from '../utils/logger';
 
 const router = Router();
 
+// Size caps for the binder (draft) routes, so no request stores an unbounded
+// value. The name allows more than an album's 80: the set page names a draft
+// "<set name>: what $X buys, cheapest first".
+const BINDER_NAME_MAX = 200;
+const BINDER_THEME_MAX = 1_000;
+const BINDER_CONSTRAINTS_MAX = 20_000;
+const BINDER_SNAPSHOT_MAX = 20_000;
+const BINDER_NOTES_MAX = 2_000;
+/** The app offers 4, 9 and 12 pockets a page; anything past 36 is not a binder page. */
+const MAX_SLOTS_PER_PAGE = 36;
+
+// A position past the page size reads as a later page (see pocketIndexOf), so
+// a draft can put every pocket on page 1 whatever the layout.
 const slotInputSchema = z.object({
   pageNumber: z.number().int().positive().default(1),
-  slotPosition: z.number().int().min(0).max(8),
-  cardId: z.string(),
-  cardSnapshot: z.string().optional(),
+  slotPosition: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_ALBUM_PAGES * 12 - 1),
+  cardId: z.string().max(200),
+  cardSnapshot: z.string().max(BINDER_SNAPSHOT_MAX).optional(),
   marketPriceCents: z.number().int().optional(),
-  notes: z.string().optional(),
+  notes: z.string().max(BINDER_NOTES_MAX).optional(),
 });
 
 const createBinderSchema = z.object({
   body: z.object({
-    name: z.string().optional(),
+    name: z.string().max(BINDER_NAME_MAX).optional(),
     game: z.enum(['pokemon', 'onepiece']).optional().default('pokemon'),
-    pages: z.number().int().positive().optional().default(1),
-    slotsPerPage: z.number().int().positive().optional().default(9),
-    themeDescription: z.string().optional(),
+    pages: z.number().int().min(1).max(MAX_ALBUM_PAGES).optional().default(1),
+    slotsPerPage: z.number().int().min(1).max(MAX_SLOTS_PER_PAGE).optional().default(9),
+    themeDescription: z.string().max(BINDER_THEME_MAX).optional(),
     budgetCents: z.number().int().optional(),
-    constraintsJson: z.string().optional(),
-    slots: z.array(slotInputSchema).optional(),
+    constraintsJson: z.string().max(BINDER_CONSTRAINTS_MAX).optional(),
+    slots: z
+      .array(slotInputSchema)
+      .max(MAX_ALBUM_PAGES * 12)
+      .optional(),
+  }),
+});
+
+// PUT /:id hands its body to updateBinder, which reads these snake_case keys.
+const updateBinderSchema = z.object({
+  body: z.object({
+    name: z.string().max(BINDER_NAME_MAX).optional(),
+    game: z.enum(['pokemon', 'onepiece']).optional(),
+    pages: z.number().int().min(1).max(MAX_ALBUM_PAGES).optional(),
+    slots_per_page: z.number().int().min(1).max(MAX_SLOTS_PER_PAGE).optional(),
+    theme_description: z.string().max(BINDER_THEME_MAX).nullable().optional(),
+    budget_cents: z.number().int().nullable().optional(),
+    constraints_json: z.string().max(BINDER_CONSTRAINTS_MAX).nullable().optional(),
+    total_cost_cents: z.number().int().nullable().optional(),
   }),
 });
 
 const updateSlotSchema = z.object({
   body: z.object({
-    cardId: z.string().optional(),
-    cardSnapshot: z.string().optional(),
+    cardId: z.string().max(200).optional(),
+    cardSnapshot: z.string().max(BINDER_SNAPSHOT_MAX).optional(),
     marketPriceCents: z.number().int().optional(),
-    notes: z.string().optional(),
+    notes: z.string().max(BINDER_NOTES_MAX).optional(),
   }),
 });
 
@@ -122,6 +156,7 @@ export const createBinderRouter = (binderService: BinderService) => {
   router.put(
     '/:id',
     authenticate,
+    validate(updateBinderSchema),
     asyncHandler(async (req: AuthRequest, res: Response) => {
       const binderId = parseInt(req.params.id, 10);
       await binderService.updateBinder(binderId, req.user!.id, req.body);

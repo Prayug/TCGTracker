@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { PokemonCard, CardCondition } from '../../../types/pokemon';
+import { PokemonCard, CardCondition, VaultCard } from '../../../types/pokemon';
 import { GradingResult } from '../../../types/grading';
 import { vaultService } from '../../../services/vaultService';
 import { markOnboardingStep } from '../../../components/common/OnboardingChecklist';
@@ -15,7 +15,8 @@ interface AddToVaultModalProps {
   card: PokemonCard | null;
   isOpen: boolean;
   onClose: () => void;
-  onSuccess?: () => void;
+  /** Called with the copy just recorded, so a caller can link to it (a want marked bought names this lot). */
+  onSuccess?: (entry: VaultCard) => void;
   game?: 'pokemon' | 'onepiece';
   /** Prefill condition when opening (e.g. from AI grading). */
   initialCondition?: CardCondition;
@@ -122,7 +123,7 @@ export const AddToVaultModal: React.FC<AddToVaultModalProps> = ({
 
       resetForm();
 
-      if (onSuccess) onSuccess();
+      if (onSuccess) onSuccess(entry);
       onClose();
     } catch (error) {
       showToast(

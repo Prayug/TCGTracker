@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Modal } from '../../../components/common/Modal';
 import { finishLabel } from '../finishLabel';
 import { finishName } from '../../vault/lots/lotModel';
@@ -20,21 +20,22 @@ export function ResolveWantsDialog({
   onResolve: (ids: string[]) => void;
   onClose: () => void;
 }) {
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  // The ticks belong to one purchase (its matching wants): a different
+  // purchase starts with every match ticked, from its very first render.
   const key = matches.map((m) => m.id).join('|');
-  useEffect(() => {
-    setPicked(new Set(matches.map((m) => m.id)));
-    // Reset the ticks when a different purchase opens the dialog.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  const [ticks, setTicks] = useState<{ key: string; picked: Set<string> }>(() => ({
+    key,
+    picked: new Set(matches.map((m) => m.id)),
+  }));
+  const picked = ticks.key === key ? ticks.picked : new Set(matches.map((m) => m.id));
 
   const open = bought != null && matches.length > 0;
   const toggle = (id: string) =>
-    setPicked((prev) => {
-      const next = new Set(prev);
+    setTicks(() => {
+      const next = new Set(picked);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      return next;
+      return { key, picked: next };
     });
 
   return (

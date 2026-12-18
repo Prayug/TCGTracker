@@ -342,6 +342,7 @@ export function WantRow({
             <button
               type="button"
               onClick={onBought}
+              data-want-action="bought"
               className="inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-ink-primary px-3 text-[13px] font-medium text-ink-primary hover:bg-ink-primary hover:text-surface-base sm:h-9"
             >
               Bought it
@@ -470,9 +471,12 @@ export function WantRow({
                   <Bell className="h-3.5 w-3.5" aria-hidden />
                   {alertBusy
                     ? 'Setting alert…'
-                    : w.target
-                      ? `Alert me at ${formatMinor(w.target.cents, w.target.currency)}`
-                      : 'Set a target to get an alert'}
+                    : !w.target
+                      ? 'Set a target to get an alert'
+                      : w.target.currency !== 'USD'
+                        ? // Alerts watch dollar prices; say so instead of a dead "Alert me at ¥…".
+                          'Alerts need a dollar target'
+                        : `Alert me at ${formatMinor(w.target.cents, w.target.currency)}`}
                 </button>
               )}
               <button

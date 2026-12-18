@@ -99,7 +99,10 @@ function Resolved({ outcome }: { outcome: journal.ResolvedOutcome }) {
       </p>
 
       {reveal.done ? (
-        <div className="mt-5 grid gap-x-8 gap-y-5 md:grid-cols-2" data-testid="replay-result">
+        <div
+          className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-x-8 gap-y-5"
+          data-testid="replay-result"
+        >
           <section>
             <h3 className="text-[15px] font-medium text-ink-primary">Result after costs</h3>
             <dl className="mt-1">

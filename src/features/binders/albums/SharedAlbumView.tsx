@@ -36,6 +36,7 @@ export function SharedAlbumView({ token }: { token: string }) {
   const binder = sharedAsBinder(album);
   const pages = layoutPages(binder);
   const owned = album.pockets.filter((p) => p.kind === 'owned' && !p.mirror).length;
+  const planned = album.pockets.filter((p) => p.kind === 'planned').length;
   return (
     <div className="space-y-6">
       <header>
@@ -44,7 +45,8 @@ export function SharedAlbumView({ token }: { token: string }) {
           {album.name}
         </h1>
         <p className="mt-1 text-[13px] text-ink-secondary">
-          {LAYOUT_LABELS[album.layout]} pages · {pages.length} pages · {owned} cards in hand
+          {LAYOUT_LABELS[album.layout]} pages · {pages.length} page{pages.length === 1 ? '' : 's'} ·{' '}
+          {owned} owned · {planned} planned
           {album.themeDescription ? ` · ${album.themeDescription}` : ''}
         </p>
       </header>

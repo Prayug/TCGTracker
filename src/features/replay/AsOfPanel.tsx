@@ -141,7 +141,7 @@ export function AsOfPanel({
         </div>
       ) : null}
 
-      <div className="mt-5 grid gap-x-8 gap-y-5 md:grid-cols-2">
+      <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-x-8 gap-y-5">
         <Block title={`Range after ${forecast.horizonDays} days`}>
           {interval ? (
             <dl>

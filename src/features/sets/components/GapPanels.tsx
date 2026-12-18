@@ -129,46 +129,54 @@ export function CompletionValuePanel({
         market prices.
       </p>
       {ranked.length > 0 ? (
-        <table className="ledger ledger-tight mt-2">
-          <caption className="sr-only">
-            Cost per missing slot by group, {scopeText}, cheapest first
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col">Group</th>
-              <th scope="col" className="num">
-                Slots
-              </th>
-              <th scope="col" className="num">
-                Per slot
-              </th>
-              <th scope="col" className="num">
-                Cost
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {ranked.slice(0, VALUE_ROWS).map((row) => (
-              <tr key={row.group}>
-                <th scope="row" className="text-left font-normal">
-                  {row.group}
+        <div
+          className="mt-2 overflow-x-auto"
+          role="region"
+          aria-label="Best completion per dollar, by group"
+          tabIndex={0}
+        >
+          {/* Scrolls inside its own box on narrow screens; focusable so the keyboard can scroll it. */}
+          <table className="ledger ledger-tight">
+            <caption className="sr-only">
+              Cost per missing slot by group, {scopeText}, cheapest first
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Group</th>
+                <th scope="col" className="num">
+                  Slots
                 </th>
-                <td className="num whitespace-nowrap">
-                  {row.missingPricedCount}
-                  {row.missingUnpricedCount > 0 ? (
-                    <span className="text-ink-muted"> +{row.missingUnpricedCount} unpriced</span>
-                  ) : null}
-                </td>
-                <td className="num">
-                  <Price value={centsToDollars(row.centsPerSlot)} size="sm" />
-                </td>
-                <td className="num">
-                  <Price value={centsToDollars(row.costCents)} size="sm" />
-                </td>
+                <th scope="col" className="num">
+                  Per slot
+                </th>
+                <th scope="col" className="num">
+                  Cost
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {ranked.slice(0, VALUE_ROWS).map((row) => (
+                <tr key={row.group}>
+                  <th scope="row" className="text-left font-normal">
+                    {row.group}
+                  </th>
+                  <td className="num whitespace-nowrap">
+                    {row.missingPricedCount}
+                    {row.missingUnpricedCount > 0 ? (
+                      <span className="text-ink-muted"> +{row.missingUnpricedCount} unpriced</span>
+                    ) : null}
+                  </td>
+                  <td className="num">
+                    <Price value={centsToDollars(row.centsPerSlot)} size="sm" />
+                  </td>
+                  <td className="num">
+                    <Price value={centsToDollars(row.costCents)} size="sm" />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : null}
       {unpriced.length > 0 ? (
         <p className="mt-1.5 text-meta text-ink-muted">

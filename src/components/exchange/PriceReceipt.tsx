@@ -202,14 +202,16 @@ export function PriceReceipt({
         aria-expanded={open}
         aria-controls={id}
         onClick={toggle}
-        className="flex min-h-[44px] w-full items-center gap-2 py-1.5 text-left hover:bg-surface-hover/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]"
+        className="flex min-h-[44px] w-full items-center gap-2 py-1.5 text-left [container-type:inline-size] hover:bg-surface-hover/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]"
       >
         <span className="w-[4.75rem] shrink-0 text-meta text-ink-muted">{label}</span>
         <span className="min-w-0 flex-1 font-mono text-[12.5px] tabular-nums text-ink-primary">
           {line}
           {receipt?.line.stale ? <span className="sr-only"> (old reading)</span> : null}
         </span>
-        <span className="hidden shrink-0 text-meta text-ink-muted sm:inline">
+        {/* Shown only when the receipt itself is wide enough (a container query, not
+            the screen width): in a narrow column the chevron alone opens it. */}
+        <span className="hidden shrink-0 text-meta text-ink-muted [@container(min-width:26rem)]:inline">
           {open ? 'Close' : 'Where this comes from'}
         </span>
         <ChevronDown

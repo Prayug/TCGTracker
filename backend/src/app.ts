@@ -19,7 +19,8 @@ export function createApp(): express.Express {
 
   app.use((req, res, next) => {
     req.setTimeout(REQUEST_TIMEOUT_MS, () => {
-      logger.warn('Request timed out', { method: req.method, url: req.url });
+      // originalUrl, not the router-relative url, so redaction sees share-link paths.
+      logger.warn('Request timed out', { method: req.method, url: req.originalUrl });
       if (!res.headersSent) {
         res.status(503).json({ error: 'Request timed out' });
       }

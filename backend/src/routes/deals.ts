@@ -50,6 +50,22 @@ const savedBasisSchema = z.object({
   shippingKnown: z.boolean().nullable(),
 });
 
+/**
+ * A saved listing link ends up in an href, so it must be http(s): `url()` alone
+ * also accepts `javascript:` and `data:` URLs.
+ */
+const listingUrlSchema = z
+  .string()
+  .url()
+  .refine((value) => {
+    try {
+      const { protocol } = new URL(value);
+      return protocol === 'http:' || protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }, 'Listing URL must be http or https');
+
 const gameSchema = z.enum(['pokemon', 'onepiece']);
 const sortSchema = z.enum(['best', 'discount_pct', 'savings', 'price', 'market', 'ending']);
 
@@ -148,7 +164,7 @@ router.post(
         game: gameSchema,
         cardId: z.string().min(1),
         uniqueIdentifier: z.string().min(1),
-        listingUrl: z.string().url(),
+        listingUrl: listingUrlSchema,
         listingPrice: z.number().nonnegative(),
         shippingPrice: z.number().nonnegative(),
         marketPriceSnapshot: z.number().positive(),

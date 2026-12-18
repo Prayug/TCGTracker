@@ -99,6 +99,7 @@ export function ReplayWorkspace({
   onOpenRecord,
   header,
   footer,
+  embedded = false,
 }: {
   print: journal.PrintRef;
   date: string;
@@ -113,6 +114,11 @@ export function ReplayWorkspace({
   header?: ReactNode;
   /** Under the scrubber. */
   footer?: ReactNode;
+  /**
+   * Inside another page's column (card research): the two columns wait for a
+   * wider screen, because that column is only about 500 px wide at 1024.
+   */
+  embedded?: boolean;
 }) {
   const range = useMemo(() => scrubRange(today, date), [today, date]);
 
@@ -195,8 +201,20 @@ export function ReplayWorkspace({
   );
 
   return (
-    <div className="grid min-w-0 gap-x-10 gap-y-6 lg:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)]">
-      <div className="min-w-0 lg:sticky lg:top-28 lg:self-start">
+    <div
+      className={
+        embedded
+          ? 'grid min-w-0 gap-x-10 gap-y-6 xl:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)]'
+          : 'grid min-w-0 gap-x-10 gap-y-6 lg:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)]'
+      }
+    >
+      <div
+        className={
+          embedded
+            ? 'min-w-0 xl:sticky xl:top-28 xl:self-start'
+            : 'min-w-0 lg:sticky lg:top-28 lg:self-start'
+        }
+      >
         {header}
         <DateScrubber
           className={header ? 'mt-5' : undefined}
@@ -216,7 +234,13 @@ export function ReplayWorkspace({
       <div className="min-w-0 space-y-8" aria-busy={asOf.status === 'loading'}>
         <div>
           {/* On a phone the scrubber right above already carries the date. */}
-          <p className="hidden font-serif text-[26px] leading-tight text-ink-primary lg:block">
+          <p
+            className={
+              embedded
+                ? 'hidden font-serif text-[26px] leading-tight text-ink-primary xl:block'
+                : 'hidden font-serif text-[26px] leading-tight text-ink-primary lg:block'
+            }
+          >
             {longDate(date)}
           </p>
           <p aria-live="polite" className="mt-1 text-meta text-ink-muted">

@@ -798,7 +798,7 @@ export class ShowModeService {
     };
     const wants = await this.deps.wants.find(
       userId,
-      lines.map((line) => ({ game: line.game, cardId: line.cardId }))
+      lines.map((line) => ({ game: line.game, cardId: line.cardId, finish: line.variant ?? null }))
     );
     const preview: show.ShowAcceptancePreview = {
       status: 'ok',
