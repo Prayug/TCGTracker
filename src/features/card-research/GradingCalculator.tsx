@@ -74,6 +74,11 @@ const signedPercent = (s: string): number => {
 
 const money = (n: number) => n.toFixed(2);
 
+/** formatCurrency drops the sign: a cheap card can cost more to sell than it fetches. */
+function netMoney(net: number): string {
+  return formatCurrency(net, { signed: net < 0 });
+}
+
 function percentFromPpm(ppm: number): string {
   const pct = ppm / 10_000;
   return `${pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)}%`;
@@ -449,7 +454,7 @@ function Results({
       <div className="grid grid-cols-2 gap-x-6 gap-y-4 border-b border-rule-strong pb-4 sm:grid-cols-3">
         <Stat
           label="Selling raw now nets"
-          value={model.sellRaw ? formatCurrency(model.sellRaw.net) : 'No raw price'}
+          value={model.sellRaw ? netMoney(model.sellRaw.net) : 'No raw price'}
           note={
             model.sellRaw
               ? `From a ${formatCurrency(model.sellRaw.salePrice)} sale, after fees and postage.`
@@ -522,7 +527,7 @@ function Results({
                       />
                     </td>
                     <td className="num hidden sm:table-cell">
-                      {row.netAfterSelling != null ? formatCurrency(row.netAfterSelling) : '—'}
+                      {row.netAfterSelling != null ? netMoney(row.netAfterSelling) : '—'}
                     </td>
                     <SignedCell
                       value={row.vsRaw}
@@ -543,7 +548,7 @@ function Results({
                     {formatCurrency(model.sellRaw.salePrice)}
                   </td>
                   <td className="num hidden text-ink-secondary sm:table-cell">
-                    {formatCurrency(model.sellRaw.net)}
+                    {netMoney(model.sellRaw.net)}
                   </td>
                   <td className="num text-ink-muted">
                     baseline

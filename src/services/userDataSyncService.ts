@@ -26,6 +26,15 @@ const USER_DATA_KEYS = [
   'tcg_price_alerts_onepiece',
   'tcg_alert_digest',
   'tcg_grading_history',
+  // Kept on the device only, but tied to whoever is signed in: a show table with
+  // budget and seller prices, the grading submission queue, copies already saved
+  // from grading, simulated pulls and trade drafts. The next account must not see them.
+  'tcg.show.table.v1',
+  'tcg_psa_submission_queue',
+  'tcg_grade_saved_to_vault_v1',
+  'tcg_simulated_collection_v1',
+  'tcg_trade_draft_pokemon',
+  'tcg_trade_draft_onepiece',
 ] as const;
 
 const VAULT_VIEW_KEYS: ReadonlySet<string> = new Set([

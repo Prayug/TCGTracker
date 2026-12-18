@@ -2,7 +2,7 @@ import { GradeComparisonStage } from './GradeComparisonStage';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Modal } from '../../../components/common/Modal';
 import { Activity, BookMarked, Brain, Layers, Scale, Sparkles } from 'lucide-react';
-import type { ServerAlertType } from '../../../services/alertService';
+import { alertErrorMessage, type ServerAlertType } from '../../../services/alertService';
 import { unifiedAlertService } from '../../../services/unifiedAlertService';
 import { useGame } from '../../../contexts/GameContext';
 import { PageEmptyState } from '../../../components/common/PageEmptyState';
@@ -39,6 +39,7 @@ export const PriceTrackingDashboard: React.FC = () => {
   const { game, isOnePiece, isPokemon } = useGame();
   const [trackedCards, setTrackedCards] = useState<TrackedCard[]>([]);
   const [showAlertForm, setShowAlertForm] = useState(false);
+  const [alertError, setAlertError] = useState<string | null>(null);
   const [selectedCardForAlert, setSelectedCardForAlert] = useState<TrackedCard | null>(null);
   const [alertTarget, setAlertTarget] = useState('');
   const [alertCondition, setAlertCondition] = useState<'above' | 'below'>('above');
@@ -123,17 +124,24 @@ export const PriceTrackingDashboard: React.FC = () => {
     const targetPrice = needsPrice ? parseFloat(alertTarget) : lastPrice > 0 ? lastPrice : 0;
     const thresholdPct = needsPct ? parseFloat(alertThresholdPct) : undefined;
 
-    await unifiedAlertService.createAlert(
-      selectedCardForAlert.id,
-      selectedCardForAlert.card.name,
-      targetPrice,
-      alertCondition,
-      {
-        alertType: alertKind,
-        thresholdPct: Number.isFinite(thresholdPct) ? thresholdPct : undefined,
-        baselinePrice: lastPrice > 0 ? lastPrice : undefined,
-      }
-    );
+    setAlertError(null);
+    try {
+      await unifiedAlertService.createAlert(
+        selectedCardForAlert.id,
+        selectedCardForAlert.card.name,
+        targetPrice,
+        alertCondition,
+        {
+          alertType: alertKind,
+          thresholdPct: Number.isFinite(thresholdPct) ? thresholdPct : undefined,
+          baselinePrice: lastPrice > 0 ? lastPrice : undefined,
+        }
+      );
+    } catch (error) {
+      // A refusal is shown, never swallowed: the form stays open with the reason.
+      setAlertError(alertErrorMessage(error) ?? 'The alert was not saved. Try again.');
+      return;
+    }
     if (!authService.isAuthenticated() && alertKind === 'price_threshold') {
       priceTrackingService.createAlert(
         selectedCardForAlert.id,
@@ -357,8 +365,6 @@ export const PriceTrackingDashboard: React.FC = () => {
                 >
                   <option value="price_threshold">Price threshold</option>
                   <option value="percent_change">Percent change</option>
-                  <option value="volume_drop">Volume drop</option>
-                  <option value="category_change">Category change</option>
                   <option value="graded_premium">Graded premium</option>
                 </select>
               </label>
@@ -457,6 +463,11 @@ export const PriceTrackingDashboard: React.FC = () => {
                 </p>
               )}
             </div>
+            {alertError ? (
+              <p role="alert" className="mt-4 text-sm text-loss">
+                {alertError}
+              </p>
+            ) : null}
             <div className="mt-6 flex gap-3">
               <button
                 type="button"
@@ -472,6 +483,7 @@ export const PriceTrackingDashboard: React.FC = () => {
                   setSelectedCardForAlert(null);
                   setAlertTarget('');
                   setAlertKind('price_threshold');
+                  setAlertError(null);
                 }}
                 className="btn-secondary"
               >

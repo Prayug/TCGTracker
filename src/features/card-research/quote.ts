@@ -269,6 +269,35 @@ export function resolveQuote(input: QuoteInputs): HeadlineQuote {
   }
 
   const nearMint = { kind: 'market_mark' as const, finish: finishKey, condition: 'Near Mint' };
+
+  // 2. The server answered for this exact finish and has no price. That is the
+  // answer: every list reads the same resolver and shows "No price", so a figure
+  // from the catalog record or an older local series would contradict them.
+  if (
+    server &&
+    server.quote.status === 'unknown' &&
+    (finishKey == null || sameFinishKey(server.quote.identity.finish, finishKey)) &&
+    (finishKey == null ||
+      server.quote.identity.printing == null ||
+      pricing.parseVariantKey(finishKey).edition === server.quote.identity.printing.edition)
+  ) {
+    return {
+      ...local(
+        {
+          value: null,
+          source,
+          detail,
+          asOf: null,
+          stale: false,
+          note: 'No market price has been recorded for this finish.',
+        },
+        nearMint
+      ),
+      receipt: server.receipt ?? null,
+      traceRef: server.quote.traceRef ?? null,
+    };
+  }
+
   const last = [...input.history].filter((p) => p.price > 0).pop();
   if (last) {
     // A copied-forward point is dated by the day it was really read.

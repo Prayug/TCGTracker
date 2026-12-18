@@ -1397,6 +1397,10 @@ const RECOVER_DEBOUNCE_MS = 60 * 1000;
 
 /** Fire-and-forget catch-up so opening the app heals a stalled ingest. */
 export const maybeRecoverStalePrices = (): void => {
+  // A serving-only process (TCG_JOBS_ROLE=serve) leaves ingestion to the worker,
+  // which runs the catch-up under its lease and ledger; a page view or a health
+  // probe must not start one beside it. Read inline: no import from ops here.
+  if ((process.env.TCG_JOBS_ROLE || 'all').trim().toLowerCase() === 'serve') return;
   if (recoverInFlight) return;
   if (Date.now() - lastRecoverAttemptAt < RECOVER_DEBOUNCE_MS) return;
   lastRecoverAttemptAt = Date.now();

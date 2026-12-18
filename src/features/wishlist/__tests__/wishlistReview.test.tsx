@@ -528,3 +528,18 @@ describe('a bulk add reaches the server as one sync', () => {
     expect(push).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('wishlist CSV export', () => {
+  it('opens a hostile name or note as text in a spreadsheet, never as a formula', async () => {
+    const { cardWishlistService: service } = await import('../../../services/cardWishlistService');
+    localStorage.clear();
+    service.add({ id: 'sv1-66', name: '=HYPERLINK("http://x","y")' } as never, {
+      game: 'pokemon',
+    });
+    const [want] = service.getItems('pokemon');
+    service.update(want.id, { notes: '+cmd|calc' } as never, 'pokemon');
+    const line = service.exportCsv('pokemon').split('\n')[1];
+    expect(line.startsWith(`"'=HYPERLINK(`)).toBe(true);
+    expect(line).toContain(`"'+cmd|calc"`);
+  });
+});

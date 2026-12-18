@@ -2,6 +2,7 @@ import { PokemonCard } from '../types/pokemon';
 import { OnePieceCard } from '../types/onepiece';
 import { getCardQuote } from '../utils/cardPrice';
 import { syncLocalListsToServer, type WatchlistSyncItem } from './watchlistSyncService';
+import { csvCell } from '../utils/csv';
 
 export type WishlistPriority = 'high' | 'medium' | 'low';
 export type WantCondition = 'NM' | 'LP' | 'MP' | 'HP' | 'DMG';
@@ -502,18 +503,20 @@ class CardWishlistService {
             : item.targetPrice != null
               ? item.targetPrice.toFixed(2)
               : '';
+        // Text cells go through the formula-safe writer: a name or note such as
+        // `=HYPERLINK(...)` must open as text in a spreadsheet, never run.
         return [
-          `"${item.card.name.replace(/"/g, '""')}"`,
-          `"${(item.card.set?.name ?? '').replace(/"/g, '""')}"`,
-          item.card.number ?? '',
-          finishOf(item) ?? '',
+          csvCell(item.card.name, 'always'),
+          csvCell(item.card.set?.name ?? '', 'always'),
+          csvCell(item.card.number ?? ''),
+          csvCell(finishOf(item) ?? ''),
           // A missing price stays blank: it is not a $0 card.
           market != null && market > 0 ? (market / 100).toFixed(2) : '',
           target,
           target ? currency : '',
-          item.priority,
+          csvCell(item.priority),
           item.acquired?.at?.slice(0, 10) ?? '',
-          `"${(item.notes ?? '').replace(/"/g, '""')}"`,
+          csvCell(item.notes ?? '', 'always'),
         ].join(',');
       }),
     ];

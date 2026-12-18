@@ -251,3 +251,46 @@ describe('fetchCardQuote / fetchCardQuotes', () => {
     });
   });
 });
+
+describe('the server has no price for this finish', () => {
+  const unknownFor = (finish: string) =>
+    ({
+      quote: {
+        status: 'unknown',
+        amount: null,
+        basis: null,
+        freshness: null,
+        identity: { finish, printing: { edition: 'unlimited' } },
+        unknownReason: 'no_observations',
+        traceRef: 'q-unknown-1',
+      },
+      receipt: null,
+    }) as never;
+
+  it('shows no price, like every list, instead of the catalog record figure', () => {
+    const quote = resolveQuote({
+      history: [],
+      finishMarket: null,
+      catalogPrice: 51,
+      finishLabel: 'Normal',
+      isOnePiece: false,
+      finishKey: 'normal',
+      server: unknownFor('normal'),
+    });
+    expect(quote.value).toBeNull();
+    expect(quote.traceRef).toBe('q-unknown-1');
+  });
+
+  it('an unknown answer for another finish does not blank this one', () => {
+    const quote = resolveQuote({
+      history: [],
+      finishMarket: 12.5,
+      catalogPrice: 51,
+      finishLabel: 'Reverse Holofoil',
+      isOnePiece: false,
+      finishKey: 'reverseHolofoil',
+      server: unknownFor('normal'),
+    });
+    expect(quote.value).toBe(12.5);
+  });
+});
