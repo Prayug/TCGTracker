@@ -211,10 +211,12 @@ export function RangeMarker({
             <div key={m.key}>
               <span
                 aria-hidden
-                className={cn('absolute bottom-0 w-0', STEM[m.tone])}
+                className={cn('absolute w-0', STEM[m.tone])}
                 style={{
                   left: px(m.cents) - (m.tone === 'target' || m.tone === 'comp' ? 0.5 : 1),
                   top: (depth - row) * ROW - 2,
+                  // Stop at the rule: the tick labels sit in the 16px row beneath it.
+                  bottom: 16,
                 }}
               />
               <button

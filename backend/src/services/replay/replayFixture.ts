@@ -40,6 +40,12 @@ const SCHEMA = [
      PRIMARY KEY (cardId, variantKey, date, grader, grade))`,
   `CREATE TABLE population_history (cardId TEXT NOT NULL, date TEXT NOT NULL, psa10 INTEGER,
      PRIMARY KEY (cardId, date))`,
+  `CREATE TABLE onepiece_catalog (catalogId TEXT PRIMARY KEY, cardSetId TEXT NOT NULL,
+     cardImageId TEXT NOT NULL, cardName TEXT NOT NULL, setId TEXT NOT NULL, setName TEXT NOT NULL,
+     marketPrice REAL, inventoryPrice REAL)`,
+  `CREATE TABLE onepiece_price_history (catalogId TEXT NOT NULL, date TEXT NOT NULL,
+     marketPrice REAL, inventoryPrice REAL, source TEXT NOT NULL DEFAULT 'optcg',
+     PRIMARY KEY (catalogId, date, source))`,
   `CREATE TABLE sync_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, runType TEXT NOT NULL,
      runDate TEXT, status TEXT NOT NULL, completedAt TEXT)`,
   `CREATE TABLE prediction_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT,
@@ -59,6 +65,8 @@ export const HARE_UID = 'tst1|4|tidehare|holofoil';
 export const MOTH = 'tst1-5';
 export const MOTH_UID = 'tst1|5|lanternmoth|holofoil';
 export const FOX_PRINT: journal.PrintRef = { game: 'pokemon', cardId: FOX, finish: 'holofoil' };
+export const CAPTAIN = 'TS-01::TS01-120::Harbor Captain';
+export const CAPTAIN_PARALLEL = 'TS-01::TS01-120_p1::Harbor Captain (Parallel)';
 
 export const price = (db: Database, uid: string, date: string, dollars: number): Promise<void> =>
   exec(
@@ -114,6 +122,34 @@ export async function seedReplayFixture(db: Database): Promise<void> {
   }
   // The moth has a price on the day and nothing after it.
   for (let offset = -5; offset <= 0; offset++) await price(db, MOTH_UID, addDays(DAY, offset), 50);
+  await exec(db, 'COMMIT');
+  // One Piece: a base print at $20.00 that reaches $26.00 thirty days on, and its parallel at $24.00.
+  for (const [catalogId, imageId, name] of [
+    [CAPTAIN, 'TS01-120', 'Harbor Captain'],
+    [CAPTAIN_PARALLEL, 'TS01-120_p1', 'Harbor Captain (Parallel)'],
+  ]) {
+    await exec(
+      db,
+      `INSERT INTO onepiece_catalog (catalogId, cardSetId, cardImageId, cardName, setId, setName)
+       VALUES (?, 'TS01-120', ?, ?, 'TS-01', 'Test Seas')`,
+      [catalogId, imageId, name]
+    );
+  }
+  await exec(db, 'BEGIN');
+  for (let offset = -10; offset <= 40; offset++) {
+    const date = addDays(DAY, offset);
+    for (const [catalogId, dollars] of [
+      [CAPTAIN, offset <= 0 ? 20 : 20 + (offset * 6) / 30],
+      [CAPTAIN_PARALLEL, 24],
+    ] as Array<[string, number]>) {
+      await exec(
+        db,
+        `INSERT INTO onepiece_price_history (catalogId, date, marketPrice, inventoryPrice, source)
+         VALUES (?, ?, ?, NULL, 'optcg')`,
+        [catalogId, date, dollars]
+      );
+    }
+  }
   await exec(db, 'COMMIT');
   await exec(
     db,

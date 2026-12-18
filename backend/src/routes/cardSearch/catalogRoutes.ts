@@ -3,7 +3,12 @@ import { getDb } from '../../db/database';
 import { logger } from '../../utils/logger';
 import { allDbRows } from '../../utils/dbAsync';
 import { setCodeService } from '../../services/setCodeService';
-import { mapCatalogRowsToPokemonCards } from '../../services/cardDatabase';
+import {
+  finishComesFirst,
+  loadRecordMarks,
+  mapCatalogRowsToPokemonCards,
+  type RecordMark,
+} from '../../services/cardDatabase';
 import { DISPLAY_PRICE_SOURCE_SQL } from '../../services/topMoversQuality';
 import { extractBestListingPrice, resolveHistoryPointPrice } from '../../utils/resolveListingPrice';
 import { compactSearchText, compactSqlExpr, searchTokens } from '../../utils/searchText';
@@ -311,10 +316,13 @@ interface Quote {
   latestPrice: number | null;
   latestLowPrice: number | null;
   latestHighPrice: number | null;
+  /** Variant key of the mapping these figures were read from. */
+  variantKey: string | null;
 }
 
 interface QuoteRow {
   cardId: string;
+  variantKey: string | null;
   priceDate: string;
   priceSource: string;
   latestPrice: number | null;
@@ -503,7 +511,8 @@ const earlierPriceSql = (fromDays: number, toDays: number): string => `(
  * source with last month's from another reports the gap between feeds as a move.
  */
 const quoteSql = (cardFilter: string): string => `
-  SELECT cm.cardId AS cardId, c.date AS priceDate, c.source AS priceSource,
+  SELECT cm.cardId AS cardId, cm.variantKey AS variantKey,
+         c.date AS priceDate, c.source AS priceSource,
          COALESCE(c.marketPrice, c.price) AS latestPrice,
          c.lowPrice AS latestLowPrice, c.highPrice AS latestHighPrice,
          ${earlierPriceSql(7, 14)} AS price7d,
@@ -615,8 +624,15 @@ export function createCatalogBrowser(deps: { now: () => number }) {
       );
       if (priceCents == null) continue;
       const current = best.get(row.cardId);
-      // A card with several price mappings shows its highest, as search results do.
-      if (current && current.priceCents >= priceCents) continue;
+      // A card with several price mappings shows its default finish, in the fixed
+      // order /api/quotes uses, never whichever print is dearest today. Two
+      // mappings of one finish keep the newer quote.
+      if (
+        current &&
+        !finishComesFirst(row.variantKey, current.variantKey) &&
+        (finishComesFirst(current.variantKey, row.variantKey) || row.priceDate <= current.asOf)
+      )
+        continue;
       const fresh = daysBetween(row.priceDate, today) <= MOVEMENT_FRESH_DAYS;
       // Both ends of a change are the feed's own market figure, not the display price.
       const marketCents = toCents(row.latestPrice);
@@ -629,6 +645,7 @@ export function createCatalogBrowser(deps: { now: () => number }) {
         latestPrice: row.latestPrice,
         latestLowPrice: row.latestLowPrice,
         latestHighPrice: row.latestHighPrice,
+        variantKey: row.variantKey,
       });
     }
     if (quotes.size + best.size + requestedIds.length > QUOTE_CACHE_MAX) quotes.clear();
@@ -681,7 +698,7 @@ export function createCatalogBrowser(deps: { now: () => number }) {
     };
   }
 
-  function toPayload(card: UniverseCard, entry: BrowseEntry): unknown {
+  function toPayload(card: UniverseCard, entry: BrowseEntry, mark?: RecordMark): unknown {
     const quote = quotes.get(entry.id)?.quote ?? null;
     const [mapped] = mapCatalogRowsToPokemonCards([
       {
@@ -689,12 +706,17 @@ export function createCatalogBrowser(deps: { now: () => number }) {
         latestPrice: quote?.latestPrice ?? null,
         latestLowPrice: quote?.latestLowPrice ?? null,
         latestHighPrice: quote?.latestHighPrice ?? null,
+        latestVariantKey: quote?.variantKey ?? null,
+        // The /api/quotes mark for the card's default finish. With it the record
+        // shows the same cents as the detail page; without it the mapper prices
+        // the default finish from the figures above.
+        marketMark: mark ?? null,
       },
     ]);
     return {
       ...mapped,
-      // The catalog mapper writes 0 for "no price"; a page of results must not.
-      marketPrice: entry.priceCents != null ? mapped.marketPrice : undefined,
+      // A page of results never shows 0 for "no price".
+      marketPrice: mark || entry.priceCents != null ? mapped.marketPrice : undefined,
       browseMove: {
         change7dPct: entry.change7dPct,
         change30dPct: entry.change30dPct,
@@ -734,8 +756,20 @@ export function createCatalogBrowser(deps: { now: () => number }) {
       page = slice.map((card) => ({ card, entry: priced(card) }));
     }
 
+    // The page shows each card at the mark /api/quotes resolves for it. Sorting
+    // and price bands above still read the cached catalog quote of the same finish.
+    const marks = await loadRecordMarks(
+      page.map(({ entry }) => entry.id),
+      { now: () => new Date(deps.now()) }
+    ).catch((err) => {
+      logger.warn('Browse quote marks unavailable; showing catalog quotes', {
+        error: (err as Error).message,
+      });
+      return new Map<string, RecordMark>();
+    });
+
     return {
-      data: page.map(({ card, entry }) => toPayload(card, entry)),
+      data: page.map(({ card, entry }) => toPayload(card, entry, marks.get(entry.id))),
       total,
       universe: universe.cards.length,
       offset,

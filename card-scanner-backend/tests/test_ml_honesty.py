@@ -219,6 +219,7 @@ def test_too_few_real_held_out_specimens_is_not_measured():
     for axis in ("corners", "edges", "surface"):
         assert report["axes"][axis] == {"classical": "not measured", "onnx": "not measured", "fusion": "not measured"}
     assert report["overall"] == {"classical": "not measured"}
+    assert report["pipeline"] == "not measured"
 
 
 def test_a_corpus_of_slab_photos_and_generated_images_is_not_measured():
@@ -271,7 +272,8 @@ def test_held_out_cards_are_scored_per_provider_and_training_files_are_never_ope
     for n, row in enumerate(held_out):
         _write_photo(raw / row["file"], seed=20 + n)
 
-    report = eval_report.evaluate(manifest, raw, seed=1)
+    ticks = iter(range(10_000))
+    report = eval_report.evaluate(manifest, raw, seed=1, clock=lambda: next(ticks) * 0.25)
     assert report["status"] == "measured"
     assert report["specimens"] == len(held_out)
     assert report["skipped"] == {}
@@ -286,8 +288,23 @@ def test_held_out_cards_are_scored_per_provider_and_training_files_are_never_ope
         assert report["axes"][axis]["fusion"] == report["axes"][axis]["classical"]
     assert report["constantBaseline"]["n"] == len(held_out)
     assert sum(report["gradeCounts"].values()) == len(held_out)
+    # The pipeline is scored as the service returns it: every specimen is graded,
+    # withheld or rejected, and only graded ones enter the error.
+    pipeline = report["pipeline"]
+    assert pipeline["specimens"] == len(held_out)
+    assert sum(pipeline["outcomes"].values()) == len(held_out)
+    graded = pipeline["outcomes"].get("graded", 0)
+    assert graded >= 1
+    assert pipeline["fractionGraded"] == round(graded / len(held_out), 4)
+    assert pipeline["estimate"]["n"] == pipeline["interval"]["n"] == graded
+    assert 0.0 <= pipeline["interval"]["coverage"] <= 1.0
+    assert pipeline["selectiveRisk"][-1] == {"fractionGraded": 1.0, "n": graded, "mae": pipeline["estimate"]["mae"]}
+    # The injected clock advances a quarter second per reading: one reading
+    # before and one after each card.
+    assert pipeline["latency"] == {"n": len(held_out), "medianMs": 250.0, "p95Ms": 250.0}
     # The same run again gives the same report.
-    assert eval_report.evaluate(manifest, raw, seed=1) == report
+    ticks = iter(range(10_000))
+    assert eval_report.evaluate(manifest, raw, seed=1, clock=lambda: next(ticks) * 0.25) == report
 
 
 # ── Cropping happens after the split ──────────────────────────────────────────

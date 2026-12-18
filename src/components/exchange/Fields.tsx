@@ -50,7 +50,7 @@ export function MoneyField({
           aria-describedby={hint ? `${id}-h` : undefined}
           className={cn(
             'h-11 w-full rounded-md border bg-surface-raised pl-7 pr-2 font-mono text-[16px] tabular-nums text-ink-primary placeholder:text-ink-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-[var(--ring-accent)]',
-            invalid ? 'border-loss' : 'border-border-strong'
+            invalid ? 'border-loss' : 'border-border-control'
           )}
         />
       </div>
@@ -83,13 +83,13 @@ export function ConditionPicker({
   return (
     <fieldset className={className}>
       <legend className="text-meta text-ink-secondary">{label}</legend>
-      <div className="mt-1 grid h-11 grid-cols-5 overflow-hidden rounded-md border border-border-strong">
+      <div className="mt-1 grid h-11 grid-cols-5 overflow-hidden rounded-md border border-border-control">
         {CONDITIONS.map((c) => (
           <label
             key={c.key}
             title={c.label}
             className={cn(
-              'flex cursor-pointer items-center justify-center border-l border-border-strong font-mono text-[13px] first:border-l-0 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-[var(--focus-ring)]',
+              'flex cursor-pointer items-center justify-center border-l border-border-control font-mono text-[13px] first:border-l-0 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-[var(--focus-ring)]',
               value === c.key
                 ? 'bg-ink-primary text-surface-base'
                 : 'bg-surface-raised text-ink-secondary hover:bg-surface-hover'

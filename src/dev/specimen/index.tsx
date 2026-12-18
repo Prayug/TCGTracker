@@ -6,7 +6,6 @@ import { EvidenceSnippet } from '../../components/exchange/EvidenceSnippet';
 import {
   EditionCaption,
   FeaturedPrint,
-  useStableSelection,
   type FeaturedPrintItem,
 } from '../../components/exchange/FeaturedPrint';
 import { ConditionPicker, MoneyField } from '../../components/exchange/Fields';
@@ -15,9 +14,11 @@ import { Price } from '../../components/exchange/Price';
 import { PriceReceipt, type ReceiptComparison } from '../../components/exchange/PriceReceipt';
 import { FamilyScale, PrintStrip, SpineBand } from '../../components/exchange/PrintStrip';
 import { RangeMarker, type RangeMark } from '../../components/exchange/RangeMarker';
+import { ShelfList } from '../../components/exchange/ShelfList';
 import { EmptyState, ErrorState, LoadingRows } from '../../components/exchange/States';
 import { StepPriceChart } from '../../components/exchange/StepPriceChart';
 import { flyBetween, settleInto } from '../../components/exchange/motion';
+import { useStableSelection } from '../../components/exchange/useStableSelection';
 import {
   cleanSeries,
   judge,
@@ -36,6 +37,7 @@ import {
   isAmbiguousQuote,
   type ServerCardQuote,
 } from '../../features/card-research/quote';
+import { FilterChip } from '../../components/layout/PageShell';
 import { useFamily, useObserved, usePokemonSets } from '../compositions/c/useFamily';
 import { artOf, toPrintFrame } from './family';
 
@@ -144,6 +146,8 @@ export function SpecimenRoute() {
   const [condition, setCondition] = useState<Condition>('NM');
   const [added, setAdded] = useState<Record<string, boolean>>({});
   const [openRow, setOpenRow] = useState<string | null>(null);
+  const [windowKey, setWindowKey] = useState('90');
+  const [chips, setChips] = useState<Record<string, boolean>>({ Holofoil: true });
 
   if (family.status === 'missing') {
     return <EmptyState title={`No card ${cardId} on this server`} />;
@@ -340,12 +344,7 @@ export function SpecimenRoute() {
           pending={family.pending}
           label={`Every print and holder of ${anchor.name}`}
         />
-        <FamilyScale
-          className="mt-6"
-          frames={frames}
-          selectedKey={selectedKey}
-          onSelect={select}
-        />
+        <FamilyScale className="mt-6" frames={frames} selectedKey={selectedKey} onSelect={select} />
       </Block>
 
       <Block
@@ -606,12 +605,77 @@ export function SpecimenRoute() {
         </div>
       </Block>
 
+      <Block
+        title="On the shelf"
+        note="Home’s numbered list of reference prints. Choosing one makes it the featured print."
+      >
+        <ShelfList
+          className="max-w-[30rem]"
+          currentId={selectedKey}
+          onPick={select}
+          items={[
+            ...family.siblings
+              .filter((s) => s.kind !== 'grade')
+              .slice(0, 3)
+              .map((s) => ({
+                id: s.key,
+                art: artOf(s.card, s.band),
+                name: s.card.name,
+                meta: `${s.band.name} · No. ${s.card.number}`,
+                price: s.price,
+              })),
+            { id: 'loading-row' },
+            { id: 'missing-row', missing: true },
+          ]}
+        />
+      </Block>
+
+      <Block
+        title="Touch targets"
+        note="Segmented controls and filter chips are 44px tall on a touch screen and at phone widths; with a mouse on a wider screen they keep their compact sizes (28px and 32px)."
+      >
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="segmented" role="group" aria-label="Observed over">
+            {[
+              ['30', '30 days'],
+              ['90', '90 days'],
+              ['all', 'All'],
+            ].map(([key, text]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={windowKey === key}
+                onClick={() => setWindowKey(key)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {['Holofoil', 'Reverse', 'Graded', 'JP'].map((chip) => (
+              <FilterChip
+                key={chip}
+                active={Boolean(chips[chip])}
+                onClick={() => setChips((c) => ({ ...c, [chip]: !c[chip] }))}
+              >
+                {chip}
+              </FilterChip>
+            ))}
+          </div>
+        </div>
+      </Block>
+
       <Block title="Typography, spacing and actions">
         <div className="grid gap-8 lg:grid-cols-2">
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
             <EditionCaption
               name={anchor.name}
-              parts={[anchor.set.name, `No. ${anchor.number}`, 'Holofoil', `English, ${year ?? ''}`]}
+              parts={[
+                anchor.set.name,
+                `No. ${anchor.number}`,
+                'Holofoil',
+                `English, ${year ?? ''}`,
+              ]}
               size="lg"
               as="p"
             />
@@ -620,14 +684,14 @@ export function SpecimenRoute() {
             <p className="text-h3">Sub-heading, Plex Sans 14</p>
             <p className="text-[14px]">Body, Plex Sans 14 on a 68-character measure.</p>
             <p className="text-meta text-ink-muted">Metadata, Plex Sans 12.5, muted ink.</p>
-            <p className="flex items-baseline gap-4">
+            <p className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
               <Price value={selected.price} size="xl" />
               <Price value={selected.price} size="lg" />
               <Price value={selected.price} size="md" />
               <Price value={null} size="md" />
             </p>
           </div>
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <div className="flex flex-wrap items-center gap-3">
               <button className="h-11 rounded-md bg-ink-primary px-4 text-[14px] font-medium text-surface-base">
                 Primary
@@ -645,7 +709,7 @@ export function SpecimenRoute() {
                 Disabled
               </button>
             </div>
-            <div className="flex items-end gap-2" aria-label="Spacing scale, 4 pixel base">
+            <div className="flex flex-wrap items-end gap-2" aria-label="Spacing scale, 4 pixel base">
               {[4, 8, 12, 16, 24, 32, 40].map((s) => (
                 <span key={s} className="text-center font-mono text-[10.5px] text-ink-muted">
                   <span className="block bg-ink-primary" style={{ width: s, height: s }} />

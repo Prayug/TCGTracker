@@ -186,6 +186,40 @@ describe('decision journal', () => {
     ]);
   });
 
+  it('lists each entry with the printed name and the call from its frozen record', async () => {
+    now = LATER;
+    const plain = await as(ADA).get();
+    const records = plain.body.records as Record<string, Record<string, unknown>>;
+    expect(Object.keys(records).sort()).toEqual(
+      [bought.frozenRecordId, passed.frozenRecordId, passedWolf.frozenRecordId].sort()
+    );
+    expect(records[bought.frozenRecordId]).toEqual({
+      name: 'Emberfox',
+      setName: 'Test Skies',
+      number: '1',
+      finishLabel: 'Holofoil',
+      frozenAt: DECISION_INSTANT,
+      stance: 'buy',
+      label: 'Fair at this price',
+      warnings: [],
+      quoteCents: 10_000,
+      maxEntryCents: records[bought.frozenRecordId].maxEntryCents,
+    });
+    expect(records[passed.frozenRecordId]).toMatchObject({
+      stance: 'pass',
+      label: 'Wait',
+      warnings: ['Price ran up'],
+    });
+    // The summary is market data: nothing I typed or paid, and nothing after the decision day.
+    const text = JSON.stringify(records);
+    expect(text).not.toMatch(/quillfeather|mirelle|example\.test/i);
+    expect(numbersIn(records)).not.toContain(9_431);
+    expect(numbersIn(records)).not.toContain(876_543);
+    expect(keysIn(records)).not.toEqual(expect.arrayContaining(['outcome', 'path', 'exitCents']));
+    const scored = await as(ADA).get('?sort=largest_errors');
+    expect(scored.body.records).toEqual(plain.body.records);
+  });
+
   it('scores the advice and my own action separately once the outcome is mature', async () => {
     now = '2026-06-20T12:00:00.000Z';
     const early = await as(ADA).get('?scores=1');

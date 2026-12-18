@@ -55,6 +55,9 @@ class CardRecord(BaseModel):
     source: str
     source_url: str = ""
     source_record_id: str = ""
+    # One sitting or one listing: photos taken together share light, device and
+    # background, so they must not be split between training and testing.
+    source_session: str = ""
     certification_company: str = "PSA"
     cert_number: str = ""
     grade: int | None = None
@@ -132,6 +135,38 @@ def training_eligible(record: CardRecord) -> bool:
     if record.grade is None:
         return False
     return True
+
+
+HELD_OUT_SPLITS = ("test", "ood_test")
+
+
+def evaluation_exclusion(record: CardRecord) -> str | None:
+    """Why a record cannot be used to measure grading accuracy, or None when it can.
+
+    Accuracy on a collector's phone photos can only be measured on raw card
+    photos whose grade was verified against the grading company's record and
+    that sit in a held-out split. A slab photo shows its grade on the label, so
+    a model can read the answer instead of judging the card.
+    """
+    if record.split not in HELD_OUT_SPLITS:
+        return "not in a held-out split"
+    if record.validation_status != "accepted":
+        return f"validation status is {record.validation_status}"
+    if record.grade is None:
+        return "no grade"
+    if record.capture_type == "slab":
+        return "slab photo: the grade is visible on the label"
+    if record.capture_type != "raw":
+        return f"capture type is {record.capture_type}, not a raw card photo"
+    if record.grade_label_confidence != "authoritative":
+        return "grade not verified against the grading company's record"
+    if not (record.has_front or record.local_front_path or record.cropped_front_path):
+        return "no front image"
+    return None
+
+
+def evaluation_eligible(record: CardRecord) -> bool:
+    return evaluation_exclusion(record) is None
 
 
 def record_to_row(record: CardRecord) -> dict[str, Any]:

@@ -25,6 +25,9 @@ import { vaultService } from './vaultService';
 
 const BACKEND_BASE_URL = env.apiUrl;
 
+/** A set as the set list sends it; language is absent when the catalog does not record it. */
+export type SetListEntry = PokemonSet & { language?: 'en' | 'ja' | 'mixed' };
+
 /** One catalog-defined slot of a card, as the set API sends it. */
 export interface SetCardFinish {
   slotId: string;
@@ -141,12 +144,12 @@ class SetTrackerService {
     return response.json() as Promise<T>;
   }
 
-  async getSets(): Promise<PokemonSet[]> {
-    const cacheKey = 'set_tracker_sets_v5';
-    const cached = cacheService.get<PokemonSet[]>(cacheKey);
+  async getSets(): Promise<SetListEntry[]> {
+    const cacheKey = 'set_tracker_sets_v6';
+    const cached = cacheService.get<SetListEntry[]>(cacheKey);
     if (cached) return cached;
 
-    const response = await this.fetchJson<{ data: PokemonSet[] }>('/api/cards/sets');
+    const response = await this.fetchJson<{ data: SetListEntry[] }>('/api/cards/sets');
     const sets = response.data ?? [];
     cacheService.set(cacheKey, sets, 30 * 60 * 1000);
     return sets;

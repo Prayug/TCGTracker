@@ -68,7 +68,7 @@ scripts/validate.py           # resolution, blur, glare, catalog rejection
 scripts/deduplicate.py        # SHA-256, pHash, cert number
 scripts/crop_cards.py         # optional crop + perspective rectify (originals kept)
 scripts/qa_review.py          # 20 / 500 HTML review queue
-scripts/build_splits.py       # 80/10/10 by physical card, plus OOD set holdout
+scripts/build_splits.py       # 80/10/10 by linked group (cert, session, file, image family), plus OOD set holdout
 scripts/dataset_stats.py      # tables, charts, dataset_report.md
 ```
 
@@ -94,6 +94,23 @@ dataset/
 ```
 
 A training sample is one **physical card** (`sample_id` / cert), not two independent images. Front and back share the same split.
+
+### What is kept on one side of the split
+
+`grading_dataset/pipeline/splitter.py` links records before anything is cropped or augmented, and a linked group never spans two splits:
+
+- the same certificate (or the same `sample_id` when there is no cert)
+- the same `source_session` (one sitting on one mat, or one listing)
+- byte-identical image files (`sha256_front`, `sha256_back`)
+- near-duplicate images: perceptual hashes within `splits.family_max_bits` (default 6 of 64 bits)
+
+A group's split comes from a hash of the seed and the group's smallest physical key, so record order does not matter and data added later does not move a held-out card into training. If any member of a group belongs to a held-out set, the whole group goes to `ood_test`. `leaks(records)` lists any group found in more than one split.
+
+### What counts as evaluation
+
+`evaluation_exclusion(record)` in `grading_dataset/schema.py` says why a record cannot measure grading accuracy. Only a record that is in `test` or `ood_test`, accepted, a **raw** card photo, and labelled `authoritative` (verified against the grading company's record) counts. A slab photo never counts: its grade is printed on the label in the image.
+
+Every dataset report ends with a "Held-out evaluation" section built from that rule. The pilot corpus is slab photos only with `strong` labels, so it has 0 eligible specimens and grading accuracy on raw card photos is **not measured**. The corpus can exercise the pipeline and train experimental models. It cannot validate them.
 
 ## Legal rules this repo will not violate
 

@@ -1,6 +1,8 @@
 import express from 'express';
+import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { journal } from '@tcgtracker/shared';
+import { env } from '../../../config/env';
 import { getDb } from '../../../db/database';
 import { getCardQuote } from '../../../pricing/quoteService';
 import { createReplayRouter } from '../../../routes/replay';
@@ -27,6 +29,13 @@ const FREEZE_INSTANT = '2026-06-01T15:00:00.000Z';
 const LATER = '2026-09-01T12:00:00.000Z';
 let now = FREEZE_INSTANT;
 const clock = { now: () => new Date(now) };
+const TOKEN = jwt.sign(
+  { id: 7, email: 'tester@example.test', username: 'tester' },
+  env.jwt.secret,
+  {
+    expiresIn: '1h',
+  }
+);
 
 /** Every calendar day written anywhere in a view, leaving out the quote policy's dated version tag. */
 const daysIn = (view: journal.AsOfView): string[] =>
@@ -123,10 +132,12 @@ describe('frozen records and outcomes', () => {
     ).rejects.toThrow(/account, cost or collection/);
     const response = await request(app)
       .post('/api/replay/freeze')
+      .set('Authorization', `Bearer ${TOKEN}`)
       .send({ cardId: FOX, finish: 'holofoil', said: { analysis: { deal: { paidCents: 5 } } } });
     expect(response.status).toBe(400);
     const stance = await request(app)
       .post('/api/replay/freeze')
+      .set('Authorization', `Bearer ${TOKEN}`)
       .send({ cardId: FOX, said: { recommendation: { stance: 'moon' } } });
     expect(stance.status).toBe(400);
   });
@@ -170,6 +181,7 @@ describe('frozen records and outcomes', () => {
   it('serves freeze, record, receipt, as-of and outcome over HTTP', async () => {
     const frozen = await request(app)
       .post('/api/replay/freeze')
+      .set('Authorization', `Bearer ${TOKEN}`)
       .send({ source: 'investments', cardId: FOX, finish: 'holofoil', horizon: 30 });
     expect(frozen.status).toBe(201);
     const id = frozen.body.record.id as string;
@@ -185,12 +197,24 @@ describe('frozen records and outcomes', () => {
     expect(receipt.headers['content-disposition']).toContain(`research-receipt-${id}.json`);
     expect(receipt.body.receipt.kind).toBe('research-receipt/1');
 
+    // Freezing writes a row, so it needs a sign-in; reading a record by its hash does not.
+    expect((await request(app).post('/api/replay/freeze').send({ cardId: FOX })).status).toBe(401);
     expect((await request(app).get('/api/replay/records/frz_nope')).status).toBe(404);
-    expect((await request(app).post('/api/replay/freeze').send({ cardId: 'nope-1' })).status).toBe(
-      404
-    );
     expect(
-      (await request(app).post('/api/replay/freeze').send({ cardId: FOX, horizon: 45 })).status
+      (
+        await request(app)
+          .post('/api/replay/freeze')
+          .set('Authorization', `Bearer ${TOKEN}`)
+          .send({ cardId: 'nope-1' })
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await request(app)
+          .post('/api/replay/freeze')
+          .set('Authorization', `Bearer ${TOKEN}`)
+          .send({ cardId: FOX, horizon: 45 })
+      ).status
     ).toBe(400);
 
     now = LATER;

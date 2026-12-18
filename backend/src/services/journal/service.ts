@@ -206,12 +206,51 @@ async function score(
   };
 }
 
+/**
+ * What a ledger row shows from the frozen record behind an entry: the print's
+ * printed name and the call as it stood. Market data only, and nothing dated
+ * after the record was written.
+ */
+export interface JournalRecordSummary {
+  name: string | null;
+  setName: string | null;
+  number: string | null;
+  finishLabel: string | null;
+  frozenAt: string;
+  stance: journal.AdviceStance;
+  /** The call in the screen's own words, when a screen stored one. */
+  label: string | null;
+  warnings: string[];
+  quoteCents: number | null;
+  maxEntryCents: number | null;
+}
+
+function summarize(record: journal.FrozenRecord): JournalRecordSummary {
+  const view = record.payload.view;
+  const printed = view.quote.receipt.print;
+  const said = record.payload.said?.recommendation;
+  return {
+    name: printed.name,
+    setName: printed.setName,
+    number: printed.number,
+    finishLabel: printed.finishLabel,
+    frozenAt: record.createdAt,
+    stance: journal.stanceOf(record),
+    label: typeof said?.label === 'string' ? said.label : null,
+    warnings: Array.isArray(said?.warnings) ? said.warnings : [],
+    quoteCents: view.quote.amountCents,
+    maxEntryCents: view.entry.maxEntryCents,
+  };
+}
+
 export interface JournalList {
   sort: journal.JournalSort;
   /** False: outcomes were not read and no entry carries a score. */
   scored: boolean;
   entries: Array<journal.JournalEntry | journal.ScoredJournalEntry>;
   failureTypes: journal.FailureType[];
+  /** By frozen record id, for every listed entry whose record exists. */
+  records: Record<string, JournalRecordSummary>;
 }
 
 /**
@@ -231,19 +270,24 @@ export async function listEntries(
     [userId, MAX_LISTED_ENTRIES]
   );
   const entries = rows.map(fromRow);
+  const frozen = await getFrozenRecords(entries.map((entry) => entry.frozenRecordId));
+  const records: Record<string, JournalRecordSummary> = {};
+  frozen.forEach((record, id) => {
+    records[id] = summarize(record);
+  });
   if (!options.scores && sort === 'recent') {
-    return { sort, scored: false, entries, failureTypes: [] };
+    return { sort, scored: false, entries, failureTypes: [], records };
   }
-  const records = await getFrozenRecords(entries.map((entry) => entry.frozenRecordId));
   const scored: journal.ScoredJournalEntry[] = [];
   for (const entry of entries) {
-    scored.push(await score(entry, records.get(entry.frozenRecordId), clock));
+    scored.push(await score(entry, frozen.get(entry.frozenRecordId), clock));
   }
   return {
     sort,
     scored: true,
     entries: journal.sortEntries(scored, sort),
     failureTypes: journal.failureTypes(scored),
+    records,
   };
 }
 

@@ -229,9 +229,9 @@ describe('label policy in the strategy backtest', () => {
     const weekly = [days[0], days[7], days[14], days[28], days[35], days[56]];
     const { series, lowConfidenceSeries } = buildSlabSeries([steady, flip], weekly);
 
-    // The cleaner reports the median of the prints it has accepted, so the
-    // second print reads as the geometric midpoint of 100 and 104.
-    expect(series[0].prices).toEqual([100, 100, 100, 100, 101.98, 101.98]);
+    // Accepted prints older than maxAgeDays leave the cleaner's window, so the
+    // print 30 days later reads as itself, not as a blend with the stale 100.
+    expect(series[0].prices).toEqual([100, 100, 100, 100, 104, 104]);
     expect(series[0].observedOn).toEqual([days[0], days[0], days[0], days[0], days[30], days[30]]);
     expect(series[0].ineligibleFrom).toBeNull();
 

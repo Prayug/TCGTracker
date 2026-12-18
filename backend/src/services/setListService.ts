@@ -2,6 +2,9 @@ import { getDb } from '../db/database';
 import { setCodeService } from './setCodeService';
 import { classifySetEra, getEraLabel, resolveSetImages, sortSetsForDisplay } from '../utils/setEra';
 
+/** Print language of a set's catalog rows; 'mixed' when the rows disagree. */
+export type SetLanguage = 'en' | 'ja' | 'mixed';
+
 export interface EnrichedPokemonSet {
   id: string;
   name: string;
@@ -14,6 +17,8 @@ export interface EnrichedPokemonSet {
     symbol: string;
     logo: string;
   };
+  /** Absent when the catalog does not record languages (card_mappings fallback, old schema). */
+  language?: SetLanguage;
 }
 
 interface RawSetRow {
@@ -21,7 +26,19 @@ interface RawSetRow {
   name: string;
   releaseDate: string | null;
   total: number;
+  /** Catalog rows marked Japanese; null when the catalog has no language column. */
+  jaCount?: number | null;
 }
+
+/** Language of a set from its catalog rows, or undefined when the catalog does not say. */
+export const setLanguageOf = (row: Pick<RawSetRow, 'total' | 'jaCount'>): SetLanguage | undefined => {
+  if (row.jaCount == null || !row.total) return undefined;
+  if (row.jaCount === 0) return 'en';
+  return row.jaCount >= row.total ? 'ja' : 'mixed';
+};
+
+const isMissingLanguageColumn = (err: unknown): boolean =>
+  /no such column: language/i.test(String((err as Error)?.message ?? err));
 
 const dbAll = <T>(sql: string, params: unknown[] = []): Promise<T[]> =>
   new Promise((resolve, reject) => {
@@ -57,18 +74,23 @@ export const resetSetMetaFailure = (): void => {
   setMetaFailedAt = null;
 };
 
-const fetchRawSets = async (): Promise<RawSetRow[]> => {
-  const catalogRows = await dbAll<RawSetRow>(
-    `
+const CATALOG_SETS_SQL = (withLanguage: boolean) => `
     SELECT
       setId as id,
       setName as name,
       MAX(setReleaseDate) as releaseDate,
-      COUNT(*) as total
+      COUNT(*) as total,
+      ${withLanguage ? "SUM(CASE WHEN language = 'ja' THEN 1 ELSE 0 END)" : 'NULL'} as jaCount
     FROM catalog_cards
     GROUP BY setId, setName
-    `
-  );
+    `;
+
+const fetchRawSets = async (): Promise<RawSetRow[]> => {
+  // Older catalogs have no language column; they list sets without a language.
+  const catalogRows = await dbAll<RawSetRow>(CATALOG_SETS_SQL(true)).catch((err) => {
+    if (isMissingLanguageColumn(err)) return dbAll<RawSetRow>(CATALOG_SETS_SQL(false));
+    throw err;
+  });
 
   if (catalogRows.length > 0) return catalogRows;
 
@@ -115,6 +137,7 @@ export const getEnrichedSets = async (): Promise<EnrichedPokemonSet[]> => {
       era,
       eraLabel: getEraLabel(era),
       images,
+      ...(setLanguageOf(row) ? { language: setLanguageOf(row) } : {}),
     });
   }
 

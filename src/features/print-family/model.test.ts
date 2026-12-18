@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { PokemonCard } from '../../../types/pokemon';
-import type { OnePieceCard } from '../../../types/onepiece';
-import type { GradedPriceEntry } from '../../../services/gradedPricesApi';
+import type { PokemonCard } from '../../types/pokemon';
+import type { OnePieceCard } from '../../types/onepiece';
+import type { GradedPriceEntry } from '../../services/gradedPricesApi';
 import {
   assignLanes,
   bandRuns,

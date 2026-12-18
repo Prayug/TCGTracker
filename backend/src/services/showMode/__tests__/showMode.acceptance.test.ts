@@ -956,7 +956,10 @@ describe('Card Show Mode acceptance story', () => {
     };
     const preview = await service.previewAcceptance(w.alice.id, SESSION, 'o1', input);
     expect(preview.status).toBe('invalid');
-    expect(preview.message).toMatch(/acquiredAt/);
+    // Said in the collector's words, not the vault's field names.
+    expect(preview.message).toBe(
+      'The vault cannot hold this purchase as entered: the purchase date must be an ISO date or date-time.'
+    );
     await expect(
       service.acceptOffer(w.alice.id, SESSION, 'o1', {
         ...input,
@@ -979,7 +982,10 @@ describe('Card Show Mode acceptance story', () => {
   it('cannot buy twice even if its own record of the decision is lost', async () => {
     await seedStory(w);
     const send = (body: object) =>
-      request(w.app).post(`/api/show/sessions/${SESSION}/offers/o1/accept`).set(w.alice.auth).send(body);
+      request(w.app)
+        .post(`/api/show/sessions/${SESSION}/offers/o1/accept`)
+        .set(w.alice.auth)
+        .send(body);
     const first = await send(acceptBody);
     expect(first.status).toBe(200);
     // The preview names the same lots the purchase created.

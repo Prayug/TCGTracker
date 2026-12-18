@@ -480,3 +480,32 @@ export function decimate<T extends Obs>(series: T[], maxPoints: number, gapDays 
   for (const b of seen.values()) [b.first, b.last, b.min, b.max].forEach((i) => keep.add(i));
   return [...keep].sort((a, b) => a - b).map((i) => series[i]);
 }
+
+/** Roman numerals for plate and shelf numbers (1 to 3999); anything else is printed as digits. */
+export function toRoman(n: number): string {
+  if (!Number.isInteger(n) || n < 1 || n > 3999) return String(n);
+  const table: Array<[number, string]> = [
+    [1000, 'M'],
+    [900, 'CM'],
+    [500, 'D'],
+    [400, 'CD'],
+    [100, 'C'],
+    [90, 'XC'],
+    [50, 'L'],
+    [40, 'XL'],
+    [10, 'X'],
+    [9, 'IX'],
+    [5, 'V'],
+    [4, 'IV'],
+    [1, 'I'],
+  ];
+  let rest = n;
+  let out = '';
+  for (const [value, mark] of table) {
+    while (rest >= value) {
+      out += mark;
+      rest -= value;
+    }
+  }
+  return out;
+}

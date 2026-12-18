@@ -143,10 +143,7 @@ export function StepPriceChart({
   const timeline = primary?.pts ?? [];
 
   // Day labels for short spans, month labels for long ones; see timeAxis.ts.
-  const xTicks = useMemo(
-    () => timeTicks(tMin, tMax, width < 420 ? 4 : 5),
-    [tMin, tMax, width]
-  );
+  const xTicks = useMemo(() => timeTicks(tMin, tMax, width < 420 ? 4 : 5), [tMin, tMax, width]);
 
   if (prepared.length === 0) {
     return emptyText ? (
@@ -228,8 +225,8 @@ export function StepPriceChart({
   return (
     <figure className={cn('w-full', className)} aria-labelledby={`${id}-cap`}>
       <figcaption id={`${id}-cap`} className="sr-only">
-        {title}. {timeline.length} observations from {fmtDate(tMin)} to {fmtDate(tMax)},
-        ranging {formatCurrency(vMinRaw)} to {formatCurrency(vMaxRaw)} ({unitLabel}).
+        {title}. {timeline.length} observations from {fmtDate(tMin)} to {fmtDate(tMax)}, ranging{' '}
+        {formatCurrency(vMinRaw)} to {formatCurrency(vMaxRaw)} ({unitLabel}).
       </figcaption>
       <div className="relative" ref={wrapRef}>
         <svg
@@ -320,7 +317,7 @@ export function StepPriceChart({
             x2={width - m.right}
             y1={m.top + ih}
             y2={m.top + ih}
-            stroke="var(--border-strong)"
+            stroke="var(--chart-axis, var(--border-strong))"
           />
 
           {prepared.map((s) => {

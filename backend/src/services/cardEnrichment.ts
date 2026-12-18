@@ -3,6 +3,8 @@ import { logger } from '../utils/logger';
 import { resolveHistoryPointPrice } from '../utils/resolveListingPrice';
 import { computePriceChanges as computePriceChangesFromHistory } from './marketAnalyzer';
 import { pickPreferredSourceRow, sourceRank } from './topMoversQuality';
+import { applyRecordMark, loadRecordMarks, type RecordMark } from './cardDatabase';
+import type { QuoteClock } from '../pricing/quoteService';
 
 interface EnrichedCard {
   investmentData?: {
@@ -524,7 +526,8 @@ async function fetchPriceHistories(identifiers: string[]): Promise<Map<string, P
  * Cards that don't have a matching prediction or price history will not be enriched.
  */
 export async function enrichCardsWithInvestmentData<T extends { id?: string; cardId?: string }>(
-  cards: T[]
+  cards: T[],
+  options?: { clock?: QuoteClock }
 ): Promise<(T & { investmentData?: EnrichedCard['investmentData'] })[]> {
   if (cards.length === 0) return cards;
 
@@ -545,6 +548,30 @@ export async function enrichCardsWithInvestmentData<T extends { id?: string; car
     const priceHistories = await fetchPriceHistories(uniqueIdentifiers);
     const latestSnapshots = await fetchLatestSnapshots(cardIds);
 
+    // The price a list shows is the default-finish market mark, exactly as
+    // /api/quotes resolves it. Catalog records already carry it; every other
+    // card (a live API record) gets it from the same loader. Nothing here
+    // picks the dearest variant.
+    let marks = new Map<string, RecordMark>();
+    try {
+      marks = await loadRecordMarks(
+        cards
+          .filter((c) => !(c as { marketQuote?: unknown }).marketQuote)
+          .map((c) => (c as any).id || (c as any).cardId)
+          .filter(Boolean) as string[],
+        options?.clock
+      );
+    } catch (error) {
+      logger.warn('Quote marks unavailable; list prices are left as the records carry them', {
+        error: (error as Error).message,
+      });
+    }
+    const withDisplayPrice = (card: T, cardId: string): T => {
+      if ((card as { marketQuote?: unknown }).marketQuote) return card;
+      const mark = marks.get(cardId);
+      return mark ? applyRecordMark(card, mark) : card;
+    };
+
     // 4. Fetch real graded prices + population census (batched)
     const gradedLookups = await fetchGradedLookups(cardIds);
     const populationLookups = await fetchPopulationLookups(cardIds);
@@ -562,7 +589,7 @@ export async function enrichCardsWithInvestmentData<T extends { id?: string; car
         (priceHistory.length > 0 ? priceHistory[priceHistory.length - 1].price : 0);
 
       // If no prediction and no price history, skip enrichment
-      if (!prediction && priceHistory.length === 0) return card;
+      if (!prediction && priceHistory.length === 0) return withDisplayPrice(card, cardId);
 
       // Build marketAnalysis from prediction + price data
       const prices = priceHistory.map((p) => p.price).filter((p) => p > 0);
@@ -638,13 +665,7 @@ export async function enrichCardsWithInvestmentData<T extends { id?: string; car
         recommendation: mapSuggestedAction(prediction?.suggested_action || 'WATCH'),
       };
 
-      // Force display price to the latest backend snapshot when we have one.
-      const withSnapshot =
-        latestSnapshot > 0
-          ? { ...card, marketPrice: latestSnapshot, investmentData }
-          : { ...card, investmentData };
-
-      return withSnapshot;
+      return { ...withDisplayPrice(card, cardId), investmentData };
     });
   } catch (error) {
     logger.error('Error enriching cards with investment data:', error);

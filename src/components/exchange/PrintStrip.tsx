@@ -95,7 +95,9 @@ export function PrintStrip({
   }, [frames.length]);
 
   const focusFrame = (key: string) =>
-    scroller.current?.querySelector<HTMLElement>(`[data-frame="${CSS.escape(key)}"]`)?.focus();
+    scroller.current?.querySelectorAll<HTMLElement>('[data-frame]').forEach((node) => {
+      if (node.dataset.frame === key) node.focus();
+    });
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, key: string) => {
     const i = frames.findIndex((f) => f.key === key);
     const next =
@@ -159,10 +161,13 @@ export function PrintStrip({
           ref={scroller}
           role="group"
           aria-label={label}
-          className="kit-scroll flex snap-x gap-x-5 gap-y-4 overflow-x-auto overscroll-x-contain pb-2 pt-1 sm:flex-wrap sm:overflow-visible sm:pb-0"
+          className="kit-scroll flex gap-x-5 gap-y-4 overflow-x-auto overscroll-x-contain pb-2 pt-1 sm:flex-wrap sm:overflow-visible sm:pb-0"
         >
           {runs.map((run, r) => (
-            <div key={`${run.band.id}-${r}`} className="flex shrink-0 items-stretch gap-2 sm:shrink">
+            <div
+              key={`${run.band.id}-${r}`}
+              className="flex shrink-0 items-stretch gap-2 sm:shrink"
+            >
               <div
                 className="flex shrink-0 items-center gap-1.5 border-x border-rule-strong bg-surface-inset px-1 py-1.5 text-[11.5px] leading-none text-ink-primary [writing-mode:vertical-rl]"
                 title={run.band.name}
@@ -195,10 +200,7 @@ export function PrintStrip({
                   return (
                     <li
                       key={f.key}
-                      className={cn(
-                        'shrink-0 snap-start',
-                        dense ? 'w-[58px] sm:w-[64px]' : 'w-[72px] sm:w-[78px]'
-                      )}
+                      className={cn('shrink-0', dense ? 'w-[64px]' : 'w-[72px] sm:w-[78px]')}
                     >
                       <button
                         type="button"
@@ -255,7 +257,7 @@ export function PrintStrip({
                           value={f.price}
                           size="sm"
                           unavailableLabel="No price"
-                          className="mt-0.5 block text-[12px]"
+                          className={cn('mt-0.5 block', dense ? 'text-[11px]' : 'text-[12px]')}
                         />
                       </button>
                     </li>
@@ -367,7 +369,11 @@ export function FamilyScale({
             </span>
           );
         })}
-        <span aria-hidden className="absolute inset-x-0 h-px bg-rule-strong" style={{ top: axisY }} />
+        <span
+          aria-hidden
+          className="absolute inset-x-0 h-px bg-rule-strong"
+          style={{ top: axisY }}
+        />
         {priced.map((x, i) => {
           const on = x.f.key === selectedKey;
           const top = (laneCount - 1 - lanes[i]) * laneH;

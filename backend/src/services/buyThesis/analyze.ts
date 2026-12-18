@@ -18,6 +18,7 @@ import { buildInvalidationConditions } from './invalidation';
 import { analyzeComparables, type PeerCard } from './comparables';
 import { normalizeWeights } from './weights';
 import { buildFairValue } from './fairValue';
+import { explainSignal } from './explain';
 import { gateForecast, gateGraded, gateNews, gatePeers, MAX_FORECAST_AGE_DAYS } from './evidence';
 import type {
   BuyThesisAnalysis,
@@ -57,6 +58,13 @@ export interface AnalyzeBuyThesisInput {
   /** Timestamp recorded on the result. Pins the cutoff too when `asOf` is omitted. */
   analyzedAt?: string;
   /**
+   * The moment a live read was taken, handed down by a caller that has already
+   * read the clock (so one request reads it once). Unlike `asOf` this is still
+   * a live read: inputs the caller has just fetched count without a date.
+   * Ignored when `asOf` or `analyzedAt` names a cutoff.
+   */
+  now?: string | Date;
+  /**
    * What to do with supporting inputs that carry no date. Defaults to `exclude`
    * for a named cutoff and `include` for a live read, where the caller has just
    * read them.
@@ -67,6 +75,7 @@ export interface AnalyzeBuyThesisInput {
 function resolveClock(input: AnalyzeBuyThesisInput): AnalysisClock {
   if (input.asOf != null) return createClock(input.asOf);
   if (input.analyzedAt != null) return createClock(input.analyzedAt);
+  if (input.now != null) return createClock(input.now, false);
   return systemClock();
 }
 
@@ -274,7 +283,8 @@ export function analyzeBuyThesis(input: AnalyzeBuyThesisInput): BuyThesisAnalysi
     scores,
     weights,
     fairValue,
-    signals,
+    // Working labels stay inside; what is returned is worded for a collector.
+    signals: signals.map((signal) => explainSignal(signal, features)),
     fakeOpportunityFlags: flags,
     invalidation,
     comparables,

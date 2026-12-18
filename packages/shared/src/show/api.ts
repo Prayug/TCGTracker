@@ -157,7 +157,8 @@ export interface ShowAcceptRequest extends ShowAcceptInput {
 }
 
 export interface ShowPlannedLot {
-  lotId: string | null;
+  /** The vault lot this becomes. Derived from the offer, so a preview already names it. */
+  lotId: string;
   itemId: string;
   cardId: string;
   cardName: string;

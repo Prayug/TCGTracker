@@ -47,14 +47,7 @@ describe('timeTicks', () => {
 
   it('labels longer spans by month, with the year on the first tick and each January', () => {
     const ticks = timeTicks(noon('2026-08-11'), noon('2027-02-20'));
-    expect(ticks.map((t) => t.label)).toEqual([
-      'Sep 2026',
-      'Oct',
-      'Nov',
-      'Dec',
-      'Jan 2027',
-      'Feb',
-    ]);
+    expect(ticks.map((t) => t.label)).toEqual(['Sep 2026', 'Oct', 'Nov', 'Dec', 'Jan 2027', 'Feb']);
     // No label can be read as a day number ("Nov 26").
     expect(ticks.some((t) => /^[A-Z][a-z]{2} \d{1,2}$/.test(t.label))).toBe(false);
   });
@@ -71,9 +64,7 @@ describe('StepPriceChart time axis', () => {
     const { container } = render(
       <StepPriceChart
         title="Holofoil"
-        series={[
-          { key: 'a', label: 'A', color: 'currentColor', points: daily('2026-10-19', 61) },
-        ]}
+        series={[{ key: 'a', label: 'A', color: 'currentColor', points: daily('2026-10-19', 61) }]}
       />
     );
     // The x-axis labels are the texts on the bottom line of the 240px chart.

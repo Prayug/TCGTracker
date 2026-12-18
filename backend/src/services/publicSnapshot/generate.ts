@@ -225,18 +225,28 @@ interface PricePair {
   priorCents: number | null;
 }
 
+/**
+ * A median over a handful of prints is those prints' prices. Below this many,
+ * the medians are withheld (the counts still publish), so the claim that no
+ * single product's price can be read back out holds for every cohort.
+ */
+export const MIN_COHORT_FOR_MEDIAN = 5;
+
 interface CohortStats {
   id: string;
   /** Prints with a price on the latest date. */
   priced: number;
+  /** Null when the cohort is empty or too small to publish a median. */
   medianCents: number | null;
   /** Prints priced on both dates; the base of the breadth counts. */
   comparable: number;
   advancers: number | null;
   decliners: number | null;
   unchanged: number | null;
-  /** Median change in basis points; null when nothing is comparable. */
+  /** Median change in basis points; null when nothing is comparable or too few are. */
   medianChangeBps: number | null;
+  /** Why a median is absent although prints were priced; null when nothing is withheld. */
+  withheld: 'small-cohort' | null;
 }
 
 const cohortStats = (id: string, pairs: PricePair[]): CohortStats => {
@@ -245,17 +255,23 @@ const cohortStats = (id: string, pairs: PricePair[]): CohortStats => {
       pair.priorCents != null && pair.priorCents > 0
   );
   const known = comparable.length > 0;
+  const priceMedianOk = pairs.length >= MIN_COHORT_FOR_MEDIAN;
+  const changeMedianOk = comparable.length >= MIN_COHORT_FOR_MEDIAN;
   return {
     id,
     priced: pairs.length,
-    medianCents: medianInt(pairs.map((pair) => pair.cents)),
+    medianCents: priceMedianOk ? medianInt(pairs.map((pair) => pair.cents)) : null,
     comparable: comparable.length,
     advancers: known ? comparable.filter((p) => p.cents > p.priorCents).length : null,
     decliners: known ? comparable.filter((p) => p.cents < p.priorCents).length : null,
     unchanged: known ? comparable.filter((p) => p.cents === p.priorCents).length : null,
-    medianChangeBps: medianInt(
-      comparable.map((p) => Math.round(((p.cents - p.priorCents) / p.priorCents) * 10000))
-    ),
+    medianChangeBps: changeMedianOk
+      ? medianInt(
+          comparable.map((p) => Math.round(((p.cents - p.priorCents) / p.priorCents) * 10000))
+        )
+      : null,
+    withheld:
+      (pairs.length > 0 && !priceMedianOk) || (known && !changeMedianOk) ? 'small-cohort' : null,
   };
 };
 
@@ -410,7 +426,7 @@ async function buildMarketCohorts(db: Database, tables: Set<string>): Promise<Bu
     coverage: priced === 0 ? 'empty' : asOfBasis === 'latest-stored-date' ? 'partial' : 'complete',
     redistribution: 'derived-aggregate',
     description:
-      'Market breadth by game, language and price band: counts, median price and median 7-day change. No per-card prices.',
+      'Market breadth by game, language and price band: counts, median price and median 7-day change. No per-card prices; medians of fewer than five prints are withheld.',
   };
 }
 

@@ -11,7 +11,26 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from grading_dataset.schema import CardRecord, training_eligible
+from grading_dataset.schema import HELD_OUT_SPLITS, CardRecord, evaluation_exclusion, training_eligible
+
+
+def summarize_evaluation(records: list[CardRecord]) -> dict:
+    """What the held-out splits can measure: eligible specimens, and why the rest do not count."""
+    held_out = [record for record in records if record.split in HELD_OUT_SPLITS]
+    excluded: Counter[str] = Counter()
+    eligible: set[str] = set()
+    for record in held_out:
+        why = evaluation_exclusion(record)
+        if why is None:
+            eligible.add(record.physical_key())
+        else:
+            excluded[why] += 1
+    return {
+        "held_out_records": len(held_out),
+        "eligible_specimens": len(eligible),
+        "excluded": dict(sorted(excluded.items())),
+        "unassigned_records": sum(1 for record in records if record.split == "unassigned"),
+    }
 
 
 def summarize(records: list[CardRecord]) -> dict:
@@ -86,6 +105,7 @@ def summarize(records: list[CardRecord]) -> dict:
         "avg_shortest_side": sum(resolutions) / len(resolutions) if resolutions else 0,
         "capture_type": dict(capture),
         "grade_imbalance_ratio": imbalance,
+        "evaluation": summarize_evaluation(records),
     }
 
 
@@ -167,7 +187,30 @@ def render_markdown(summary: dict, title: str) -> str:
         f"- identities: {summary['top_identities']}",
         "",
     ]
+    lines += render_evaluation(summary.get("evaluation"))
     return "\n".join(lines)
+
+
+def render_evaluation(evaluation: dict | None) -> list[str]:
+    """The section that says whether this corpus can measure grading accuracy at all."""
+    lines = ["## Held-out evaluation", ""]
+    if not evaluation:
+        return lines + ["Not measured: this summary was written before held-out eligibility was recorded.", ""]
+    eligible = evaluation["eligible_specimens"]
+    lines.append(f"- Held-out records (test and ood_test): {evaluation['held_out_records']}")
+    lines.append(f"- Specimens that can measure accuracy on raw card photos: {eligible}")
+    for why, count in evaluation["excluded"].items():
+        lines.append(f"- Excluded, {why}: {count}")
+    if evaluation.get("unassigned_records"):
+        lines.append(f"- Records with no split yet: {evaluation['unassigned_records']}")
+    lines.append("")
+    if eligible == 0:
+        lines.append(
+            "Grading accuracy on raw card photos: **not measured**. No held-out record is a raw photo "
+            "with a grade verified against the grading company's record."
+        )
+        lines.append("")
+    return lines
 
 
 def write_dataset_stats_json(summary: dict, dest: Path) -> None:

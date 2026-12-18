@@ -117,6 +117,9 @@ function diagnostics(report: ReadinessReport): DiagnosticLine[] {
 
 function operatorNote(report: ReadinessReport): string | null {
   if (report.vision.ready) return null;
+  if (report.vision.code === 'not_ready') {
+    return 'The vision service answers but reports that its image pipeline is not ready. Its own readiness report, on the machine that runs it, says what is missing.';
+  }
   switch (report.diagnostics.visionAddress) {
     case 'not-configured':
       return 'No vision service address is set. Set CARD_SCANNER_URL on the API server.';

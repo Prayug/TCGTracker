@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
-import { Artwork, inkStyle, type PlateInk } from './Artwork';
+import { Artwork } from './Artwork';
+import { inkStyle, type PlateInk } from './artInk';
 import { MiniSeries } from './MiniSeries';
 import { Delta, Price } from './Price';
 import { PrintStrip, type PrintFrame } from './PrintStrip';
@@ -59,41 +60,6 @@ export function EditionCaption({
       </p>
     </div>
   );
-}
-
-/**
- * Remembers which print of a group is selected, per `storageKey`, so a
- * refresh shows the same one. Falls back to `initial` (or the first key) when
- * nothing is stored or the stored key is no longer in the group.
- */
-export function useStableSelection(
-  storageKey: string,
-  keys: string[],
-  initial?: string
-): [string, (key: string) => void] {
-  const read = (): string | null => {
-    try {
-      return window.localStorage.getItem(storageKey);
-    } catch {
-      return null;
-    }
-  };
-  const [state, setState] = useState<{ storageKey: string; key: string | null }>(() => ({
-    storageKey,
-    key: read(),
-  }));
-  if (state.storageKey !== storageKey) setState({ storageKey, key: read() });
-  const stored = state.storageKey === storageKey ? state.key : null;
-  const selected = stored && keys.includes(stored) ? stored : (initial ?? keys[0] ?? '');
-  const select = (key: string) => {
-    setState({ storageKey, key });
-    try {
-      window.localStorage.setItem(storageKey, key);
-    } catch {
-      /* storage unavailable: the choice still holds for this visit */
-    }
-  };
-  return [selected, select];
 }
 
 /**
@@ -227,9 +193,7 @@ export function FeaturedPrint({
                 />
               ) : null}
             </p>
-            {item.basis ? (
-              <p className="mt-1.5 text-meta text-ink-muted">{item.basis}</p>
-            ) : null}
+            {item.basis ? <p className="mt-1.5 text-meta text-ink-muted">{item.basis}</p> : null}
             {children ? <div className="mt-3">{children}</div> : null}
             <div className="mt-4 max-w-[34rem]">
               {item.series === undefined ? (
@@ -275,10 +239,6 @@ export function FeaturedPrint({
         ref={dialog}
         aria-label={`${item.name}, ${item.caption.join(', ')}`}
         className="kit-dialog w-[min(92vw,calc(82vh*63/88))] max-w-none bg-transparent p-0"
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a click on the backdrop closes the native dialog; Escape and the button do too
-        onClick={(e) => {
-          if (e.target === e.currentTarget) e.currentTarget.close();
-        }}
       >
         <Artwork card={item.frame.art} printName={item.frame.label} size="large" />
         <form method="dialog" className="mt-3 text-center">

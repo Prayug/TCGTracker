@@ -42,7 +42,11 @@ export function timeTicks(tMin: number, tMax: number, maxTicks = 5): TimeTick[] 
       const label = dayLabel(t);
       if (ticks.some((k) => k.label === label)) {
         // The last day always keeps its tick; an interior duplicate gives way.
-        if (last) ticks.splice(ticks.findIndex((k) => k.label === label), 1);
+        if (last)
+          ticks.splice(
+            ticks.findIndex((k) => k.label === label),
+            1
+          );
         else continue;
       }
       ticks.push({ t, label, anchor: i === 0 ? 'start' : last ? 'end' : 'middle' });

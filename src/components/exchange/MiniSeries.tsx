@@ -73,8 +73,7 @@ export function MiniSeries({
   const t1 = dayNumber(stats.last.date);
   const lo = stats.low.price;
   const hi = stats.high.price;
-  const x = (date: string) =>
-    m.l + (t1 > t0 ? ((dayNumber(date) - t0) / (t1 - t0)) * iw : iw / 2);
+  const x = (date: string) => m.l + (t1 > t0 ? ((dayNumber(date) - t0) / (t1 - t0)) * iw : iw / 2);
   const y = (v: number) => m.t + (hi > lo ? ih - ((v - lo) / (hi - lo)) * ih : ih / 2);
 
   let solid = '';
@@ -147,7 +146,13 @@ export function MiniSeries({
         onPointerLeave={(e) => e.pointerType === 'mouse' && setDay(null)}
         onKeyDown={onKey}
       >
-        <line x1={m.l} x2={m.l + iw} y1={m.t + ih + 4} y2={m.t + ih + 4} className="stroke-rule" />
+        <line
+          x1={m.l}
+          x2={m.l + iw}
+          y1={m.t + ih + 4}
+          y2={m.t + ih + 4}
+          stroke="var(--chart-axis)"
+        />
         {gapTicks.map((gx, i) => (
           <line
             key={`${gx}-${i}`}
@@ -170,7 +175,13 @@ export function MiniSeries({
             opacity=".5"
           />
         ) : null}
-        <path d={solid} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+        <path
+          d={solid}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
         {drawn.length <= 70
           ? drawn.map((p) => (
               <circle key={p.date} cx={x(p.date)} cy={y(p.price)} r="1.4" fill="currentColor" />
@@ -208,14 +219,16 @@ export function MiniSeries({
         <text x={m.l} y={height - 3} className="fill-[var(--chart-tick)] font-mono text-[10px]">
           {shortDate(stats.first.date)}
         </text>
-        <text
-          x={m.l + iw}
-          y={height - 3}
-          textAnchor="end"
-          className="fill-[var(--chart-tick)] font-mono text-[10px]"
-        >
-          {shortDate(stats.last.date)}
-        </text>
+        {stats.last.date !== stats.first.date ? (
+          <text
+            x={m.l + iw}
+            y={height - 3}
+            textAnchor="end"
+            className="fill-[var(--chart-tick)] font-mono text-[10px]"
+          >
+            {shortDate(stats.last.date)}
+          </text>
+        ) : null}
       </svg>
       {showReading ? (
         <p className="mt-1 min-h-[1.4em] text-meta text-ink-muted" aria-live="polite">

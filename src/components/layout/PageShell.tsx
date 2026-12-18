@@ -123,7 +123,7 @@ export function FilterChip({ active, children, onClick, className }: FilterChipP
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        'h-8 cursor-pointer rounded-full border px-3 text-[13px] font-medium transition-colors duration-100',
+        'filter-chip h-8 cursor-pointer rounded-full border px-3 text-[13px] font-medium transition-colors duration-100',
         active
           ? 'border-ink-primary bg-ink-primary text-surface-base'
           : 'border-border-strong text-ink-secondary hover:border-ink-muted hover:text-ink-primary',

@@ -2,6 +2,8 @@ import { journal } from '@tcgtracker/shared';
 import { getDb } from '../../../db/database';
 import { addDays } from '../../../research/labels/policy';
 import {
+  CAPTAIN,
+  CAPTAIN_PARALLEL,
   DAY,
   FOX,
   FOX_PRINT,
@@ -151,6 +153,28 @@ describe('as-of reconstruction', () => {
     // The day before the prediction existed, it is not there.
     const before = await replayAsOf(FOX_PRINT, addDays(DAY, -3), 30, clock);
     expect(before!.madeAtTheTime).toEqual([]);
+  });
+
+  it('replays a One Piece print by its catalog id, with its parallel as the matched alternative', async () => {
+    const print: journal.PrintRef = { game: 'onepiece', cardId: CAPTAIN, finish: null };
+    const replay = await replayAsOf(print, DAY, 30, clock);
+    const view = replay!.reconstruction.view;
+    expect(view.quote.amountCents).toBe(2_000);
+    expect(view.forecast.basis).toBe('op:optcg');
+    expect(view.forecast.entryCents).toBe(2_000);
+    // Ten days of history cannot support a range.
+    expect(view.forecast.interval).toBeNull();
+    expect(view.peers.map((p) => [p.cardId, p.priceCents])).toEqual([[CAPTAIN_PARALLEL, 2_400]]);
+
+    const outcome = await outcomeForDay(print, DAY, 30, true, clock);
+    if (outcome?.status !== 'resolved')
+      throw new Error(`expected resolved, got ${outcome?.status}`);
+    expect(outcome.result.exitCents).toBe(2_600);
+    // $26.00 less 13.25% ($3.45 after rounding), $0.30 and $1.00, against $20.00 plus $1.00 shipping.
+    expect(outcome.result.netResultCents).toBe(2_600 - 345 - 30 - 100 - 2_100);
+    expect(outcome.alternative.peer!.cardId).toBe(CAPTAIN_PARALLEL);
+    expect(outcome.alternative.result!.exitCents).toBe(2_400);
+    expect(outcome.explanation.broken.code).toBe('no_expectation');
   });
 
   it('is unchanged by anything filed after the day (property: poisoned later rows)', async () => {

@@ -294,3 +294,58 @@ def test_the_version_changes_when_the_catalogue_does(tmp_path):
     a = build_index(tmp_path / "a", "pokemon", records, source="test", now=lambda: FIXED_NOW)
     b = build_index(tmp_path / "b", "pokemon", records[:-1], source="test", now=lambda: FIXED_NOW)
     assert a["version"] != b["version"]
+
+
+# ── Reading a photo: the artwork as evidence ──────────────────────────────────
+
+
+def _art_index(index_dir, cards):
+    """An index whose image signatures come from flat scans of the generated cards."""
+    from image_signature import signature
+
+    records = [
+        CardRecord("zz1-4", "Emberdrake", "zz1", "Invented Dawn", "4", "en", "Rare Holo"),
+        CardRecord("zz2-4", "Emberdrake", "zz2", "Invented Encore", "4", "en", "Rare Holo"),
+    ]
+    scans = {"zz1-4": cards["dawn"], "zz2-4": cards["encore"]}
+    build_index(index_dir, "pokemon", records, source="test", signature_for=lambda r: signature(scans[r.card_id]))
+
+
+def test_a_photo_picks_the_reprint_whose_artwork_it_shows(client, settings):
+    import base64
+
+    import synth
+
+    # The same name and number in two sets, told apart only by the artwork.
+    cards = {"dawn": synth.make_card(seed=11), "encore": synth.make_card(seed=12), "other": synth.make_card(seed=13)}
+    _art_index(settings.index_dir, cards)
+    assert client.get("/readiness").get_json()["referenceIndex"]["pokemon"]["withImageSignature"] == 2
+
+    def ask(card):
+        photo, _ = synth.place_on_table(card, scale=1.3, angle_deg=4)
+        body = {
+            "game": "pokemon",
+            "image": base64.b64encode(synth.to_jpeg_bytes(photo)).decode(),
+            "hints": {"number": "4", "name": "Emberdrake"},
+        }
+        response = client.post("/api/identify", json=body)
+        assert response.status_code == 200
+        return response.get_json()
+
+    for name, card_id in (("dawn", "zz1-4"), ("encore", "zz2-4")):
+        body = ask(cards[name])
+        result = body["identification"]
+        assert result["read"]["cardLocated"] is True and result["read"]["imageSignature"] is True
+        assert result["status"] == "matched"
+        assert result["candidates"][0]["cardId"] == card_id
+        assert body["card"]["id"] == card_id
+        image = [e for e in result["candidates"][0]["evidence"] if e["kind"] == "image"]
+        assert image and image[0]["matched"] is True
+
+    # A third printing that is not in the index: the typed name and number fit
+    # both indexed prints, the artwork fits neither, and no print is chosen.
+    body = ask(cards["other"])
+    assert body["identification"]["status"] != "matched"
+    assert "card" not in body
+    for candidate in body["identification"]["candidates"]:
+        assert [e["matched"] for e in candidate["evidence"] if e["kind"] == "image"] == [False]

@@ -43,6 +43,10 @@ class SplitConfig(BaseModel):
     test: float = 0.10
     seed: int = 42
     ood_holdout_sets: list[str] = Field(default_factory=list)
+    # Images whose 64-bit perceptual hashes differ by at most this many bits are
+    # one family (re-uploads, resized copies) and always share a split. 0 turns
+    # family grouping off.
+    family_max_bits: int = 6
 
 
 class QaConfig(BaseModel):

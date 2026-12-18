@@ -94,9 +94,10 @@ async function insertCard(card: FixtureCard) {
   );
   const variants = new Set((card.quotes ?? []).map((q) => q.variant ?? 'normal'));
   for (const variant of variants) {
-    await run('INSERT INTO card_mappings (cardId, uniqueIdentifier) VALUES (?, ?)', [
+    await run('INSERT INTO card_mappings (cardId, uniqueIdentifier, variantKey) VALUES (?, ?, ?)', [
       card.id,
       `${card.id}:${variant}`,
+      variant,
     ]);
   }
   for (const q of card.quotes ?? []) {
@@ -204,7 +205,7 @@ const EXTRA: FixtureCard[] = [
   { id: 'so-3', name: 'Quillmoth Newest', release: '2025-06-01', rarity: 'Promo' },
   // No price history, but the catalog carries a listing price.
   { id: 'li-1', name: 'Glimmerpaw', listing: { holofoil: { market: 42.5 } }, rarity: 'Rare Holo' },
-  // Two price mappings: the card shows its dearer print.
+  // Two price mappings: the card shows its default finish, not its dearer print.
   {
     id: 'va-1',
     name: 'Glimmerpaw Twin',
@@ -228,7 +229,7 @@ beforeAll(async () => {
     setReleaseDate TEXT, cardNumber TEXT, rarity TEXT, types TEXT, artist TEXT,
     imageSmall TEXT, imageLarge TEXT, tcgplayerProductId TEXT, tcgplayerPrices TEXT,
     language TEXT NOT NULL DEFAULT 'en', matchName TEXT)`);
-  await run('CREATE TABLE card_mappings (cardId TEXT, uniqueIdentifier TEXT)');
+  await run('CREATE TABLE card_mappings (cardId TEXT, uniqueIdentifier TEXT, variantKey TEXT)');
   await run(`CREATE TABLE canonical_price_history (
     uniqueIdentifier TEXT NOT NULL, date TEXT NOT NULL, price REAL NOT NULL, marketPrice REAL,
     lowPrice REAL, highPrice REAL, volume INTEGER, source TEXT NOT NULL,
@@ -425,8 +426,10 @@ describe('prices and movement', () => {
     const [listing, twin] = result.data as { id: string; marketPrice: number }[];
     expect(listing.id).toBe('li-1');
     expect(listing.marketPrice).toBe(42.5);
-    // Two mappings: the dearer print is the card's price.
-    expect(twin.marketPrice).toBe(8);
+    // Two mappings: Normal is the default finish, so its price is the card's
+    // price. The reverse holofoil is dearer (8) and does not decide.
+    expect(twin.marketPrice).toBe(3);
+    expect((twin as { preferredVariant?: string }).preferredVariant).toBe('normal');
     const band = await browser().browse(req({ query: 'glimmerpaw', filters: { price: '10-50' } }));
     expect(ids(band)).toEqual(['li-1']);
   });

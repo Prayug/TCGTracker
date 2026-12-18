@@ -17,6 +17,7 @@ import tradesRouter from './routes/trades';
 import quotesRouter from './routes/quotes';
 import replayRouter from './routes/replay';
 import journalRouter from './routes/journal';
+import { opsRouter } from './ops';
 import { getDb } from './db/database';
 import { isIsolatedEnv } from './isolated/isolation';
 import {
@@ -345,6 +346,7 @@ export function registerRoutes(app: express.Express, services: AppServices): voi
   app.use('/api/show', createShowModeRouter(services));
   app.use('/api/replay', replayRouter);
   app.use('/api/journal', journalRouter);
+  app.use('/api/ops', opsRouter);
   app.use('/api/capture-sessions', captureSessionLimiter, captureSessionsRouter);
 
   registerAdminRoutes(app);

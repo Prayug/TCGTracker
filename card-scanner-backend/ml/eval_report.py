@@ -17,6 +17,10 @@ Rules this script enforces:
 - Each provider gets the raw-score error (MAE with a bootstrap interval, bias)
   and whole-grade agreement: exact, within one, quadratic weighted kappa, the
   9-versus-10 table and the false gem rate, each with its count.
+- The whole pipeline is scored as the service returns it (`pipeline`): the
+  overall estimate, how often its low to high range held the real grade and how
+  wide it was, the error when only the most certain share is graded, how many
+  cards were withheld or rejected, and median and 95th percentile latency.
 
 The label is one overall grade per card, so per-axis numbers measure agreement
 with the overall grade (weak supervision), and the report says so.
@@ -27,9 +31,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -38,7 +43,7 @@ if str(ROOT) not in sys.path:
 import numpy as np  # noqa: E402
 
 from ml import manifest as mf  # noqa: E402
-from ml.metrics import grade_metrics  # noqa: E402
+from ml.metrics import grade_metrics, interval_metrics, latency_summary, selective_risk  # noqa: E402
 
 AXES = ("corners", "edges", "surface")
 PROVIDERS = ("classical", "onnx", "fusion")
@@ -53,6 +58,7 @@ def not_measured_report(reason: str, summary: dict[str, Any] | None = None) -> d
         "manifest": summary,
         "axes": {axis: {provider: NOT_MEASURED for provider in PROVIDERS} for axis in AXES},
         "overall": {"classical": NOT_MEASURED},
+        "pipeline": NOT_MEASURED,
     }
 
 
@@ -75,7 +81,68 @@ def _metrics(pred: list[float], true: list[float], seed: int) -> dict[str, Any]:
     }
 
 
-def evaluate(manifest: dict[str, Any], images_root: Path, *, seed: int = 0) -> dict[str, Any]:
+def _pipeline_report(
+    cards: list[tuple[Any, Any, float]], clock: Callable[[], float]
+) -> dict[str, Any]:
+    """Score what the service actually returns: the overall estimate and its range.
+
+    `cards` holds (front BGR, back BGR or None, real grade) per specimen. A card
+    the capture checks reject, or one whose estimate is withheld, is counted and
+    left out of the error: that share is the price of abstaining.
+    """
+    import cv2
+    from PIL import Image
+
+    from grading_service import grade_card_image
+    from service_errors import ServiceError
+
+    def to_pil(bgr: Any) -> Image.Image:
+        return Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+
+    estimates: list[float] = []
+    lows: list[float] = []
+    highs: list[float] = []
+    truth: list[float] = []
+    durations: list[float] = []
+    outcomes: Counter[str] = Counter()
+    for front, back, grade in cards:
+        started = clock()
+        try:
+            grading = grade_card_image(to_pil(front), to_pil(back) if back is not None else None)
+        except ServiceError as err:
+            outcomes[f"rejected: {err.code}"] += 1
+            continue
+        finally:
+            durations.append((clock() - started) * 1000.0)
+        overall = grading["overall"]
+        if overall["estimate"] is None:
+            outcomes["withheld"] += 1
+            continue
+        outcomes["graded"] += 1
+        estimates.append(float(overall["estimate"]))
+        lows.append(float(overall["low"]))
+        highs.append(float(overall["high"]))
+        truth.append(grade)
+    return {
+        "what": "the overall estimate and low to high range the service returns for these photos",
+        "specimens": len(cards),
+        "outcomes": dict(sorted(outcomes.items())),
+        "fractionGraded": round(len(estimates) / len(cards), 4) if cards else None,
+        "estimate": grade_metrics(estimates, truth),
+        "interval": interval_metrics(lows, highs, truth),
+        # Most certain first: the cards with the narrowest stated range.
+        "selectiveRisk": selective_risk(estimates, truth, [hi - lo for lo, hi in zip(lows, highs)]),
+        "latency": latency_summary(durations),
+    }
+
+
+def evaluate(
+    manifest: dict[str, Any],
+    images_root: Path,
+    *,
+    seed: int = 0,
+    clock: Callable[[], float] = time.perf_counter,
+) -> dict[str, Any]:
     problems = mf.verify(manifest)
     if problems:
         report = not_measured_report("The manifest lets linked images cross splits: " + "; ".join(problems[:3]))
@@ -103,9 +170,15 @@ def evaluate(manifest: dict[str, Any], images_root: Path, *, seed: int = 0) -> d
         if row.get("side", "front") == "front":
             chosen.setdefault(row["group"], row)
 
+    backs: dict[str, dict[str, Any]] = {}
+    for row in sorted(rows, key=lambda r: str(r["id"])):
+        if row.get("side") == "back":
+            backs.setdefault(row["group"], row)
+
     truth: list[float] = []
     preds: dict[str, dict[str, list[float]]] = {axis: {p: [] for p in PROVIDERS} for axis in AXES}
     skipped: Counter[str] = Counter()
+    cards: list[tuple[Any, Any, float]] = []
     for row in chosen.values():
         bgr = cv2.imread(str(images_root / row["file"]))
         if bgr is None:
@@ -131,6 +204,9 @@ def evaluate(manifest: dict[str, Any], images_root: Path, *, seed: int = 0) -> d
         for axis in AXES:
             for provider in PROVIDERS:
                 preds[axis][provider].append(row_preds[axis][provider])
+        back_row = backs.get(row["group"])
+        back_bgr = cv2.imread(str(images_root / back_row["file"])) if back_row is not None else None
+        cards.append((bgr, back_bgr, float(row["label"]["grade"])))
 
     if len(truth) < mf.MIN_EVAL_SPECIMENS:
         report = not_measured_report(
@@ -160,6 +236,7 @@ def evaluate(manifest: dict[str, Any], images_root: Path, *, seed: int = 0) -> d
     }
     worst = [min(preds[axis]["classical"][i] for axis in AXES) for i in range(len(truth))]
     report["overall"] = {"classical": _metrics(worst, truth, seed)}
+    report["pipeline"] = _pipeline_report(cards, clock)
     return report
 
 

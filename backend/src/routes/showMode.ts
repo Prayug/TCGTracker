@@ -161,7 +161,11 @@ const acceptInputSchema = z.object({
       z.object({ binderId: z.number().int().positive(), slotId: z.number().int().positive() })
     )
     .optional(),
-  acquiredAt: z.string().max(40).nullish(),
+  acquiredAt: z
+    .string()
+    .max(40)
+    .refine((value) => Number.isFinite(Date.parse(value)), 'must be an ISO date or date-time')
+    .nullish(),
   acceptOverBudget: z.boolean().optional(),
 });
 

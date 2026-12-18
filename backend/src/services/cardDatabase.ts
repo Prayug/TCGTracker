@@ -81,6 +81,20 @@ export function defaultVariantKey(variantKeys: readonly string[]): string | null
 }
 
 /**
+ * Does finish `a` come before finish `b` in that fixed order? False when both
+ * name the same finish. A missing key is read as Normal.
+ */
+export function finishComesFirst(
+  a: string | null | undefined,
+  b: string | null | undefined
+): boolean {
+  const first = a && a.trim() !== '' ? a : 'normal';
+  const second = b && b.trim() !== '' ? b : 'normal';
+  if (sameFinish(first, second)) return false;
+  return sameFinish(orderFinishes([first, second])[0].variantKey, first);
+}
+
+/**
  * Market marks for Pokémon catalog cards, by card id: for each card exactly
  * what `GET /api/quotes/card/:id` answers today when no finish is named. Cards
  * the price store does not know are absent.

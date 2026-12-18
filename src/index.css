@@ -37,8 +37,12 @@
 
     --ink-primary: #20272b;
     --ink-secondary: #4e575c;
-    --ink-muted: #6e7579;
+    --ink-muted: #5f666a;
     --ink-faint: #a3a59f;
+    --ink-disabled: #8b8e88;
+    --control-border: rgba(32, 39, 43, 0.55);
+    --surface-selected: #e3ded1;
+    --scrim: rgba(32, 39, 43, 0.55);
 
     --accent: #3559b7;
     --accent-hover: #2a4796;
@@ -71,7 +75,8 @@
     --loss-muted: rgba(192, 76, 54, 0.1);
 
     --chart-grid: rgba(32, 39, 43, 0.07);
-    --chart-tick: #6e7579;
+    --chart-tick: #5f666a;
+    --chart-axis: rgba(32, 39, 43, 0.55);
     --chart-series-1: #3559b7;
     --chart-series-2: #b58a43;
     --chart-series-3: #167f73;
@@ -131,8 +136,12 @@
 
     --ink-primary: #ece9e1;
     --ink-secondary: #a9afa9;
-    --ink-muted: #80878a;
+    --ink-muted: #959c9e;
     --ink-faint: #5b6366;
+    --ink-disabled: #6b7376;
+    --control-border: rgba(236, 233, 225, 0.4);
+    --surface-selected: #2c3640;
+    --scrim: rgba(6, 9, 11, 0.72);
 
     --accent: #8ea8f0;
     --accent-hover: #a9bdf5;
@@ -164,7 +173,8 @@
     --loss-muted: rgba(238, 134, 112, 0.12);
 
     --chart-grid: rgba(236, 233, 225, 0.07);
-    --chart-tick: #878e90;
+    --chart-tick: #959c9e;
+    --chart-axis: rgba(236, 233, 225, 0.42);
     --chart-series-1: #8ea8f0;
     --chart-series-2: #d2ae6d;
     --chart-series-3: #4fbfa9;
@@ -172,8 +182,8 @@
     --chart-series-5: #878e90;
 
     --shadow-color: 0 0 0;
-    --scrollbar-thumb: #343e43;
-    --scrollbar-thumb-hover: #46525a;
+    --scrollbar-thumb: #5e6a70;
+    --scrollbar-thumb-hover: #77848b;
     --selection-bg: rgba(147, 172, 240, 0.25);
     --selection-fg: #ece9e1;
     --focus-ring: #a9bdf5;
@@ -1723,5 +1733,63 @@
   .binder-ring {
     background: linear-gradient(180deg, #f3f4f6, #9aa1ab 45%, #f3f4f6 55%, #6b7280);
     box-shadow: 0 2px 3px rgba(0, 0, 0, 0.45);
+  }
+}
+
+/* ───────────── Design kit: the contact sheet ───────────── */
+@layer components {
+  /* Ink sampled from card art or derived from the print (Artwork.inkStyle); primary ink without one. */
+  .art-ink {
+    color: var(--art-ink-light, var(--ink-primary));
+  }
+
+  [data-theme='dark'] .art-ink {
+    color: var(--art-ink-dark, var(--ink-primary));
+  }
+
+  .art-ink-rule {
+    border-color: var(--art-ink-light, var(--rule-strong));
+  }
+
+  [data-theme='dark'] .art-ink-rule {
+    border-color: var(--art-ink-dark, var(--rule-strong));
+  }
+
+  /* A strip that scrolls sideways keeps a thin, visible scrollbar in both themes. */
+  .kit-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  dialog.kit-dialog {
+    color: var(--ink-primary);
+    overflow: visible;
+  }
+
+  dialog.kit-dialog::backdrop {
+    background: var(--scrim);
+  }
+
+  /*
+   * Touch targets. On a touch screen, and at phone widths, segmented controls
+   * and filter chips are 44px tall and at least 44px wide. With a mouse on a
+   * wider screen they keep their compact desk sizes (28px and 32px).
+   */
+  @media (pointer: coarse), (max-width: 639.98px) {
+    .segmented > button,
+    .segmented > a {
+      min-height: 2.75rem;
+      min-width: 2.75rem;
+      justify-content: center;
+      padding-left: 0.75rem;
+      padding-right: 0.75rem;
+    }
+
+    .filter-chip {
+      min-height: 2.75rem;
+      min-width: 2.75rem;
+      padding-left: 1rem;
+      padding-right: 1rem;
+    }
   }
 }

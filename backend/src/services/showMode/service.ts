@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import type { Database } from 'sqlite3';
 import { parseVaultMutationBatch, show } from '@tcgtracker/shared';
 import type { VaultLot, VaultMutation, VaultOperation } from '@tcgtracker/shared';
@@ -23,7 +23,6 @@ export interface ShowModeDeps {
   wants: WantsPort;
   pockets: PocketsPort;
   now?: () => Date;
-  newId?: () => string;
   newToken?: () => string;
 }
 
@@ -76,6 +75,8 @@ type TradeOut = show.ShowAcceptancePreview['tradeOut'][number];
 
 /** Everything acceptance will do, fixed when the decision is first recorded. */
 interface Plan {
+  transactionId: string;
+  kind: 'bundle' | 'trade';
   lots: show.ShowPlannedLot[];
   ops: VaultOperation[];
   wants: WantSnapshot[];
@@ -124,12 +125,25 @@ function toSession(row: SessionRow): show.ShowSession {
   };
 }
 
+/** The vault's field names in a collector's words, for the one message that quotes its rules. */
+const VAULT_FIELD_WORDS: Record<string, string> = {
+  acquiredAt: 'the purchase date',
+  clientTime: 'the purchase date',
+  soldAt: 'the purchase date',
+  cardName: 'a card name',
+  cardId: 'a card',
+  condition: 'a condition',
+  variant: 'a print variant',
+  quantity: 'a quantity',
+  card: 'a card snapshot',
+  ref: 'a binder pocket',
+};
+
 export const SHOW_SHARE_DEFAULT_MINUTES = 120;
 export const SHOW_SHARE_MAX_MINUTES = 7 * 24 * 60;
 
 export class ShowModeService {
   private readonly now: () => Date;
-  private readonly newId: () => string;
   private readonly newToken: () => string;
 
   constructor(
@@ -137,7 +151,6 @@ export class ShowModeService {
     private readonly deps: ShowModeDeps
   ) {
     this.now = deps.now ?? (() => new Date());
-    this.newId = deps.newId ?? randomUUID;
     this.newToken = deps.newToken ?? (() => randomBytes(32).toString('base64url'));
   }
 
@@ -307,8 +320,7 @@ export class ShowModeService {
   ): Promise<show.ShowOffer> {
     await this.session(userId, sessionId);
     const existing = await this.offerRow(userId, sessionId, offerId);
-    const transaction = await this.transactionForOffer(userId, sessionId, offerId);
-    if (transaction || existing?.status === 'declined') {
+    if ((await this.decided(userId, sessionId, offerId)) || existing?.status === 'declined') {
       throw new ShowError('offer_already_decided', 'This offer was already decided.', 409);
     }
     const stack = await this.stack(userId, sessionId);
@@ -361,7 +373,7 @@ export class ShowModeService {
     reason: string | null
   ): Promise<show.ShowOffer> {
     const row = await this.requireOffer(userId, sessionId, offerId);
-    if (await this.transactionForOffer(userId, sessionId, offerId)) {
+    if (await this.decided(userId, sessionId, offerId)) {
       throw new ShowError('offer_already_decided', 'This offer was already accepted.', 409);
     }
     if (row.status !== 'declined') {
@@ -485,7 +497,7 @@ export class ShowModeService {
     offerId: string,
     input: show.ShowAcceptInput
   ): Promise<show.ShowAcceptancePreview> {
-    return (await this.plan(userId, sessionId, offerId, input, null)).preview;
+    return (await this.plan(userId, sessionId, offerId, input)).preview;
   }
 
   /**
@@ -517,7 +529,6 @@ export class ShowModeService {
     const requestHash = sha256(stable({ sessionId, offerId, input }));
 
     let row = await this.transactionByKey(userId, idempotencyKey);
-    let replayed = row !== undefined;
     if (!row) {
       const taken = await this.transactionForOffer(userId, sessionId, offerId);
       if (taken) {
@@ -529,8 +540,7 @@ export class ShowModeService {
       if (offer.status === 'declined') {
         throw new ShowError('offer_already_decided', 'This offer was declined.', 409);
       }
-      const transactionId = this.newId();
-      const { preview, plan } = await this.plan(userId, sessionId, offerId, input, transactionId);
+      const { preview, plan } = await this.plan(userId, sessionId, offerId, input);
       if (!plan) {
         throw new ShowError(
           'not_ready',
@@ -552,11 +562,11 @@ export class ShowModeService {
             userId,
             sessionId,
             offerId,
-            transactionId,
+            plan.transactionId,
             idempotencyKey,
             requestHash,
-            `show:${transactionId}`,
-            `show:${transactionId}`,
+            `show:${plan.transactionId}`,
+            `show:${plan.transactionId}`,
             offer.cash_cents,
             offer.trade_credit_cents,
             JSON.stringify(plan),
@@ -566,7 +576,6 @@ export class ShowModeService {
       } catch (error) {
         // The same decision arrived twice at once: the other request recorded it.
         if (!isUniqueViolation(error)) throw error;
-        replayed = true;
       }
       row = await this.transactionByKey(userId, idempotencyKey);
       if (!row) {
@@ -584,28 +593,35 @@ export class ShowModeService {
         409
       );
     }
-    return this.settle(userId, row, replayed);
+    return this.settle(userId, row);
   }
 
   /** Send the recorded decision to the vault if it is not there yet, then finish the wishlist. */
-  private async settle(
-    userId: number,
-    row: TransactionRow,
-    replayed: boolean
-  ): Promise<show.ShowTransaction> {
+  private async settle(userId: number, row: TransactionRow): Promise<show.ShowTransaction> {
     const plan = parse<Plan>(row.plan_json, null as never);
     let vaultLots: VaultLot[] = [];
     let entry = await this.deps.ledger.find(userId, row.vault_mutation_id);
+    // The vault already holding the group means this request is a repeat.
+    let replayed = entry !== null;
     if (!entry) {
       const result = await this.sendToVault(userId, {
         mutationId: row.vault_mutation_id,
         deviceId: row.vault_device_id,
         seq: 1,
-        kind: plan.tradeOut.length > 0 ? 'trade' : 'bundle',
+        kind: plan.kind,
         label: plan.label,
         clientTime: plan.acquiredAt,
         ops: plan.ops,
       });
+      if (result.status === 'rejected') {
+        throw new ShowError(
+          result.retryable ? 'busy' : 'vault_conflict',
+          result.message,
+          result.retryable ? 503 : 409,
+          { vaultCode: result.code }
+        );
+      }
+      replayed = result.replayed;
       if (result.status === 'applied') vaultLots = result.lots;
       entry = await this.deps.ledger.find(userId, row.vault_mutation_id);
     }
@@ -744,9 +760,9 @@ export class ShowModeService {
     userId: number,
     sessionId: string,
     offerId: string,
-    input: show.ShowAcceptInput,
-    transactionId: string | null
+    input: show.ShowAcceptInput
   ): Promise<{ preview: show.ShowAcceptancePreview; plan: Plan | null }> {
+    const transactionId = this.transactionIdFor(userId, sessionId, offerId);
     const session = await this.session(userId, sessionId);
     const offer = await this.requireOffer(userId, sessionId, offerId);
     const lines = parse<show.ShowStackRecord[]>(offer.lines_json, []);
@@ -822,7 +838,7 @@ export class ShowModeService {
       }
       allocated.lots.forEach((part, index) => {
         n += 1;
-        const lotId = transactionId ? `show-${transactionId}-${n}` : null;
+        const lotId = `show-${transactionId}-${n}`;
         // A pocket holds one card: the link goes on the first lot of the line.
         const ref = index === 0 ? pocketRef : null;
         preview.lots.push({
@@ -835,7 +851,6 @@ export class ShowModeService {
           referenceUnitCents: line.reference.unitCents,
           pocketRef: ref,
         });
-        if (!lotId) return;
         ops.push({
           type: 'lot.create',
           lot: {
@@ -875,7 +890,6 @@ export class ShowModeService {
           cardName: lot.cardName,
           costUnitCents: lot.cost.state === 'known' ? lot.cost.unitCents : null,
         });
-        if (!transactionId) continue;
         show.splitAcrossCopies(line.creditCents, line.quantity).forEach((part, index) => {
           ops.push({
             type: 'lot.sell',
@@ -893,19 +907,70 @@ export class ShowModeService {
       }
     }
 
+    // The vault's own rules decide what it can hold. Checking them here means
+    // a preview never promises, and a decision is never recorded for, a group
+    // the vault would then refuse.
+    const kind: Plan['kind'] = tradeLines.length > 0 ? 'trade' : 'bundle';
+    const label = `Card show: ${session.name}`.slice(0, 200);
+    const checked = parseVaultMutationBatch({
+      mutations: [
+        {
+          mutationId: `show:${transactionId}`,
+          deviceId: `show:${transactionId}`,
+          seq: 1,
+          baseVersion: 0,
+          kind,
+          label,
+          clientTime: acquiredAt,
+          ops,
+        },
+      ],
+    });
+    if (!checked.ok) {
+      const issue = checked.issues[0];
+      const field = issue.path.split('.').pop() ?? '';
+      return stop(
+        'invalid',
+        `The vault cannot hold this purchase as entered: ${VAULT_FIELD_WORDS[field] ?? 'one of its details'} ${issue.message}.`
+      );
+    }
+
     if (budget.overCents > spent.overCents && input.acceptOverBudget !== true) {
       return stop(
         'over-budget',
         'This costs more cash than your budget has left. Confirm going over budget to record it.'
       );
     }
-    const label = `Card show: ${session.name}`.slice(0, 200);
     return {
       preview,
-      plan: transactionId
-        ? { lots: preview.lots, ops, wants, tradeOut: preview.tradeOut, label, acquiredAt }
-        : null,
+      plan: {
+        transactionId,
+        kind,
+        lots: preview.lots,
+        ops,
+        wants,
+        tradeOut: preview.tradeOut,
+        label,
+        acquiredAt,
+      },
     };
+  }
+
+  /**
+   * One offer is one purchase, so its transaction id is derived from the offer
+   * instead of drawn at random. The vault files the group under that id, which
+   * is what stops a second purchase even if this service's own record of the
+   * first were lost.
+   */
+  private transactionIdFor(userId: number, sessionId: string, offerId: string): string {
+    return sha256(`${userId}\u0001${sessionId}\u0001${offerId}`).slice(0, 32);
+  }
+
+  /** True once the offer has a purchase on record, here or in the vault. */
+  private async decided(userId: number, sessionId: string, offerId: string): Promise<boolean> {
+    if (await this.transactionForOffer(userId, sessionId, offerId)) return true;
+    const mutationId = `show:${this.transactionIdFor(userId, sessionId, offerId)}`;
+    return (await this.deps.ledger.find(userId, mutationId)) !== null;
   }
 
   private async sendToVault(userId: number, mutation: Omit<VaultMutation, 'baseVersion'>) {

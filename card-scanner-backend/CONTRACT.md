@@ -163,6 +163,13 @@ Liveness only. Never loads a model, never touches the network.
   `mode` is `active` (changes scores), `shadow` (runs, logged in the response
   under `models`, does not change scores) or `off`.
   `ready` is true only for providers allowed to change a score.
+- Provider ids today: `classical-cv` (capture, centering, corners, edges),
+  `classical-surface` (experimental, shadow by default, so the surface axis is
+  withheld), `onnx-corners`, `onnx-edges`, `onnx-surface` (experimental,
+  shadow), `onnx-segmentation` (off, unused) and `ollama-llm` (off). A provider
+  may also carry `covers` (what it measures), `loaded` (the model file opened)
+  and `training` (where its training data came from). Treat unknown ids and
+  extra fields as informational.
 - Phone capture pairing is owned by the Node API and is not reported here.
 
 ## POST /api/capture-quality

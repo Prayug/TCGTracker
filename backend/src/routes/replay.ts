@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { journal } from '@tcgtracker/shared';
+import { authenticate } from '../middleware/auth';
 import { logger } from '../utils/logger';
 import {
   FreezeInputError,
@@ -28,8 +29,8 @@ import {
  *   GET  /api/replay/outcome                 what happened after that day (needs reveal=1)
  *
  * A frozen record holds market data and the app's own output, never anything
- * about an account, so freezing and reading need no sign-in. Its id is the hash
- * of its bytes.
+ * about an account, and its id is the hash of its bytes, so reading one needs
+ * no sign-in. Freezing writes a row and does need one.
  */
 
 const MAX_ID_LENGTH = 200;
@@ -74,7 +75,7 @@ export function createReplayRouter(clock: ReplayClock = systemClock): Router {
     res.status(500).json({ error: `${what} failed` });
   };
 
-  router.post('/freeze', async (req: Request, res: Response) => {
+  router.post('/freeze', authenticate, async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const parsed = parsePrint(body);
     if (!parsed.ok) {

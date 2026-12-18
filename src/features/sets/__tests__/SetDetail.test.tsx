@@ -1,0 +1,363 @@
+import React from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SetDetail } from '../components/SetDetail';
+import { GameProvider, useGame } from '../../../contexts/GameContext';
+import { setTrackerService, type SetTrackerCard } from '../../../services/setTrackerService';
+import { onePieceApi } from '../../../services/onepieceApi';
+import { vaultService } from '../../../services/vaultService';
+import type { OnePieceCard } from '../../../types/onepiece';
+import type { PokemonSet, VaultCard } from '../../../types/pokemon';
+
+// Art, charts and dialogs have their own tests; here they only need to say which card they show.
+vi.mock('../../../components/collectible/HolographicCard', () => ({
+  HolographicCard: ({ label }: { label?: string }) => <div data-testid="held-card">{label}</div>,
+}));
+vi.mock('../../../components/exchange/CardArt', () => ({
+  CardArt: ({ card }: { card: { name: string } }) => <span>{card.name}</span>,
+}));
+vi.mock('../../../components/exchange/StepPriceChart', () => ({
+  StepPriceChart: ({ title }: { title: string }) => <div data-testid="chart">{title}</div>,
+}));
+vi.mock('../../vault/components/AddToVaultModal', () => ({ AddToVaultModal: () => null }));
+vi.mock('../../../components/common/Toast', () => ({
+  useToast: () => ({ showToast: vi.fn() }),
+}));
+vi.mock('../../../hooks/useAuth', () => ({
+  useAuth: () => ({ user: null, openAuthModal: vi.fn() }),
+}));
+
+const SET: PokemonSet = {
+  id: 'tst',
+  name: 'Test Harbor',
+  series: 'Fixtures',
+  printedTotal: 4,
+  total: 4,
+  releaseDate: '2026/01/01',
+  images: { symbol: '', logo: '' },
+} as unknown as PokemonSet;
+
+const finish = (
+  cardId: string,
+  role: 'primary' | 'reverse',
+  key: string,
+  price: number | null
+): NonNullable<SetTrackerCard['finishes']>[number] => ({
+  slotId: `${cardId}::${role}`,
+  role,
+  finish: key.toLowerCase(),
+  catalogKey: key,
+  label: role === 'reverse' ? 'Reverse holo' : null,
+  price,
+  priceDate: price == null ? null : '2026-12-18',
+  priceSource: price == null ? null : 'market_sync',
+});
+
+const pokemonCard = (
+  n: number,
+  name: string,
+  rarity: string,
+  finishes: NonNullable<SetTrackerCard['finishes']>
+): SetTrackerCard => ({
+  id: `tst-${n}`,
+  name,
+  number: String(n),
+  rarity,
+  images: { small: '', large: '' },
+  set: { id: SET.id, name: SET.name, releaseDate: SET.releaseDate, total: 4 },
+  marketPrice: finishes[0].price ?? 0,
+  finishes,
+});
+
+/** Two commons with reverse holos (one reverse unpriced), one ultra, one card with no price at all. */
+const pokemonCards = (): SetTrackerCard[] => [
+  pokemonCard(1, 'Gull', 'Common', [
+    finish('tst-1', 'primary', 'normal', 0.1),
+    finish('tst-1', 'reverse', 'reverseHolofoil', 0.25),
+  ]),
+  pokemonCard(2, 'Buoy', 'Common', [
+    finish('tst-2', 'primary', 'normal', 0.2),
+    finish('tst-2', 'reverse', 'reverseHolofoil', null),
+  ]),
+  pokemonCard(3, 'Captain', 'Rare Ultra', [finish('tst-3', 'primary', 'holofoil', 40)]),
+  pokemonCard(4, 'Fogbank', 'Rare Holo', [finish('tst-4', 'primary', 'holofoil', null)]),
+];
+
+const onePieceCard = (id: string, number: string, name: string, price: number): OnePieceCard =>
+  ({
+    id,
+    name,
+    number,
+    cardImageId: id.includes('_p1') ? `${number}_p1` : number,
+    rarity: 'SR',
+    marketPrice: price,
+    images: { small: '', large: '' },
+    set: { id: 'OP-99', name: 'Fixture Seas', releaseDate: '', total: 2 },
+  }) as unknown as OnePieceCard;
+
+const onePieceCards = (): OnePieceCard[] => [
+  onePieceCard('OP-99::OP99-001::Deckhand', 'OP99-001', 'Deckhand', 1.5),
+  onePieceCard('OP-99::OP99-002::Navigator', 'OP99-002', 'Navigator', 2),
+  onePieceCard('OP-99::OP99-002_p1::Navigator (Parallel)', 'OP99-002', 'Navigator (Parallel)', 30),
+];
+
+const emptyHistory = () => ({
+  range: '90d' as const,
+  requiredCount: 0,
+  value: {
+    points: [],
+    basketCount: 0,
+    stableCount: 0,
+    observedCount: 0,
+    excludedNoHistory: 0,
+    excludedLateStart: 0,
+    slotCoveragePct: 0,
+    valueCoveragePct: null,
+    meetsCoverageRule: false,
+    startDate: null,
+  },
+  completion: null,
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function GameButtons() {
+  const { setGame } = useGame();
+  return (
+    <>
+      <button type="button" onClick={() => setGame('onepiece')}>
+        to one piece
+      </button>
+      <button type="button" onClick={() => setGame('pokemon')}>
+        to pokemon
+      </button>
+    </>
+  );
+}
+
+function Where() {
+  const location = useLocation();
+  return <output data-testid="where">{location.pathname + location.search}</output>;
+}
+
+function renderPage(path: string, game: 'pokemon' | 'onepiece' = 'pokemon') {
+  localStorage.setItem('tcgtracker_game', game);
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <GameProvider>
+        <GameButtons />
+        <Where />
+        <Routes>
+          <Route path="/sets/:setId" element={<Page />} />
+        </Routes>
+      </GameProvider>
+    </MemoryRouter>
+  );
+}
+
+function Page() {
+  const setId = useLocation().pathname.split('/').pop() as string;
+  return <SetDetail setId={decodeURIComponent(setId)} onBack={() => {}} />;
+}
+
+const reconcile = () => screen.getByTestId('scope-reconcile').textContent ?? '';
+const scopeLine = () => screen.getByTestId('scope-line').textContent ?? '';
+
+let vault: VaultCard[] = [];
+
+beforeEach(() => {
+  localStorage.clear();
+  vault = [];
+  vi.spyOn(vaultService, 'getVaultCards').mockImplementation(() => vault);
+  vi.spyOn(setTrackerService, 'getScopeHistory').mockResolvedValue(emptyHistory());
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('set page: one scope on every panel', () => {
+  beforeEach(() => {
+    vi.spyOn(setTrackerService, 'getSetCards').mockResolvedValue({
+      set: SET,
+      cards: pokemonCards(),
+    });
+  });
+
+  it('opens on the numbered checklist; with nothing owned the cost to complete is the value', async () => {
+    renderPage('/sets/tst');
+    await screen.findByTestId('scope-reconcile');
+
+    expect(scopeLine()).toContain('4 slots: 4 numbered cards');
+    // 0.10 + 0.20 + 40.00; the unpriced card is counted and left out of every sum.
+    expect(reconcile()).toContain('your part $0.00 + cost to complete $40.30 = set value $40.30.');
+    expect(reconcile()).toContain('1 of 4 slots has no price and is in none of these sums.');
+
+    const figures = screen.getByRole('region', { name: 'Numbered checklist summary' });
+    expect(within(figures).getByText('3 of 4 slots priced', { exact: false })).toBeInTheDocument();
+    expect(within(figures).getByText('at least')).toBeInTheDocument();
+    expect(
+      screen.getByText('Numbered checklist: 4 missing · at least $40.30 to complete · 3 of 4 priced')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Numbered checklist: 0 of 4 owned')).toBeInTheDocument();
+    expect(
+      screen.getByRole('img', { name: 'Numbered checklist: 0 of 4 owned, 0 percent' })
+    ).toBeInTheDocument();
+  });
+
+  it('reads the scope from the URL and carries it to every panel', async () => {
+    renderPage('/sets/tst?scope=master');
+    await screen.findByTestId('scope-reconcile');
+
+    expect(scopeLine()).toContain('6 slots: 4 numbered cards + 2 reverse holos');
+    // The priced reverse holo joins both sides of the sum; the unpriced one joins neither.
+    expect(reconcile()).toContain('your part $0.00 + cost to complete $40.55 = set value $40.55.');
+    expect(reconcile()).toContain('2 of 6 slots have no price and are in none of these sums.');
+    expect(
+      screen.getByText('Master set: 6 missing · at least $40.55 to complete · 4 of 6 priced')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Master set: 0 of 6 owned')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Master set/ })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+    await waitFor(() =>
+      expect(setTrackerService.getScopeHistory).toHaveBeenLastCalledWith(
+        'tst',
+        '90d',
+        expect.objectContaining({ kind: 'master' }),
+        null,
+        'pokemon'
+      )
+    );
+  });
+
+  it('the scope control writes the URL, and the figures follow it', async () => {
+    renderPage('/sets/tst');
+    await screen.findByTestId('scope-reconcile');
+
+    fireEvent.click(screen.getByRole('radio', { name: /Master set/ }));
+    expect(screen.getByTestId('where').textContent).toBe('/sets/tst?scope=master');
+    expect(reconcile()).toContain('set value $40.55');
+
+    fireEvent.click(screen.getByRole('radio', { name: /Custom/ }));
+    expect(screen.getByTestId('where').textContent).toContain('scope=custom');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Numbered cards/ }));
+    // Reverse holos only: one priced (0.25), one not.
+    expect(scopeLine()).toContain('2 slots: 2 reverse holos');
+    expect(reconcile()).toContain('cost to complete $0.25 = set value $0.25');
+
+    fireEvent.click(screen.getByRole('radio', { name: /Numbered checklist/ }));
+    expect(screen.getByTestId('where').textContent).toBe('/sets/tst');
+    expect(reconcile()).toContain('set value $40.30');
+  });
+
+  it('a reverse-only owner fills one pocket under each scope, never two', async () => {
+    vault = [
+      {
+        card: { ...pokemonCards()[0], preferredVariant: 'reverseHolofoil' },
+        quantity: 1,
+      } as unknown as VaultCard,
+    ];
+    renderPage('/sets/tst');
+    await screen.findByTestId('scope-reconcile');
+    expect(screen.getByText('Numbered checklist: 1 of 4 owned')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: /Master set/ }));
+    expect(screen.getByText('Master set: 1 of 6 owned')).toBeInTheDocument();
+    // The reverse copy is the owned part; the standard print is still to buy.
+    expect(reconcile()).toContain('your part $0.25 + cost to complete $40.30 = set value $40.55.');
+  });
+});
+
+describe('set page: a scope with no price at all', () => {
+  it('says there is nothing to add up instead of printing three zeros', async () => {
+    vi.spyOn(setTrackerService, 'getSetCards').mockResolvedValue({
+      set: SET,
+      cards: [pokemonCards()[3]],
+    });
+    renderPage('/sets/tst');
+    await screen.findByTestId('scope-reconcile');
+
+    expect(reconcile()).not.toContain('$0.00');
+    expect(reconcile()).toContain('The 1 slot has no price yet');
+    const figures = screen.getByRole('region', { name: 'Numbered checklist summary' });
+    expect(within(figures).getByText('Unknown')).toBeInTheDocument();
+  });
+});
+
+describe('set page: switching game or set while a request is out', () => {
+  it('drops a Pokémon response that lands after the switch to One Piece', async () => {
+    const slowPokemon = deferred<{ set: PokemonSet; cards: SetTrackerCard[] }>();
+    vi.spyOn(setTrackerService, 'getSetCards').mockReturnValue(slowPokemon.promise);
+    const onePiece = deferred<OnePieceCard[]>();
+    vi.spyOn(onePieceApi, 'getSetCards').mockReturnValue(onePiece.promise);
+
+    renderPage('/sets/tst');
+    fireEvent.click(screen.getByRole('button', { name: 'to one piece' }));
+    await act(async () => {
+      onePiece.resolve([]);
+    });
+    await act(async () => {
+      slowPokemon.resolve({ set: SET, cards: pokemonCards() });
+    });
+
+    expect(screen.queryByText(/Gull/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Captain/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Test Harbor/)).not.toBeInTheDocument();
+  });
+
+  it('never shows the old game’s cards while the new game’s set is loading', async () => {
+    vi.spyOn(setTrackerService, 'getSetCards').mockResolvedValue({
+      set: SET,
+      cards: pokemonCards(),
+    });
+    const onePiece = deferred<OnePieceCard[]>();
+    vi.spyOn(onePieceApi, 'getSetCards').mockReturnValue(onePiece.promise);
+
+    renderPage('/sets/tst');
+    await screen.findByTestId('scope-reconcile');
+    expect(screen.getAllByText(/Gull/).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'to one piece' }));
+    // The One Piece request is still out: Pokémon cards must not be read as One Piece prints.
+    expect(screen.queryByText(/Gull/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('scope-reconcile')).not.toBeInTheDocument();
+
+    await act(async () => {
+      onePiece.resolve(onePieceCards());
+    });
+    expect(scopeLine()).toContain('2 slots: 2 numbered cards');
+    expect(reconcile()).toContain('cost to complete $3.50 = set value $3.50');
+    expect(screen.queryByText(/Gull/)).not.toBeInTheDocument();
+  });
+
+  it('One Piece: parallels are their own slots in the master set, and the wording says print', async () => {
+    vi.spyOn(onePieceApi, 'getSetCards').mockResolvedValue(onePieceCards());
+    renderPage('/sets/OP-99?scope=master', 'onepiece');
+    await screen.findByTestId('scope-reconcile');
+
+    expect(scopeLine()).toContain('3 slots: 2 numbered cards + 1 parallel');
+    expect(scopeLine()).toContain('Each copy fills only the slot of its own print.');
+    expect(reconcile()).toContain('your part $0.00 + cost to complete $33.50 = set value $33.50.');
+    expect(reconcile()).toContain('All 3 slots are priced.');
+    await waitFor(() =>
+      expect(setTrackerService.getScopeHistory).toHaveBeenLastCalledWith(
+        'OP-99',
+        '90d',
+        expect.objectContaining({ kind: 'master' }),
+        null,
+        'onepiece'
+      )
+    );
+  });
+});

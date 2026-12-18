@@ -21,7 +21,9 @@ export function runningCodeVersion(env: NodeJS.ProcessEnv = process.env): string
 }
 
 export const MAX_SAID_BYTES = 16_384;
-const PERSONAL_KEY = /user|email|account|owner|cost|paid|budget|quantity|owned|collection|vault/i;
+/** Key names that mark personal data. Fee and cost assumptions about the market are not personal. */
+const PERSONAL_KEY =
+  /user|email|account|owner|cost_?basis|paid|budget|quantity|owned|collection|vault/i;
 
 export class FreezeInputError extends Error {}
 

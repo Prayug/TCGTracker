@@ -16,6 +16,10 @@ const STALE_AFTER_DAYS = 14;
 /** Same gap rule as the 14-day spike: a jump across a longer silence is a re-quote. */
 const MAX_SPIKE_GAP_DAYS = 7;
 
+function money(n: number): string {
+  return `$${n.toFixed(2)}`;
+}
+
 export function buildInvalidationConditions(input: {
   features: BuyThesisFeatures;
   scores: BuyThesisScores;
@@ -32,7 +36,7 @@ export function buildInvalidationConditions(input: {
     if (category === 'strong_buy' || category === 'buy' || category === 'watch') {
       conditions.push({
         id: 'price_above_fair_band',
-        description: `If it runs past about $${upsideBreak}, it's less of a deal — I'd wait for a dip.`,
+        description: `If it runs past about ${money(upsideBreak)}, it's less of a deal — I'd wait for a dip.`,
         metric: 'currentPrice',
         currentValue: price,
         threshold: upsideBreak,
@@ -42,7 +46,7 @@ export function buildInvalidationConditions(input: {
     if (category === 'avoid' || category === 'high_risk' || category === 'hold_fair_value') {
       conditions.push({
         id: 'price_below_fair_band',
-        description: `If it comes down under about $${downsideBreak}, I'd look again.`,
+        description: `If it comes down under about ${money(downsideBreak)}, I'd look again.`,
         metric: 'currentPrice',
         currentValue: price,
         threshold: downsideBreak,
@@ -65,9 +69,15 @@ export function buildInvalidationConditions(input: {
   }
   const p90Move = percentile(moves, 0.9);
   if (p90Move != null && (category === 'strong_buy' || category === 'buy')) {
+    // A price that sits still has no usual jump to compare against: "beyond ~0%"
+    // would be true of any change at all, so say that instead.
+    const still = p90Move < 0.05;
+    const neverMoved = moves.every((m) => m === 0);
     conditions.push({
       id: 'volatility_break',
-      description: `A single jump beyond ~${p90Move.toFixed(0)}% between quotes would make me treat this as a chase.`,
+      description: still
+        ? `It ${neverMoved ? "hasn't" : 'has barely'} moved between quotes so far, so any sudden jump would make me look again.`
+        : `A single jump beyond ~${p90Move.toFixed(p90Move < 1 ? 1 : 0)}% between quotes would make me treat this as a chase.`,
       metric: 'absDayMovePct',
       currentValue: f.maxSpike14d,
       threshold: round2(p90Move),
@@ -80,7 +90,7 @@ export function buildInvalidationConditions(input: {
     if (category === 'strong_buy' || category === 'buy' || category === 'watch') {
       conditions.push({
         id: 'lose_ma30',
-        description: `If it slips under about $${ma30.toFixed(2)} (recent month average), I'd stop adding.`,
+        description: `If it slips under about ${money(ma30)} (its average over the last 30 days), I'd stop adding.`,
         metric: 'priceVsMa30',
         currentValue: price,
         threshold: round2(ma30),
@@ -89,7 +99,7 @@ export function buildInvalidationConditions(input: {
     } else if (category === 'avoid' || category === 'high_risk') {
       conditions.push({
         id: 'reclaim_ma30',
-        description: `If it climbs back over about $${ma30.toFixed(2)}, the chart starts looking healthier.`,
+        description: `If it climbs back over about ${money(ma30)} (its average over the last 30 days), the chart starts looking healthier.`,
         metric: 'priceVsMa30',
         currentValue: price,
         threshold: round2(ma30),
@@ -114,12 +124,22 @@ export function buildInvalidationConditions(input: {
     const p10 = percentile(prices, 0.1);
     const p90 = percentile(prices, 0.9);
     if (p10 != null && p90 != null && price != null) {
+      // The band has collapsed when both ends are the same price to the cent:
+      // the history is one price repeated, not a range, and is described as such.
+      const collapsed = Math.round(p10 * 100) === Math.round(p90 * 100);
+      const lowest = Math.min(...prices);
+      const highest = Math.max(...prices);
+      const description = !collapsed
+        ? `Leaving its usual ${money(p10)}–${money(p90)} neighborhood would change this advice.`
+        : Math.round(lowest * 100) === Math.round(highest * 100)
+          ? `All ${prices.length} prices on record are ${money(p10)}, so any move away from that would change this advice.`
+          : `Nearly every price on record is ${money(p10)} (the rest run from ${money(lowest)} to ${money(highest)}), so a lasting move away from it would change this advice.`;
       conditions.push({
         id: 'leave_history_band',
-        description: `Leaving its usual $${p10.toFixed(2)}–$${p90.toFixed(2)} neighborhood would change this advice.`,
+        description,
         metric: 'currentPrice',
         currentValue: price,
-        threshold: price < (p10 + p90) / 2 ? p10 : p90,
+        threshold: collapsed ? round2(p10) : price < (p10 + p90) / 2 ? p10 : p90,
         direction: 'outside',
       });
     }
