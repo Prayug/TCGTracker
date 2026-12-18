@@ -10,11 +10,26 @@ import sqlite3 from 'sqlite3';
 
 let mockDb: sqlite3.Database;
 const searchEbayListings = jest.fn();
+/** Runs once, inside the next getDeals, right after it has read the snapshot. */
+const mockAfterSnapshotRead: { hook: (() => Promise<void>) | null } = { hook: null };
 
 jest.mock('../../db/database', () => ({ getDb: () => mockDb }));
 jest.mock('../canonicalPriceService', () => ({
   getLatestCanonicalPrice: jest.fn(async () => null),
 }));
+jest.mock('../deals/snapshotStore', () => {
+  const actual = jest.requireActual('../deals/snapshotStore');
+  return {
+    ...actual,
+    loadFeedSnapshot: async (key: string) => {
+      const snapshot = await actual.loadFeedSnapshot(key);
+      const hook = mockAfterSnapshotRead.hook;
+      mockAfterSnapshotRead.hook = null;
+      if (hook) await hook();
+      return snapshot;
+    },
+  };
+});
 jest.mock('../ebayBrowseClient', () => ({
   CCG_INDIVIDUAL_CARDS_CATEGORY: '183454',
   EBAY_BROWSE_MAX_OFFSET: 10_000,
@@ -593,5 +608,40 @@ describe('deal feed over time', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('feed state while a crawl finishes', () => {
+  it('never reports a finished crawl beside a snapshot read before it finished', async () => {
+    await startOver({ forgetSnapshot: true });
+    searchEbayListings.mockReset();
+    let releaseCrawl!: () => void;
+    const held = new Promise<void>((resolve) => {
+      releaseCrawl = resolve;
+    });
+    searchEbayListings.mockImplementation(
+      async (options: { priceMin?: number; offset: number }) => {
+        await held;
+        return options.priceMin === 10 && options.offset === 0
+          ? { listings: marketplace(), total: 13 }
+          : { listings: [], total: 0 };
+      }
+    );
+    // The first crawl finishes after this request has read the snapshot (there is
+    // none yet) and before the request has finished.
+    mockAfterSnapshotRead.hook = async () => {
+      releaseCrawl();
+      await pollUntilIdle({ game: 'onepiece' });
+    };
+    const during = await getDeals({ game: 'onepiece' });
+    expect(mockAfterSnapshotRead.hook).toBeNull();
+    // Still scanning (the reader asks again) or done with its snapshot; never "stale".
+    expect(during.meta.state).not.toBe('stale_crawl');
+    if (!during.meta.scanning) expect(during.meta.snapshot).not.toBeNull();
+
+    const settled = await pollUntilIdle({ game: 'onepiece' });
+    expect(settled.meta.state).toBe('fresh');
+    expect(settled.meta.snapshot).not.toBeNull();
+    await __settleDealCrawlsForTests();
   });
 });

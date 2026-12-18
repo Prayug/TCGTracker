@@ -2635,10 +2635,20 @@ async function getDealsUnsafe(query: DealQuery, userId?: number): Promise<DealsR
   const retryInMs = cooldown.remainingMs;
   const waitingOnEbay = retryInMs > 5_000 && crawl.running && crawl.listingsScanned === 0;
   const now = Date.now();
+  // The crawl keeps working through this request's awaits. Its flags are read once, before
+  // the snapshot, so the answer describes one moment: a crawl that finishes meanwhile reads
+  // as still scanning (the reader asks again), never as done beside a snapshot read before
+  // it finished, which would call a fresh feed stale.
+  const flags = {
+    running: crawl.running,
+    done: crawl.done,
+    error: crawl.error,
+    updatedAt: crawl.updatedAt,
+  };
 
   const snapshot = await loadFeedSnapshot<DealCardPayload>(key);
   // After a restart the running counts are gone; the last finished crawl's still describe the feed.
-  if (snapshot && crawl.done) restoreTally(key, snapshot.tally);
+  if (snapshot && flags.done) restoreTally(key, snapshot.tally);
   const snapshotAgeMs = snapshot ? Math.max(0, now - snapshot.completedAt) : null;
 
   const pooled = dealsFromPool(query.game, query.cardId).map((e) => e.deal);
@@ -2648,7 +2658,7 @@ async function getDealsUnsafe(query: DealQuery, userId?: number): Promise<DealsR
     snapshot != null &&
     snapshotAgeMs != null &&
     snapshotAgeMs <= SNAPSHOT_SERVE_MAX_AGE_MS &&
-    (!crawl.done || pooled.length === 0);
+    (!flags.done || pooled.length === 0);
   const pooledIds = new Set(pooled.map((deal) => deal.listingId));
   const carried: DealCardPayload[] = serveSnapshot
     ? snapshot.entries
@@ -2713,10 +2723,10 @@ async function getDealsUnsafe(query: DealQuery, userId?: number): Promise<DealsR
   const deals = decorate(sortDeals(uniqueDeals, sort));
   const review = decorate(sortDeals(uniqueReview, sort));
   const strategy = query.cardId
-    ? crawl.done
+    ? flags.done
       ? `card_watch:${query.cardId}`
       : `card_watch:${query.cardId}:running`
-    : crawl.done
+    : flags.done
       ? 'full_marketplace_crawl'
       : 'full_marketplace_crawl:running';
 
@@ -2724,11 +2734,11 @@ async function getDealsUnsafe(query: DealQuery, userId?: number): Promise<DealsR
   const servedDeals = [...deals, ...review].filter((d) => d.fromSnapshot).length;
   const { state, detail } = deriveFeedState({
     configured: true,
-    scanning: crawl.running,
-    crawlDone: crawl.done,
-    error: crawl.error,
+    scanning: flags.running,
+    crawlDone: flags.done,
+    error: flags.error,
     cooldownMs: retryInMs,
-    updatedAt: crawl.updatedAt,
+    updatedAt: flags.updatedAt,
     lastSuccessAt: snapshot?.completedAt ?? null,
     hasEarlierResults: serveSnapshot || crawl.mode === 'quick',
     stopped: run?.stopped ?? null,
@@ -2756,15 +2766,15 @@ async function getDealsUnsafe(query: DealQuery, userId?: number): Promise<DealsR
     summary: summarize(deals),
     meta: {
       ebayConfigured: true,
-      cached: !crawl.running && crawl.done,
-      fetchedAt: new Date(crawl.updatedAt).toISOString(),
+      cached: !flags.running && flags.done,
+      fetchedAt: new Date(flags.updatedAt).toISOString(),
       cacheExpiresAt: null,
-      error: waitingOnEbay ? 'rate_limited' : crawl.error,
+      error: waitingOnEbay ? 'rate_limited' : flags.error,
       candidateStrategy: strategy,
       listingsScanned: reportedScanned(crawl),
       listingsFetched: reportedFetched(crawl),
       ebayTotal: crawl.ebayTotal,
-      scanning: crawl.running,
+      scanning: flags.running,
       retryInMs: retryInMs > 5_000 ? retryInMs : undefined,
       ...scanProgressFromState(crawl),
       state,
