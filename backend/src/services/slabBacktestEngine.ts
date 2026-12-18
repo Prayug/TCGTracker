@@ -1,5 +1,5 @@
-import { getDb } from '../db/database';
 import { logger } from '../utils/logger';
+import { getDb } from '../db/database';
 import {
   PricePoint,
   computeMovingAverages,
@@ -9,7 +9,6 @@ import {
   getLatestPrice,
   computeMarketBenchmark,
 } from './marketAnalyzer';
-import { computeValidationMetrics } from './validationMetrics';
 import {
   computeTrendScore,
   computeRecoveryScore,
@@ -18,86 +17,126 @@ import {
   computeExpectedReturns,
   hasMeaningfulPriceMovement,
   determineCategory,
-  dedupePriceHistoryByDate,
-  PredictionCategory,
+  dedupeSourcedPriceHistory,
+  calendarSpanDays,
   ScoringScores,
   computeLiquidityScore,
   computeDataQualityScore,
 } from './predictionEngine';
 import {
+  CALIBRATION_HORIZONS,
   CalibrationModel,
-  getCalibrationModels,
+  buildCalibrationModel,
+  calibrationForBacktest,
   strongBuyThresholdForHorizon,
 } from './returnCalibration';
 import {
   BacktestCardResult,
   BacktestResult,
-  CategoryPerformance,
+  BacktestRunOptions,
+  BacktestSampleInfo,
+  DEFAULT_BACKTEST_SEED,
+  PRESENT_DAY_METADATA_NOTE,
+  assertSupportedWindow,
   expectedReturnForWindow,
+  parseEvaluationJson,
+  saveBacktestRun,
+  scoreCard,
+  summarizeBacktest,
 } from './backtestEngine';
 import {
   SLAB_MIN_DATA_POINTS,
+  SLAB_MIN_SPAN_DAYS,
   SLAB_QUALITY_FILTER,
   fetchPsa10HistoryUpTo,
-  fetchSlabUniverse,
+  fetchSlabCandidateIdsAsOf,
+  fetchSlabUniverseAsOf,
 } from './slabPredictionEngine';
+import {
+  DEFAULT_LABEL_POLICY,
+  ForecastLabel,
+  addDays,
+  fetchSlabLabelObservations,
+  labelWindow,
+  lastCompleteDay,
+  resolveLabel,
+  slabBasis,
+  toIsoDate,
+} from '../research/labels';
+import { seededSample } from '../research/timeTravel/seeded';
 
-function addDays(isoDate: string, days: number): string {
-  const d = new Date(isoDate + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().split('T')[0];
+export interface SlabBacktestOptions extends BacktestRunOptions {
+  /** Draw a seeded sample of this many slabs instead of the whole universe. */
+  sampleSize?: number;
 }
 
-async function fetchFutureSlabPrice(
-  cardId: string,
-  startDate: string,
-  daysAhead: number
-): Promise<number | null> {
-  const target = addDays(startDate, daysAhead);
-  const slack = addDays(target, 14);
-  const db = getDb();
-  const row: { price: number } | undefined = await new Promise((resolve, reject) => {
-    db.get(
-      `SELECT price FROM graded_price_history
-       WHERE cardId = ?
-         AND LOWER(grader) = 'psa'
-         AND grade = '10'
-         AND price > 0
-         AND date >= ?
-         AND date <= ?
-       ORDER BY date ASC
-       LIMIT 1`,
-      [cardId, target, slack],
-      (err, r) => (err ? reject(err) : resolve(r as any))
-    );
-  });
-  return row?.price ?? null;
-}
+export const PRESENT_DAY_SLAB_MATCH_NOTE =
+  'PSA 10 match verification is read from the current graded_prices row';
 
+/**
+ * PSA 10 backtest at `backtestDate`.
+ *
+ * Everything the forecast sees is as of the cutoff: the universe, one finish's
+ * history, feature clocks and calibration. With no models supplied the slab
+ * calibration partition is rebuilt from labels known at the cutoff; a horizon
+ * with too few slab outcomes borrows the raw-card curve as of the same date
+ * and reports it. Outcomes use the same label policy as the raw backtest.
+ */
 export async function runSlabBacktest(
   backtestDate: string,
   windowDays: number = 90,
   cardIds?: string[],
-  calibrationModels?: Record<number, CalibrationModel | null>
+  calibrationModels?: Record<number, CalibrationModel | null>,
+  options: SlabBacktestOptions = {}
 ): Promise<BacktestResult> {
-  const models = calibrationModels ?? (await getCalibrationModels());
-  const universe = await fetchSlabUniverse(SLAB_QUALITY_FILTER);
-  const cards =
-    cardIds && cardIds.length > 0 ? universe.filter((c) => cardIds.includes(c.cardId)) : universe;
+  assertSupportedWindow(windowDays);
+  const cutoff = toIsoDate(backtestDate);
+  const now = toIsoDate(options.now ?? lastCompleteDay());
+  const policy = options.labelPolicy ?? DEFAULT_LABEL_POLICY;
+  const window = labelWindow(cutoff, windowDays, policy);
+
+  const calibration = await calibrationForBacktest(calibrationModels ?? {}, cutoff, 'psa10');
+  const models = calibration.models ?? {};
+  const crossAssetFallbackHorizons: number[] = [];
+  for (const horizon of CALIBRATION_HORIZONS) {
+    if (models[horizon]) continue;
+    const rawAsOf = await buildCalibrationModel(horizon, cutoff, { asset: 'raw' });
+    if (rawAsOf) {
+      models[horizon] = rawAsOf;
+      crossAssetFallbackHorizons.push(horizon);
+    }
+  }
+
+  let requestedIds = cardIds && cardIds.length > 0 ? cardIds : undefined;
+  let sample: BacktestSampleInfo = { seed: null, requested: null, candidates: null, drawn: 0 };
+  if (!requestedIds && options.sampleSize && options.sampleSize > 0) {
+    // Draw from slabs that already traded by the cutoff, then load only those.
+    const seed = options.seed ?? DEFAULT_BACKTEST_SEED;
+    const candidates = await fetchSlabCandidateIdsAsOf(cutoff);
+    requestedIds = seededSample(candidates, options.sampleSize, seed);
+    sample = {
+      seed,
+      requested: options.sampleSize,
+      candidates: candidates.length,
+      drawn: requestedIds.length,
+    };
+  }
+  const universe =
+    requestedIds && requestedIds.length === 0
+      ? []
+      : await fetchSlabUniverseAsOf(cutoff, requestedIds ? { cardIds: requestedIds } : {});
+  if (sample.seed === null) sample = { ...sample, drawn: universe.length };
 
   const cardResults: BacktestCardResult[] = [];
-  let totalDirectionalCorrect = 0;
-  let totalDirectionalTests = 0;
-  let totalMape = 0;
-  let totalMapeCount = 0;
-  const returns: number[] = [];
+  const labels: ForecastLabel[] = [];
   const allHistories: PricePoint[][] = [];
 
-  for (const card of cards) {
+  for (const card of universe) {
     try {
-      const rawHistory = await fetchPsa10HistoryUpTo(card.cardId, backtestDate);
-      const priceHistory = dedupePriceHistoryByDate(rawHistory);
+      const slabHistory = await fetchPsa10HistoryUpTo(card.cardId, cutoff);
+      const priceHistory = dedupeSourcedPriceHistory(slabHistory);
       if (priceHistory.length < SLAB_MIN_DATA_POINTS) continue;
+      if (calendarSpanDays(priceHistory) < SLAB_MIN_SPAN_DAYS) continue;
 
       const currentPrice = getLatestPrice(priceHistory);
       if (!currentPrice || currentPrice <= 0) continue;
@@ -112,7 +151,13 @@ export async function runSlabBacktest(
       const priceChanges = computePriceChanges(priceHistory);
       const volatility = computeVolatility(priceHistory);
       const recoveryMetrics = computeRecoveryMetrics(priceHistory);
-      const liquidityScore = computeLiquidityScore(priceHistory, currentPrice, volatility);
+      const liquidityScore = computeLiquidityScore(
+        priceHistory,
+        currentPrice,
+        volatility,
+        undefined,
+        cutoff
+      );
       const dataQualityScore = computeDataQualityScore(priceHistory);
       const trendScore = computeTrendScore(priceChanges, movingAverages, currentPrice);
       const recoveryScore = computeRecoveryScore(recoveryMetrics, priceChanges);
@@ -131,24 +176,26 @@ export async function runSlabBacktest(
 
       const expectedReturns = computeExpectedReturns(scores, 0, models);
       const predictedReturn = expectedReturnForWindow(expectedReturns, windowDays);
-      const futurePrice = await fetchFutureSlabPrice(card.cardId, backtestDate, windowDays);
 
-      let actualReturn: number | null = null;
-      let error: number | null = null;
-      let directionCorrect: boolean | null = null;
-
-      if (futurePrice && futurePrice > 0) {
-        actualReturn = (futurePrice - currentPrice) / currentPrice;
-        if (predictedReturn !== 0 && actualReturn !== 0) {
-          directionCorrect = predictedReturn > 0 === actualReturn > 0;
-          if (directionCorrect) totalDirectionalCorrect++;
-          totalDirectionalTests++;
-        }
-        error = Math.abs(predictedReturn - actualReturn);
-        totalMape += error;
-        totalMapeCount++;
-        returns.push(actualReturn);
-      }
+      // Same finish and feed as the entry quote; never another variant's price.
+      const entryPoint = slabHistory[slabHistory.length - 1];
+      const label = resolveLabel({
+        asOf: cutoff,
+        horizonDays: windowDays,
+        entry: {
+          date: toIsoDate(entryPoint.date),
+          price: currentPrice,
+          basis: slabBasis(entryPoint.variantKey, entryPoint.source),
+        },
+        observations: await fetchSlabLabelObservations(
+          card.cardId,
+          addDays(cutoff, 1),
+          window.windowEnd
+        ),
+        now,
+        policy,
+      });
+      labels.push(label);
 
       const category = determineCategory(
         scores,
@@ -158,20 +205,22 @@ export async function runSlabBacktest(
         strongBuyThresholdForHorizon(90, models)
       );
 
-      cardResults.push({
-        cardId: card.cardId,
-        cardName: card.cardName,
-        currentPrice,
-        predictedReturn,
-        actualReturn,
-        error,
-        directionCorrect,
-        category,
-        liquidityScore,
-        dataQualityScore,
-        riskScore,
-        signalScore: expectedReturns.rawSignal,
-      });
+      cardResults.push(
+        scoreCard(
+          {
+            cardId: card.cardId,
+            cardName: card.cardName,
+            currentPrice,
+            predictedReturn,
+            category,
+            liquidityScore,
+            dataQualityScore,
+            riskScore,
+            signalScore: expectedReturns.rawSignal,
+          },
+          label
+        )
+      );
 
       if (priceHistory.length >= windowDays + 1) {
         allHistories.push(priceHistory);
@@ -181,170 +230,30 @@ export async function runSlabBacktest(
     }
   }
 
-  const cardsTested = cardResults.length;
-  const directionalAccuracy =
-    totalDirectionalTests > 0 ? totalDirectionalCorrect / totalDirectionalTests : null;
-  const mape = totalMapeCount > 0 ? totalMape / totalMapeCount : null;
-
-  const top10 = [...cardResults]
-    .filter((r) => r.actualReturn !== null)
-    .sort((a, b) => b.predictedReturn - a.predictedReturn)
-    .slice(0, 10);
-  const top10AvgReturn =
-    top10.length > 0
-      ? top10.reduce((s, r) => s + (r.actualReturn as number), 0) / top10.length
-      : null;
-
-  const withActualReturns = cardResults.filter((r) => r.actualReturn !== null);
-  const marketAvgReturn =
-    withActualReturns.length > 0
-      ? withActualReturns.reduce((s, r) => s + (r.actualReturn as number), 0) /
-        withActualReturns.length
-      : null;
-
-  const benchmark = computeMarketBenchmark(allHistories, windowDays);
-
-  const strongBuyCards = cardResults.filter((r) => r.category === 'strong_buy');
-  const strongBuyFalsePositiveRate =
-    strongBuyCards.length > 0
-      ? strongBuyCards.filter((r) => r.actualReturn !== null && r.actualReturn < 0).length /
-        strongBuyCards.length
-      : null;
-
-  const avoidCards = cardResults.filter((r) => r.category === 'avoid' && r.actualReturn !== null);
-  const avoidAvgReturn =
-    avoidCards.length > 0
-      ? avoidCards.reduce((s, r) => s + (r.actualReturn ?? 0), 0) / avoidCards.length
-      : null;
-
-  const winRate = returns.length > 0 ? returns.filter((r) => r > 0).length / returns.length : null;
-  const gains = returns.filter((r) => r > 0);
-  const losses = returns.filter((r) => r < 0).map((r) => Math.abs(r));
-  const avgGain = gains.length > 0 ? gains.reduce((a, b) => a + b, 0) / gains.length : 0;
-  const avgLoss = losses.length > 0 ? losses.reduce((a, b) => a + b, 0) / losses.length : 0;
-  const profitFactor = avgLoss > 0 ? avgGain / avgLoss : null;
-
-  let sharpeRatio: number | null = null;
-  let maxDrawdown: number | null = null;
-  if (returns.length > 1) {
-    const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
-    const variance = returns.reduce((a, r) => a + (r - mean) ** 2, 0) / returns.length;
-    const stdDev = Math.sqrt(variance);
-    sharpeRatio = stdDev > 0 ? (mean / stdDev) * Math.sqrt(365 / windowDays) : null;
-    let peak = 1;
-    let value = 1;
-    let maxDd = 0;
-    for (const r of returns) {
-      value *= 1 + r;
-      if (value > peak) peak = value;
-      const drawdown = (peak - value) / peak;
-      if (drawdown > maxDd) maxDd = drawdown;
-    }
-    maxDrawdown = maxDd;
+  const presentDayInputs = [PRESENT_DAY_METADATA_NOTE, PRESENT_DAY_SLAB_MATCH_NOTE];
+  if (crossAssetFallbackHorizons.length > 0) {
+    presentDayInputs.push(
+      `raw-card calibration (as of the cutoff) stood in for slab horizons ${crossAssetFallbackHorizons.join(', ')}d`
+    );
   }
 
-  const metrics = computeValidationMetrics(
-    withActualReturns.map((r) => ({
-      predicted: r.predictedReturn,
-      actual: r.actualReturn as number,
-    }))
-  );
-  const baselineAvgReturn = marketAvgReturn;
-  const modelAlpha =
-    top10AvgReturn !== null && baselineAvgReturn !== null
-      ? top10AvgReturn - baselineAvgReturn
-      : null;
-
-  const categories: PredictionCategory[] = [
-    'strong_buy',
-    'watch_dip',
-    'recovery',
-    'momentum',
-    'stagnant',
-    'avoid',
-    'downtrend',
-  ];
-  const categoryPerformance: CategoryPerformance[] = categories.map((cat) => {
-    const catCards = cardResults.filter((r) => r.category === cat && r.actualReturn !== null);
-    const count = catCards.length;
-    const avgReturn =
-      count > 0 ? catCards.reduce((s, r) => s + (r.actualReturn ?? 0), 0) / count : 0;
-    const avgPredictedReturn =
-      count > 0 ? catCards.reduce((s, r) => s + r.predictedReturn, 0) / count : 0;
-    return { category: cat, count, avgReturn, avgPredictedReturn };
-  });
-
-  const result: BacktestResult = {
-    backtestDate,
+  const result = summarizeBacktest({
+    backtestDate: cutoff,
     windowDays,
-    cardsTested,
-    directionalAccuracy,
-    mape,
-    top10AvgReturn,
-    marketAvgReturn,
-    marketMedianReturn: benchmark.medianReturn,
-    marketReturnStdDev: benchmark.returnStdDev,
-    strongBuyFalsePositiveRate,
-    avoidAvgReturn,
-    sharpeRatio,
-    maxDrawdown,
-    winRate,
-    profitFactor,
-    categoryPerformance,
     cardResults,
-    rankIC: metrics.rankIC,
-    meanBias: metrics.meanBias,
-    hitRate: metrics.hitRate,
-    baselineAvgReturn,
-    modelAlpha,
-    flatBaselineMae: null,
-    smaBaselineMae: null,
-    modelMae: metrics.mae,
-    smape: null,
-    beatsFlatBaseline: null,
-    beatsSmaBaseline: null,
-  };
-
-  await saveSlabBacktestResult(result);
-  return result;
-}
-
-async function saveSlabBacktestResult(result: BacktestResult): Promise<void> {
-  const db = getDb();
-  await new Promise<void>((resolve, reject) => {
-    db.run(
-      `INSERT INTO slab_backtest_runs
-       (backtest_date, window_days, cards_tested, directional_accuracy, mape,
-        top10_avg_return, market_avg_return, strong_buy_false_positive_rate,
-        avoid_avg_return, sharpe_ratio, max_drawdown, win_rate, profit_factor,
-        category_performance, market_median_return, market_return_std_dev,
-        rank_ic, mean_bias, baseline_avg_return, hit_rate)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        result.backtestDate,
-        result.windowDays,
-        result.cardsTested,
-        result.directionalAccuracy,
-        result.mape,
-        result.top10AvgReturn,
-        result.marketAvgReturn,
-        result.strongBuyFalsePositiveRate,
-        result.avoidAvgReturn,
-        result.sharpeRatio,
-        result.maxDrawdown,
-        result.winRate,
-        result.profitFactor,
-        JSON.stringify(result.categoryPerformance),
-        result.marketMedianReturn,
-        result.marketReturnStdDev,
-        result.rankIC,
-        result.meanBias,
-        result.baselineAvgReturn,
-        result.hitRate,
-      ],
-      (err) => (err ? reject(err) : resolve())
-    );
+    labels,
+    benchmark: computeMarketBenchmark(allHistories, windowDays),
+    asset: 'psa10',
+    purpose: options.purpose ?? 'research',
+    evaluatedAsOf: now,
+    policy,
+    sample,
+    calibration: { ...calibration, models },
+    presentDayInputs,
   });
+
+  if (options.persist !== false) await saveBacktestRun('slab_backtest_runs', result);
+  return result;
 }
 
 export async function getSlabBacktestResults(): Promise<any[]> {
@@ -388,6 +297,8 @@ export async function getSlabBacktestResults(): Promise<any[]> {
                 return [];
               }
             })(),
+            // Label policy, coverage, sample and calibration basis; null on older runs.
+            evaluation: parseEvaluationJson(r.evaluation_json),
           }))
         );
       }

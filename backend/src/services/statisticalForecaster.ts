@@ -6,6 +6,8 @@
  * (flat / SMA) on MAE; otherwise we fall back to flat + wide uncertainty.
  */
 
+import { SeriesLabel, labelSeries } from '../research/labels/policy';
+
 export type ForecastApproach =
   | 'baseline_flat'
   | 'baseline_sma'
@@ -99,7 +101,13 @@ function daysBetween(a: string, b: string): number {
 /** Drop non-positive prices, sort, and winsorize single-day spikes. */
 export function cleanPriceSeries(points: SeriesPoint[]): SeriesPoint[] {
   const sorted = [...points]
-    .filter((p) => Number.isFinite(p.price) && p.price > 0 && Boolean(p.date))
+    .filter(
+      (p) =>
+        Number.isFinite(p.price) &&
+        p.price > 0 &&
+        Boolean(p.date) &&
+        Number.isFinite(Date.parse(p.date))
+    )
     .sort((a, b) => a.date.localeCompare(b.date));
 
   if (sorted.length < 3) return sorted;
@@ -231,47 +239,60 @@ export function computeSmape(predicted: number[], actual: number[]): number | nu
 
 /**
  * Walk-forward evaluation of an approach on a single series.
- * At each cutoff with enough lookback, forecast `horizonDays` ahead and
- * compare to the realized return using only past data.
+ * Every point with enough lookback is a cutoff: forecast `horizonDays` ahead
+ * from the points up to it and compare with the outcome the shared label
+ * policy resolves (a quote near the target date, never "whatever came next").
+ * Cutoffs whose outcome is missing or not yet mature are skipped.
  */
 export function walkForwardApproach(
   series: SeriesPoint[],
   approach: ForecastApproach,
   horizonDays: number,
-  minTrainPoints = 8
+  minTrainPoints = 8,
+  labels: SeriesLabel[] = walkForwardLabels(series, horizonDays, minTrainPoints)
 ): { predicted: number[]; actual: number[] } {
   const predicted: number[] = [];
   const actual: number[] = [];
-  if (series.length < minTrainPoints + 2) return { predicted, actual };
 
-  for (let i = minTrainPoints; i < series.length; i++) {
-    const cutoff = series[i];
-    const train = series.slice(0, i + 1);
-    const targetMs = Date.parse(cutoff.date) + horizonDays * 86400000;
-    // Find first point at/after target (no leakage: train ends at cutoff).
-    let future: SeriesPoint | null = null;
-    for (let j = i + 1; j < series.length; j++) {
-      if (Date.parse(series[j].date) >= targetMs) {
-        future = series[j];
-        break;
-      }
-    }
-    if (!future) continue;
+  for (const label of labels) {
+    if (label.status !== 'resolved' || label.realizedReturn == null) continue;
+    const train = series.slice(0, label.index + 1);
     const pred = predictReturn(train, horizonDays, approach);
-    const act = future.price / cutoff.price - 1;
-    if (!Number.isFinite(pred) || !Number.isFinite(act)) continue;
+    if (!Number.isFinite(pred)) continue;
     predicted.push(pred);
-    actual.push(act);
+    actual.push(label.realizedReturn);
   }
   return { predicted, actual };
+}
+
+/**
+ * Outcome labels for every walk-forward cutoff of a series. The evaluation
+ * clock is the last date in the series, so a history truncated at a backtest
+ * cutoff never sees anything after it.
+ */
+export function walkForwardLabels(
+  series: SeriesPoint[],
+  horizonDays: number,
+  minTrainPoints = 8
+): SeriesLabel[] {
+  if (series.length < minTrainPoints + 2) return [];
+  return labelSeries(series, horizonDays, { fromIndex: minTrainPoints });
+}
+
+function maeOf(run: { predicted: number[]; actual: number[] }): number {
+  return run.predicted.length > 0
+    ? mean(run.predicted.map((p, i) => Math.abs(p - run.actual[i])))
+    : Infinity;
 }
 
 export function summarizeApproach(
   series: SeriesPoint[],
   approach: ForecastApproach,
-  horizonDays: number
+  horizonDays: number,
+  labels: SeriesLabel[] = walkForwardLabels(series, horizonDays),
+  baselines?: { flatMae: number; smaMae: number }
 ): ApproachBacktestSummary {
-  const { predicted, actual } = walkForwardApproach(series, approach, horizonDays);
+  const { predicted, actual } = walkForwardApproach(series, approach, horizonDays, 8, labels);
   const samples = predicted.length;
   if (samples === 0) {
     return {
@@ -294,16 +315,7 @@ export function summarizeApproach(
       ? null
       : dirPairs.filter((x) => x.p > 0 === x.a > 0).length / dirPairs.length;
 
-  const flat = walkForwardApproach(series, 'baseline_flat', horizonDays);
-  const sma = walkForwardApproach(series, 'baseline_sma', horizonDays);
-  const flatMae =
-    flat.predicted.length > 0
-      ? mean(flat.predicted.map((p, i) => Math.abs(p - flat.actual[i])))
-      : Infinity;
-  const smaMae =
-    sma.predicted.length > 0
-      ? mean(sma.predicted.map((p, i) => Math.abs(p - sma.actual[i])))
-      : Infinity;
+  const { flatMae, smaMae } = baselines ?? baselineMaes(series, horizonDays, labels);
 
   return {
     approach,
@@ -316,14 +328,30 @@ export function summarizeApproach(
   };
 }
 
+function baselineMaes(
+  series: SeriesPoint[],
+  horizonDays: number,
+  labels: SeriesLabel[]
+): { flatMae: number; smaMae: number } {
+  return {
+    flatMae: maeOf(walkForwardApproach(series, 'baseline_flat', horizonDays, 8, labels)),
+    smaMae: maeOf(walkForwardApproach(series, 'baseline_sma', horizonDays, 8, labels)),
+  };
+}
+
 export function selectBestApproach(
   series: SeriesPoint[],
   horizonDays: number
 ): ApproachBacktestSummary {
-  const summaries = APPROACHES.map((a) => summarizeApproach(series, a, horizonDays));
+  // Labels and baselines do not depend on the approach: resolve them once.
+  const labels = walkForwardLabels(series, horizonDays);
+  const baselines = baselineMaes(series, horizonDays, labels);
+  const summaries = APPROACHES.map((a) =>
+    summarizeApproach(series, a, horizonDays, labels, baselines)
+  );
   const ranked = [...summaries].filter((s) => s.mae != null).sort((a, b) => a.mae! - b.mae!);
   if (ranked.length === 0) {
-    return summarizeApproach(series, 'baseline_flat', horizonDays);
+    return summaries.find((s) => s.approach === 'baseline_flat')!;
   }
   // Prefer the lowest MAE; if a sophisticated model does not beat flat, use flat.
   const best = ranked[0];
@@ -342,7 +370,7 @@ function volumeScore(series: SeriesPoint[]): number {
   return clamp(10 + Math.log1p(avg) * 25, 5, 95);
 }
 
-function detectFlags(series: SeriesPoint[], dailyVol: number): string[] {
+function detectFlags(series: SeriesPoint[], dailyVol: number, asOf: string): string[] {
   const flags: string[] = [];
   if (series.length < 8) flags.push('thin_history');
   if (dailyVol > 0.08) flags.push('high_volatility');
@@ -354,10 +382,7 @@ function detectFlags(series: SeriesPoint[], dailyVol: number): string[] {
   const vols = series.map((p) => p.volume).filter((v): v is number => v != null);
   if (vols.length >= 3 && mean(vols.slice(-3)) < 2) flags.push('low_volume');
   const span = daysBetween(series[0].date, series[series.length - 1].date);
-  const ageDays = daysBetween(
-    series[series.length - 1].date,
-    new Date().toISOString().slice(0, 10)
-  );
+  const ageDays = daysBetween(series[series.length - 1].date, asOf);
   if (ageDays > 14) flags.push('stale_quote');
   if (span < 45) flags.push('short_span');
   return flags;
@@ -423,14 +448,25 @@ function bandFor(
   };
 }
 
+export interface ForecastClock {
+  /**
+   * Decision date (YYYY-MM-DD) the forecast is made on. Quote staleness is
+   * measured against it, so a backtest at an old cutoff does not treat every
+   * series as stale. Defaults to today for live forecasts.
+   */
+  asOf?: string;
+}
+
 /**
  * Produce multi-horizon forecasts for a cleaned (or raw) price series.
  * Primary selection horizon is 30d; 7d/90d reuse the same approach family.
  */
 export function forecastFromHistory(
   rawPoints: SeriesPoint[],
-  horizons: readonly number[] = DEFAULT_HORIZONS
+  horizons: readonly number[] = DEFAULT_HORIZONS,
+  clock: ForecastClock = {}
 ): ForecastResult {
+  const asOf = clock.asOf ?? new Date().toISOString().slice(0, 10);
   const series = cleanPriceSeries(rawPoints);
   const emptyHorizons: Record<number, HorizonForecast> = {};
   for (const d of horizons) {
@@ -466,7 +502,7 @@ export function forecastFromHistory(
   const spanDays = daysBetween(series[0].date, series[series.length - 1].date);
   const rets = logReturns(series);
   const dailyVol = stdev(rets);
-  const flags = detectFlags(series, dailyVol);
+  const flags = detectFlags(series, dailyVol, asOf);
   const volScore = volumeScore(series);
 
   const selectionHorizon = horizons.includes(30) ? 30 : horizons[0];

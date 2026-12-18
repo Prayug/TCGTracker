@@ -1,3 +1,4 @@
+import { cost } from '@tcgtracker/shared';
 import { getDb } from '../db/database';
 import { blendSlabMarketMark } from './slabMarketMark';
 import { expectedPcFinishFamily, type PcFinishFamily } from './priceChartingClient';
@@ -28,8 +29,14 @@ export interface GradedSpreadRow {
   verified?: boolean;
   stale?: boolean;
   ageHours?: number | null;
-  /** After-fee PSA 10 net (raw + Regular-tier fee estimate) when both prices exist */
+  /**
+   * Profit from buying the raw copy at market, grading it with this row's
+   * grader and selling it at this row's grade, after every cost (shared cost
+   * engine defaults). null when a price is missing or the grader has no fee
+   * schedule on file: another grader's fee is never substituted.
+   */
   netAfterFee?: number | null;
+  /** Estimated service fee plus insurance for this grader. null: no schedule. */
   gradingFee?: number | null;
   matchScore?: number | null;
   historyPoints?: number | null;
@@ -56,28 +63,57 @@ function freshness(fetchedAt: string | null | undefined, verified?: number | nul
   };
 }
 
-/** Mirror of gradeWorthinessService Regular-floor fee (Value tiers paused). */
-function estimatePsaFee(declaredValue: number): number {
-  const v = Math.max(0, Number(declaredValue) || 0);
-  let baseFee: number;
-  if (v <= 1499) baseFee = 79.99;
-  else if (v <= 2999) baseFee = 149;
-  else if (v <= 4999) baseFee = 299;
-  else baseFee = 599;
-  const insurance = v > 499 ? (v - 499) * 0.02 : 0;
-  return Math.round((baseFee + insurance) * 100) / 100;
+/**
+ * Fee and net profit for one graded row, from the shared cost engine. Pure.
+ * The fee schedule is looked up by the row's own grader.
+ */
+export function spreadEconomics(input: {
+  grader: string;
+  grade: string;
+  gradedPrice: number;
+  rawPrice: number | null;
+  /**
+   * Value declared on the submission. Left out, it is this row's own price;
+   * pass the grader's best price on the card so a lower grade pays the fee
+   * tier the card would actually be submitted under.
+   */
+  declaredValue?: number | null;
+}): { gradingFee: number | null; netAfterFee: number | null } {
+  if (input.rawPrice == null || !(input.rawPrice > 0) || !(input.gradedPrice > 0)) {
+    return { gradingFee: null, netAfterFee: null };
+  }
+  const rawCents = cost.toCents(input.rawPrice);
+  const gradedCents = cost.toCents(input.gradedPrice);
+  const declaredCents =
+    input.declaredValue != null && input.declaredValue > 0
+      ? Math.max(cost.toCents(input.declaredValue), gradedCents)
+      : gradedCents;
+  const { result, input: built } = cost.quoteGradeDecision({
+    position: 'prospective',
+    grader: input.grader,
+    paidPriceCents: rawCents,
+    rawPriceCents: rawCents,
+    outcomes: [
+      {
+        key: input.grade,
+        label: `${input.grader.toUpperCase()} ${input.grade}`,
+        salePriceCents: gradedCents,
+      },
+    ],
+    declaredValueCents: declaredCents,
+  });
+  const flat = cost.gradingCostFor(built.grading, null);
+  return {
+    gradingFee:
+      flat.serviceFeeCents == null
+        ? null
+        : cost.fromCents(flat.serviceFeeCents + (flat.insuranceCents ?? 0)),
+    netAfterFee: cost.fromCentsOrNull(result.outcomes[0].gradeProfitCents),
+  };
 }
 
-function withFeeNet(row: GradedSpreadRow): GradedSpreadRow {
-  if (row.rawPrice == null || !(row.rawPrice > 0) || !(row.gradedPrice > 0)) {
-    return withLiquidity({ ...row, netAfterFee: null, gradingFee: null });
-  }
-  const gradingFee = estimatePsaFee(row.gradedPrice);
-  return withLiquidity({
-    ...row,
-    gradingFee,
-    netAfterFee: Math.round((row.gradedPrice - row.rawPrice - gradingFee) * 100) / 100,
-  });
+function withFeeNet(row: GradedSpreadRow, declaredValue?: number | null): GradedSpreadRow {
+  return withLiquidity({ ...row, ...spreadEconomics({ ...row, declaredValue }) });
 }
 
 function withLiquidity(row: GradedSpreadRow): GradedSpreadRow {
@@ -247,28 +283,38 @@ export async function getGradedSpreadsForCard(
   const raw = await getUsdRawPriceForCard(cardId, { family: slabFamily(variantKey) });
   const rawPrice = raw?.price ?? null;
 
+  // One submission declares one value: the grader's best price on this card.
+  const bestByGrader = new Map<string, number>();
+  for (const g of graded) {
+    const price = slabPriceOf({ ...g, gradedPrice: g.price });
+    bestByGrader.set(g.grader, Math.max(bestByGrader.get(g.grader) ?? 0, price));
+  }
+
   const spreads: GradedSpreadRow[] = graded.map((g) => {
     const gradedPrice = slabPriceOf({ ...g, gradedPrice: g.price });
     const premium = rawPrice && rawPrice > 0 ? gradedPrice - rawPrice : null;
     const premiumPct =
       rawPrice && rawPrice > 0 && premium !== null ? (premium / rawPrice) * 100 : null;
     const fresh = freshness(g.fetchedAt, g.verified);
-    return withFeeNet({
-      cardId: g.cardId,
-      cardName: g.cardName,
-      setId: g.setId,
-      setName: g.setName,
-      grader: g.grader,
-      grade: g.grade,
-      gradedPrice,
-      rawPrice,
-      rawSource: raw?.source ?? null,
-      premium,
-      premiumPct,
-      soldListings: g.soldListings ?? 0,
-      fetchedAt: g.fetchedAt,
-      ...fresh,
-    });
+    return withFeeNet(
+      {
+        cardId: g.cardId,
+        cardName: g.cardName,
+        setId: g.setId,
+        setName: g.setName,
+        grader: g.grader,
+        grade: g.grade,
+        gradedPrice,
+        rawPrice,
+        rawSource: raw?.source ?? null,
+        premium,
+        premiumPct,
+        soldListings: g.soldListings ?? 0,
+        fetchedAt: g.fetchedAt,
+        ...fresh,
+      },
+      bestByGrader.get(g.grader)
+    );
   });
 
   const psa10 = spreads.find((s) => s.grader.toUpperCase() === 'PSA' && String(s.grade) === '10');

@@ -1,12 +1,19 @@
 /**
  * Walk-forward recommendation backtest with no future leakage.
- * At each as-of date, analyze using only history ≤ as-of, then measure
- * forward 7/30/90d returns by category.
+ * At each as-of date the analysis is pinned to that date (its clock, windows
+ * and staleness all read from it), then forward 7/30/90d returns are measured
+ * by category.
+ *
+ * Outcomes come from the shared forecast label policy: a quote inside the
+ * horizon-relative window around the target day resolves the label, anything
+ * else is missing (or immature when the window is still open at the end of the
+ * series) and is never scored as a return.
  */
 
 import type { PricePoint } from '../marketAnalyzer';
-import { getPriceAtDate } from '../marketAnalyzer';
+import { labelSeries, type SeriesLabel } from '../../research/labels/policy';
 import { analyzeBuyThesis } from './analyze';
+import { dayToIsoDate, toDayNumber } from './clock';
 import { median, round2 } from './stats';
 import type { BuyCategory, CardMeta, ScoreWeights } from './types';
 
@@ -19,6 +26,10 @@ export interface BacktestHorizonStats {
   downsideMedian: number | null;
   /** Fraction of returns < 0 */
   lossRate: number | null;
+  /** Sample dates whose outcome window closed with no usable quote in it. */
+  missing: number;
+  /** Sample dates whose outcome window was still open at the end of the series. */
+  immature: number;
 }
 
 export interface CategoryBacktestRow {
@@ -33,33 +44,19 @@ export interface BuyThesisBacktestResult {
   overall: BacktestHorizonStats[];
 }
 
-function forwardReturn(history: PricePoint[], asOf: string, horizonDays: number): number | null {
-  const asOfDate = new Date(`${asOf}T00:00:00Z`);
-  const start = getPriceAtDate(history, asOfDate);
-  const endDate = new Date(asOfDate);
-  endDate.setUTCDate(endDate.getUTCDate() + horizonDays);
-  const end = getPriceAtDate(history, endDate);
-  // Require the end quote to be at or after target (no look-ahead via earlier fills only)
-  if (start == null || start <= 0 || end == null || end <= 0) return null;
-  const endIso = endDate.toISOString().slice(0, 10);
-  const hasFuture = history.some((p) => {
-    const d = p.date.includes('T') ? p.date.split('T')[0] : p.date;
-    return d >= asOf && d <= endIso;
-  });
-  if (!hasFuture) return null;
-  // Ensure we actually have a quote on/after asOf+horizon within tolerance
-  const sorted = [...history].sort((a, b) => a.date.localeCompare(b.date));
-  const endQuote = sorted.find((p) => {
-    const d = p.date.includes('T') ? p.date.split('T')[0] : p.date;
-    return d >= endIso;
-  });
-  if (!endQuote) return null;
-  const endPrice = endQuote.marketPrice ?? endQuote.price;
-  if (!(endPrice > 0)) return null;
-  return (endPrice - start) / start;
+interface Unresolved {
+  missing: number;
+  immature: number;
 }
 
-function summarizeReturns(returns: number[], horizonDays: 7 | 30 | 90): BacktestHorizonStats {
+const HORIZONS = [7, 30, 90] as const;
+type BacktestHorizon = (typeof HORIZONS)[number];
+
+function summarizeReturns(
+  returns: number[],
+  horizonDays: BacktestHorizon,
+  unresolved: Unresolved
+): BacktestHorizonStats {
   if (returns.length === 0) {
     return {
       horizonDays,
@@ -69,6 +66,7 @@ function summarizeReturns(returns: number[], horizonDays: 7 | 30 | 90): Backtest
       meanReturn: null,
       downsideMedian: null,
       lossRate: null,
+      ...unresolved,
     };
   }
   const hits = returns.filter((r) => r > 0).length;
@@ -81,6 +79,7 @@ function summarizeReturns(returns: number[], horizonDays: 7 | 30 | 90): Backtest
     meanReturn: round2(returns.reduce((a, b) => a + b, 0) / returns.length),
     downsideMedian: losses.length ? round2(median(losses) ?? 0) : null,
     lossRate: round2(losses.length / returns.length),
+    ...unresolved,
   };
 }
 
@@ -104,56 +103,68 @@ export function backtestBuyThesis(input: {
 }): BuyThesisBacktestResult {
   const stepDays = input.stepDays ?? 7;
   const minHistory = input.minHistoryPoints ?? 14;
-  const sorted = [...input.priceHistory]
-    .map((p) => ({
-      ...p,
-      date: p.date.includes('T') ? p.date.split('T')[0] : p.date,
-    }))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const byDay = new Map<number, PricePoint & { day: number }>();
+  for (const p of input.priceHistory) {
+    const day = toDayNumber(p.date);
+    const price = p.marketPrice ?? p.price;
+    if (day == null || !(price > 0)) continue;
+    byDay.set(day, { ...p, date: dayToIsoDate(day), day });
+  }
+  const sorted = [...byDay.values()].sort((a, b) => a.day - b.day);
+  const series = sorted.map((p) => ({ date: p.date, price: p.marketPrice ?? p.price }));
+  const labels = {} as Record<BacktestHorizon, SeriesLabel[]>;
+  for (const h of HORIZONS) labels[h] = labelSeries(series, h);
 
-  const byCat = new Map<BuyCategory, { 7: number[]; 30: number[]; 90: number[] }>();
-  const overall: { 7: number[]; 30: number[]; 90: number[] } = { 7: [], 30: [], 90: [] };
+  type Buckets = Record<BacktestHorizon, number[]>;
+  type Counts = Record<BacktestHorizon, Unresolved>;
+  const emptyBuckets = (): Buckets => ({ 7: [], 30: [], 90: [] });
+  const emptyCounts = (): Counts => ({
+    7: { missing: 0, immature: 0 },
+    30: { missing: 0, immature: 0 },
+    90: { missing: 0, immature: 0 },
+  });
+  const byCat = new Map<BuyCategory, { returns: Buckets; unresolved: Counts }>();
+  const overall = emptyBuckets();
+  const overallUnresolved = emptyCounts();
   let sampleDates = 0;
 
   const lastIdx = sorted.length - 1;
   for (let i = minHistory; i < lastIdx; i += 1) {
-    const asOf = sorted[i].date;
-    const asOfMs = new Date(`${asOf}T00:00:00Z`).getTime();
-    const firstMs = new Date(`${sorted[minHistory].date}T00:00:00Z`).getTime();
-    const daysFromStart = Math.round((asOfMs - firstMs) / 86_400_000);
-    if (daysFromStart % stepDays !== 0) continue;
-
-    const historySlice = sorted.slice(0, i + 1);
-    if (historySlice.length < minHistory) continue;
+    if ((sorted[i].day - sorted[minHistory].day) % stepDays !== 0) continue;
 
     const analysis = analyzeBuyThesis({
       meta: input.meta,
-      priceHistory: historySlice,
+      priceHistory: sorted.slice(0, i + 1),
       weights: input.weights,
-      analyzedAt: `${asOf}T00:00:00.000Z`,
+      asOf: sorted[i].date,
     });
 
     sampleDates += 1;
     if (!byCat.has(analysis.category)) {
-      byCat.set(analysis.category, { 7: [], 30: [], 90: [] });
+      byCat.set(analysis.category, { returns: emptyBuckets(), unresolved: emptyCounts() });
     }
     const bucket = byCat.get(analysis.category)!;
 
-    for (const h of [7, 30, 90] as const) {
-      const ret = forwardReturn(sorted, asOf, h);
-      if (ret == null) continue;
-      bucket[h].push(ret);
-      overall[h].push(ret);
+    for (const h of HORIZONS) {
+      const label = labels[h][i];
+      if (label.status !== 'resolved' || label.realizedReturn == null) {
+        const kind = label.status === 'immature' ? 'immature' : 'missing';
+        bucket.unresolved[h][kind] += 1;
+        overallUnresolved[h][kind] += 1;
+        continue;
+      }
+      bucket.returns[h].push(label.realizedReturn);
+      overall[h].push(label.realizedReturn);
     }
   }
 
-  const byCategory: CategoryBacktestRow[] = [...byCat.entries()].map(([category, rets]) => {
+  const byCategory: CategoryBacktestRow[] = [...byCat.entries()].map(([category, bucket]) => {
     // Recompute hit rates per category
-    const horizons = ([7, 30, 90] as const).map((h) => {
-      const base = summarizeReturns(rets[h], h);
-      if (rets[h].length === 0) return base;
-      const hits = rets[h].filter((r) => isHit(category, r)).length;
-      return { ...base, hitRate: round2(hits / rets[h].length) };
+    const horizons = HORIZONS.map((h) => {
+      const base = summarizeReturns(bucket.returns[h], h, bucket.unresolved[h]);
+      if (bucket.returns[h].length === 0) return base;
+      const hits = bucket.returns[h].filter((r) => isHit(category, r)).length;
+      return { ...base, hitRate: round2(hits / bucket.returns[h].length) };
     });
     return { category, horizons };
   });
@@ -162,6 +173,6 @@ export function backtestBuyThesis(input: {
     cardId: input.meta.cardId,
     sampleDates,
     byCategory,
-    overall: ([7, 30, 90] as const).map((h) => summarizeReturns(overall[h], h)),
+    overall: HORIZONS.map((h) => summarizeReturns(overall[h], h, overallUnresolved[h])),
   };
 }

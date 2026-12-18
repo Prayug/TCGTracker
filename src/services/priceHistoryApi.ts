@@ -5,6 +5,7 @@ import { resolveHistoryPointPrice } from '../utils/resolveListingPrice';
 import { normalizeVariantKey } from '../utils/normalizeVariantKey';
 import { scoreVariantMatch } from '../utils/variantMatch';
 import { chartSourceRank, repairStalePlateauCliffs } from '../utils/priceHistory';
+import { getMoversLegacy, peekMoversLegacy, type TopMoversResponse } from './moversApi';
 
 interface PriceHistoryPoint {
   date: string;
@@ -46,43 +47,7 @@ interface CardMatchResponse {
   };
 }
 
-export interface TopMoverEntry {
-  productName: string;
-  currentPrice: number;
-  previousPrice: number;
-  changePercent: number;
-  uniqueIdentifier?: string | null;
-  subTypeName?: string | null;
-  groupName?: string | null;
-  imageSmall: string | null;
-  imageLarge: string | null;
-  cardId: string | null;
-  setId: string | null;
-  setName: string | null;
-  cardNumber: string | null;
-  rarity: string | null;
-  tcgplayerProductId: string | null;
-  tcgplayerPrices: string | null;
-  productId: number;
-  grader?: 'PSA' | string | null;
-  grade?: string | null;
-}
-
-export interface TopMoversResponse {
-  date: string | null;
-  days: number;
-  gainers: TopMoverEntry[];
-  losers: TopMoverEntry[];
-  grader?: 'PSA' | string;
-  grade?: string;
-}
-
-const TOP_MOVERS_TTL_MS = 10 * 60 * 1000; // match backend TTL
-
-type TopMoversCacheEntry = {
-  expiresAt: number;
-  data: TopMoversResponse;
-};
+export type { TopMoverEntry, TopMoversResponse } from './moversApi';
 
 /**
  * Fetches top movers (biggest gainers/losers) over a given period
@@ -92,210 +57,22 @@ export class PriceHistoryApi {
   public static dataMode: 'live' | 'static' = 'live'; // Use live mode by default (backend server)
   private static staticMappings: CardIdentifier[] | null = null;
   private static latestPrices: { [uniqueIdentifier: string]: PricePoint } | null = null;
-  private static topMoversMemory = new Map<string, TopMoversCacheEntry>();
-  private static topMoversInflight = new Map<string, Promise<TopMoversResponse>>();
-  private static slabMoversInflight = new Map<string, Promise<TopMoversResponse>>();
-
-  private static topMoversCacheKey(days: number, limit: number): string {
-    return `${days}:${limit}`;
-  }
-
-  private static topMoversStorageKey(
-    days: number,
-    limit: number,
-    kind: 'raw' | 'slab' = 'raw'
-  ): string {
-    return kind === 'slab'
-      ? `tcgtracker:top-slab-movers:v2:${days}:${limit}`
-      : `tcgtracker:top-movers:v4:${days}:${limit}`;
-  }
-
-  private static readTopMoversStorage(days: number, limit: number): TopMoversCacheEntry | null {
-    try {
-      const raw = localStorage.getItem(this.topMoversStorageKey(days, limit));
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as TopMoversCacheEntry;
-      if (!parsed?.data || typeof parsed.expiresAt !== 'number') return null;
-      return parsed;
-    } catch {
-      return null;
-    }
-  }
-
-  private static writeTopMoversCache(days: number, limit: number, data: TopMoversResponse): void {
-    const entry: TopMoversCacheEntry = {
-      expiresAt: Date.now() + TOP_MOVERS_TTL_MS,
-      data,
-    };
-    const key = this.topMoversCacheKey(days, limit);
-    this.topMoversMemory.set(key, entry);
-    try {
-      localStorage.setItem(this.topMoversStorageKey(days, limit), JSON.stringify(entry));
-    } catch {
-      // Quota / private mode — memory cache still works for the session
-    }
-  }
-
-  /** Instant cache read for stale-while-revalidate UI (may be expired). */
+  // Mover fetching lives in moversApi (keyed by game, with failure states). These keep the old
+  // call shape for surfaces that have not moved to useMarketMovers yet.
   static peekTopMovers(days: number = 7, limit: number = 20): TopMoversResponse | null {
-    const key = this.topMoversCacheKey(days, limit);
-    const mem = this.topMoversMemory.get(key);
-    if (mem?.data && (mem.data.gainers.length > 0 || mem.data.losers.length > 0)) {
-      return mem.data;
-    }
-    const stored = this.readTopMoversStorage(days, limit);
-    if (stored?.data && (stored.data.gainers.length > 0 || stored.data.losers.length > 0)) {
-      this.topMoversMemory.set(key, stored);
-      return stored.data;
-    }
-    return null;
+    return peekMoversLegacy('raw', days, limit);
   }
 
-  static async getTopMovers(
-    days: number = 7,
-    limit: number = 20,
-    options: { force?: boolean } = {}
-  ): Promise<TopMoversResponse> {
-    const key = this.topMoversCacheKey(days, limit);
-    const mem = this.topMoversMemory.get(key);
-    if (
-      !options.force &&
-      mem &&
-      mem.expiresAt > Date.now() &&
-      (mem.data.gainers.length > 0 || mem.data.losers.length > 0)
-    ) {
-      return mem.data;
-    }
-
-    const stored = this.readTopMoversStorage(days, limit);
-    if (
-      !options.force &&
-      stored &&
-      stored.expiresAt > Date.now() &&
-      (stored.data.gainers.length > 0 || stored.data.losers.length > 0)
-    ) {
-      this.topMoversMemory.set(key, stored);
-      return stored.data;
-    }
-
-    const existing = this.topMoversInflight.get(key);
-    if (existing) return existing;
-
-    const request = (async (): Promise<TopMoversResponse> => {
-      try {
-        const response = await fetch(`${this.baseUrl}/top-movers?days=${days}&limit=${limit}`);
-        if (!response.ok) {
-          return mem?.data ?? stored?.data ?? { date: null, days, gainers: [], losers: [] };
-        }
-        const data = (await response.json()) as TopMoversResponse;
-        if (data.gainers.length > 0 || data.losers.length > 0) {
-          this.writeTopMoversCache(days, limit, data);
-        }
-        return data;
-      } catch {
-        return mem?.data ?? stored?.data ?? { date: null, days, gainers: [], losers: [] };
-      } finally {
-        this.topMoversInflight.delete(key);
-      }
-    })();
-
-    this.topMoversInflight.set(key, request);
-    return request;
-  }
-
-  private static slabMoversMemory = new Map<string, TopMoversCacheEntry>();
-
-  private static slabMoversCacheKey(days: number, limit: number): string {
-    return `slab:${days}:${limit}`;
-  }
-
-  private static readSlabMoversStorage(days: number, limit: number): TopMoversCacheEntry | null {
-    try {
-      const raw = localStorage.getItem(this.topMoversStorageKey(days, limit, 'slab'));
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as TopMoversCacheEntry;
-      if (!parsed?.data || typeof parsed.expiresAt !== 'number') return null;
-      return parsed;
-    } catch {
-      return null;
-    }
-  }
-
-  private static writeSlabMoversCache(days: number, limit: number, data: TopMoversResponse): void {
-    const entry: TopMoversCacheEntry = {
-      expiresAt: Date.now() + TOP_MOVERS_TTL_MS,
-      data,
-    };
-    this.slabMoversMemory.set(this.slabMoversCacheKey(days, limit), entry);
-    try {
-      localStorage.setItem(this.topMoversStorageKey(days, limit, 'slab'), JSON.stringify(entry));
-    } catch {
-      // Quota / private mode
-    }
+  static getTopMovers(days: number = 7, limit: number = 20): Promise<TopMoversResponse> {
+    return getMoversLegacy('raw', days, limit);
   }
 
   static peekTopSlabMovers(days: number = 7, limit: number = 20): TopMoversResponse | null {
-    const key = this.slabMoversCacheKey(days, limit);
-    const mem = this.slabMoversMemory.get(key);
-    if (mem?.data && (mem.data.gainers.length > 0 || mem.data.losers.length > 0)) {
-      return mem.data;
-    }
-    const stored = this.readSlabMoversStorage(days, limit);
-    if (stored?.data && (stored.data.gainers.length > 0 || stored.data.losers.length > 0)) {
-      this.slabMoversMemory.set(key, stored);
-      return stored.data;
-    }
-    return null;
+    return peekMoversLegacy('psa10', days, limit);
   }
 
-  static async getTopSlabMovers(
-    days: number = 7,
-    limit: number = 20,
-    options: { force?: boolean } = {}
-  ): Promise<TopMoversResponse> {
-    const key = this.slabMoversCacheKey(days, limit);
-    const mem = this.slabMoversMemory.get(key);
-    if (
-      !options.force &&
-      mem &&
-      mem.expiresAt > Date.now() &&
-      (mem.data.gainers.length > 0 || mem.data.losers.length > 0)
-    ) {
-      return mem.data;
-    }
-
-    const stored = this.readSlabMoversStorage(days, limit);
-    if (
-      !options.force &&
-      stored &&
-      stored.expiresAt > Date.now() &&
-      (stored.data.gainers.length > 0 || stored.data.losers.length > 0)
-    ) {
-      this.slabMoversMemory.set(key, stored);
-      return stored.data;
-    }
-
-    const existing = this.slabMoversInflight.get(key);
-    if (existing) return existing;
-
-    const request = (async (): Promise<TopMoversResponse> => {
-      try {
-        const response = await fetch(`${this.baseUrl}/top-slab-movers?days=${days}&limit=${limit}`);
-        if (!response.ok) {
-          return mem?.data ?? stored?.data ?? { date: null, days, gainers: [], losers: [] };
-        }
-        const data = (await response.json()) as TopMoversResponse;
-        this.writeSlabMoversCache(days, limit, data);
-        return data;
-      } catch {
-        return mem?.data ?? stored?.data ?? { date: null, days, gainers: [], losers: [] };
-      } finally {
-        this.slabMoversInflight.delete(key);
-      }
-    })();
-
-    this.slabMoversInflight.set(key, request);
-    return request;
+  static getTopSlabMovers(days: number = 7, limit: number = 20): Promise<TopMoversResponse> {
+    return getMoversLegacy('psa10', days, limit);
   }
 
   private static async getStaticMappings(): Promise<CardIdentifier[]> {

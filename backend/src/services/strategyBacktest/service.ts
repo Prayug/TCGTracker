@@ -8,6 +8,10 @@
  * the real cost of entry. Slabs use PriceCharting PSA 10 marks after
  * `cleanDailySeries`. Weeks that are carry-forward copies (no price moved)
  * are dropped and reported rather than counted as flat weeks.
+ *
+ * A slab's weekly value is its last print on or before the week, so each value
+ * carries the date it was printed and the engine refuses to trade on a stale
+ * one. Nothing about a slab's past is filtered by what it is worth today.
  */
 import { dbAll } from '../../db/promisified';
 import { logger } from '../../utils/logger';
@@ -205,8 +209,45 @@ async function buildRawPanel(): Promise<BuiltPanel> {
   };
 }
 
+export interface SlabSeriesInput {
+  cardId: string;
+  points: { date: string; price: number }[];
+}
+
+/**
+ * Weekly slab series from daily prints. Each value is the last cleaned print
+ * on or before the week, with the date of that print alongside it. A series
+ * that flip-flops between levels stays in the panel for the weeks before the
+ * flip was confirmed and is marked ineligible from then on.
+ */
+export function buildSlabSeries(
+  inputs: SlabSeriesInput[],
+  dates: string[]
+): { series: PanelSeries[]; lowConfidenceSeries: number } {
+  const series: PanelSeries[] = [];
+  let lowConfidenceSeries = 0;
+  for (const { cardId, points } of inputs) {
+    const cleaned = cleanDailySeries(points);
+    if (cleaned.lowConfidence) lowConfidenceSeries++;
+    const prices: (number | null)[] = [];
+    const observedOn: (string | null)[] = [];
+    let j = 0;
+    let last: { date: string; price: number } | null = null;
+    for (const d of dates) {
+      while (j < cleaned.points.length && cleaned.points[j].date <= d) last = cleaned.points[j++];
+      prices.push(last ? last.price : null);
+      observedOn.push(last ? last.date : null);
+    }
+    series.push({ id: cardId, prices, observedOn, ineligibleFrom: cleaned.lowConfidenceFrom });
+  }
+  return { series, lowConfidenceSeries };
+}
+
 async function buildSlabPanel(): Promise<BuiltPanel> {
-  // Liquid, verified PSA 10s only; the long tail is mostly default estimates.
+  // Verified PSA 10s with sold comps; the long tail is mostly default
+  // estimates. Verification and the comp count are today's values (no history
+  // is kept for them); today's price is deliberately not a filter, since it
+  // would remove every slab that fell and keep every one that rose.
   const cards = await dbAll<{
     cardId: string;
     variantKey: string;
@@ -215,19 +256,25 @@ async function buildSlabPanel(): Promise<BuiltPanel> {
   }>(
     `SELECT cardId, variantKey, cardName, setName FROM graded_prices
      WHERE grader = 'psa' AND grade = '10' AND COALESCE(verified, 0) = 1
-       AND price >= ? AND COALESCE(soldListings, 0) >= 3
-     GROUP BY cardId`,
-    [MIN_PRICE.psa10 / 2]
+       AND COALESCE(soldListings, 0) >= 3
+     GROUP BY cardId`
   );
   const wanted = new Map(cards.map((c) => [c.cardId, c]));
 
-  const rows = await dbAll<{ cardId: string; variantKey: string; date: string; price: number }>(
-    `SELECT cardId, variantKey, date, price FROM graded_price_history
-     WHERE grader = 'psa' AND grade = '10' AND price > 0
-       AND date >= date('now', ?)
-     ORDER BY cardId, date`,
-    [`-${MAX_WEEKS * 7} days`]
+  // Anchor on the newest print rather than the wall clock, so the same data
+  // always builds the same panel.
+  const [{ lastDate } = { lastDate: null }] = await dbAll<{ lastDate: string | null }>(
+    `SELECT MAX(date) AS lastDate FROM graded_price_history WHERE grader = 'psa' AND grade = '10'`
   );
+  const rows = lastDate
+    ? await dbAll<{ cardId: string; variantKey: string; date: string; price: number }>(
+        `SELECT cardId, variantKey, date, price FROM graded_price_history
+         WHERE grader = 'psa' AND grade = '10' AND price > 0
+           AND date >= ?
+         ORDER BY cardId, date`,
+        [addDays(lastDate.slice(0, 10), -MAX_WEEKS * 7)]
+      )
+    : [];
   const byCard = new Map<string, { date: string; price: number }[]>();
   for (const r of rows) {
     const c = wanted.get(r.cardId);
@@ -239,28 +286,14 @@ async function buildSlabPanel(): Promise<BuiltPanel> {
 
   const available = [...new Set(rows.map((r) => r.date))].sort();
   const dates = pickWeeklyDates(available);
-  const series: PanelSeries[] = [];
+  const { series, lowConfidenceSeries } = buildSlabSeries(
+    [...byCard].map(([cardId, points]) => ({ cardId, points })),
+    dates
+  );
   const meta = new Map<string, PanelMeta>();
-  let lowConfidenceSeries = 0;
-  for (const [cardId, points] of byCard) {
-    const cleaned = cleanDailySeries(points);
-    if (cleaned.lowConfidence) {
-      lowConfidenceSeries++;
-      continue;
-    }
-    const byDate = new Map(cleaned.points.map((p) => [p.date, p.price]));
-    // Weekly value = last cleaned print on or before the week date.
-    const prices: (number | null)[] = [];
-    let j = 0;
-    let last: number | null = null;
-    const sortedDates = cleaned.points.map((p) => p.date);
-    for (const d of dates) {
-      while (j < sortedDates.length && sortedDates[j] <= d) last = byDate.get(sortedDates[j++])!;
-      prices.push(last);
-    }
-    series.push({ id: cardId, prices });
-    const c = wanted.get(cardId)!;
-    meta.set(cardId, { cardId, name: c.cardName, setName: c.setName, imageSmall: null });
+  for (const s of series) {
+    const c = wanted.get(s.id)!;
+    meta.set(s.id, { cardId: s.id, name: c.cardName, setName: c.setName, imageSmall: null });
   }
 
   const imageRows = await dbAll<{ cardId: string; imageSmall: string | null }>(
@@ -276,7 +309,12 @@ async function buildSlabPanel(): Promise<BuiltPanel> {
     panel: {
       market: 'psa10',
       dates: keep.map((t) => dates[t]),
-      series: series.map((s) => ({ id: s.id, prices: keep.map((t) => s.prices[t]) })),
+      series: series.map((s) => ({
+        id: s.id,
+        prices: keep.map((t) => s.prices[t]),
+        observedOn: keep.map((t) => s.observedOn![t]),
+        ineligibleFrom: s.ineligibleFrom,
+      })),
     },
     meta,
     builtAt: Date.now(),
@@ -364,6 +402,12 @@ export interface StrategyReport {
   spikes: StrategyPick[];
 }
 
+/** A series flagged as flip-flopping by the panel's latest week is not shown as a live call. */
+function unreliableNow(panel: Panel, series: PanelSeries): boolean {
+  const last = panel.dates[panel.dates.length - 1];
+  return series.ineligibleFrom != null && last != null && last >= series.ineligibleFrom;
+}
+
 function toPick(built: BuiltPanel, id: string, market: MarketKind): StrategyPick | null {
   const s = built.panel.series.find((x) => x.id === id);
   const t = built.panel.dates.length - 1;
@@ -426,6 +470,7 @@ export async function getStrategyReport(options: {
     .filter((s) => {
       const p = priceAt(s.prices, t);
       if (p == null || p < minPrice || !isSpike({ prices: s.prices, t })) return false;
+      if (unreliableNow(panel, s)) return false;
       // A 5x+ jump in four weeks is far more often a bad print than a market.
       const r = trailingReturn(s.prices, t, 4);
       return r != null && r < 4;
@@ -454,8 +499,23 @@ export async function getStrategyReport(options: {
   }
   if (market === 'psa10' && built.lowConfidenceSeries > 0) {
     notes.push(
-      `${built.lowConfidenceSeries} slabs were excluded because their price jumped back and forth between levels.`
+      `${built.lowConfidenceSeries} slabs are left out from the week their price started jumping back and forth between levels.`
     );
+  }
+  const coverage = strategies[0]?.labelCoverage;
+  if (coverage && coverage.candidates > 0) {
+    const unmeasured = coverage.staleEntry + coverage.missingExit;
+    if (unmeasured > 0) {
+      notes.push(
+        `${unmeasured.toLocaleString('en-US')} of ${coverage.candidates.toLocaleString('en-US')} possible round trips had no fresh price at the buy or sell week and were not scored.`
+      );
+    }
+    const censored = coverage.censoredUp + coverage.censoredDown;
+    if (censored > 0) {
+      notes.push(
+        `${censored.toLocaleString('en-US')} outcomes that moved more than 5x (${coverage.censoredUp.toLocaleString('en-US')} up, ${coverage.censoredDown.toLocaleString('en-US')} down) were treated as bad prints and left out.`
+      );
+    }
   }
 
   return {
@@ -468,7 +528,7 @@ export async function getStrategyReport(options: {
       firstDate: panel.dates[0] ?? null,
       lastDate: panel.dates[t] ?? null,
       weeks: panel.dates.length,
-      series: panel.series.length,
+      series: panel.series.filter((x) => !unreliableNow(panel, x)).length,
       frozenWeeks: built.frozenWeeks.length,
       staleDays: built.staleDays,
       lowConfidenceSeries: built.lowConfidenceSeries,
@@ -593,7 +653,9 @@ export async function getCardCheck(options: {
   const match = candidates.find((c) => c.finish === wanted) ?? candidates[0];
   const rawSeries = match ? rawPanel.panel.series.find((s) => s.id === match.id) : undefined;
 
-  const slab = slabPanel.panel.series.find((s) => s.id === options.cardId);
+  const slab = slabPanel.panel.series.find(
+    (s) => s.id === options.cardId && !unreliableNow(slabPanel.panel, s)
+  );
   return {
     cardId: options.cardId,
     horizonWeeks,

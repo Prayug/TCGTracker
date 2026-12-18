@@ -97,6 +97,126 @@ export interface Deal {
   desiredAuctionMargin: number | null;
   feed: 'deal' | 'review';
   saved?: boolean;
+  /** False when eBay did not state shipping; `shipping` then holds the allowance assumed. */
+  shippingKnown?: boolean;
+  listingCreatedAt?: string | null;
+  /** When a crawl last saw this listing. */
+  lastSeenAt?: string | null;
+  reviewReasons?: ReviewReason[];
+  matchChecks?: MatchCheck[];
+  relist?: { previousListingIds: string[]; basis: string };
+  money?: DealMoney | null;
+  /** Carried over from the last finished crawl; the crawl running now has not seen it yet. */
+  fromSnapshot?: boolean;
+  yourVerdict?: 'correct' | 'incorrect';
+  itemCountry?: string | null;
+}
+
+/** Why a matched listing needs a person to look before it counts as a deal. */
+export type ReviewReason =
+  | 'low_confidence'
+  | 'ambiguous_print'
+  | 'set_not_named'
+  | 'set_conflict'
+  | 'grade_hype'
+  | 'altered_or_error'
+  | 'description_flag';
+
+export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
+  low_confidence: 'Too little in the title to be sure of the card',
+  ambiguous_print: 'Title fits more than one print of this card',
+  set_not_named: 'Title does not name the set',
+  set_conflict: 'Title also names a different set',
+  grade_hype: 'Sold raw with a grade named as a hope',
+  altered_or_error: 'Signed, misprinted or miscut copy',
+  description_flag: 'Description mentions a lot, proxy or damage',
+};
+
+export type MatchCheckField =
+  | 'single_card'
+  | 'language'
+  | 'name'
+  | 'number'
+  | 'set'
+  | 'print'
+  | 'grade'
+  | 'condition';
+
+/** `confirmed` is stated in the listing; `assumed` is the default we fell back to. */
+export type MatchCheckStatus = 'confirmed' | 'assumed' | 'not_stated';
+
+export interface MatchCheck {
+  field: MatchCheckField;
+  status: MatchCheckStatus;
+}
+
+export const MATCH_CHECK_LABELS: Record<MatchCheckField, string> = {
+  single_card: 'One card, not a lot',
+  language: 'Language',
+  name: 'Card name',
+  number: 'Card number',
+  set: 'Set',
+  print: 'Print and finish',
+  grade: 'Grading company and grade',
+  condition: 'Condition',
+};
+
+/** The one-tap reasons offered when a match is wrong. */
+export const INCORRECT_MATCH_REASONS = [
+  'wrong_card',
+  'wrong_set',
+  'wrong_print',
+  'wrong_language',
+  'wrong_grade',
+  'not_single',
+  'proxy_custom',
+  'sealed_or_accessory',
+  'other',
+] as const;
+
+export type IncorrectMatchReason = (typeof INCORRECT_MATCH_REASONS)[number];
+
+export const INCORRECT_MATCH_LABELS: Record<IncorrectMatchReason, string> = {
+  wrong_card: 'Different card',
+  wrong_set: 'Different set',
+  wrong_print: 'Different print or finish',
+  wrong_language: 'Different language',
+  wrong_grade: 'Different grade',
+  not_single: 'Lot or multiple cards',
+  proxy_custom: 'Proxy or custom',
+  sealed_or_accessory: 'Sealed product or accessory',
+  other: 'Something else',
+};
+
+export type MoneyUncertainty = 'shipping_unknown' | 'tax_not_included' | 'auction_not_final';
+
+/** Delivered cost and exit proceeds in whole cents. Null means not known, never zero. */
+export interface DealMoney {
+  currency: 'USD';
+  priceCents: number;
+  priceIsFinal: boolean;
+  shippingCents: number | null;
+  shippingAllowanceCents: number;
+  taxRatePpm: number | null;
+  taxCents: number | null;
+  deliveredCents: number | null;
+  deliveredLowCents: number;
+  deliveredHighCents: number;
+  uncertainty: MoneyUncertainty[];
+  exit: {
+    saleCents: number;
+    sellingFeesCents: number;
+    outboundShippingCents: number;
+    proceedsCents: number;
+  } | null;
+  netAfterResaleCents: number | null;
+  assumptions: {
+    status: string;
+    marketplaceFeePpm: number;
+    fixedFeeCents: number;
+    source: string;
+    asOf: string;
+  };
 }
 
 /** Auctions only count as deals in their last 2 hours (mirrors backend dealScoring). */
@@ -141,6 +261,95 @@ export interface DealsMeta {
   queryReachable?: number | null;
   /** 'quick' only checks listings new since the last scan. */
   scanMode?: 'full' | 'quick';
+  /** The one state the feed is in. Absent only on results saved by an older build. */
+  state?: DealFeedState;
+  stateDetail?: {
+    retryAt: string | null;
+    stalledForMs: number | null;
+    staleReason: 'old_snapshot' | 'stalled_crawl' | 'crawl_incomplete' | null;
+  };
+  cooldownReason?: 'quota' | 'throttle' | null;
+  emptyReason?: DealEmptyReason | null;
+  counts?: FeedCounts;
+  activeFilters?: string[];
+  refresh?: {
+    requested: boolean;
+    accepted: boolean;
+    reason: 'already_running' | 'cooldown' | 'too_soon' | null;
+    nextAllowedAt: number | null;
+  };
+  crawl?: {
+    trigger: 'page_open' | 'user_refresh' | 'user_full';
+    bounded: true;
+    truncated: boolean;
+    browseCalls: number;
+    maxBrowseCalls: number;
+    maxPagesPerQuery: number;
+    stopped: 'quota' | 'unavailable' | null;
+  } | null;
+  snapshot?: { completedAt: string; ageMs: number; servedDeals: number } | null;
+  serverTime?: string;
+}
+
+export type DealFeedState =
+  | 'not_configured'
+  | 'first_scan'
+  | 'revalidating'
+  | 'fresh'
+  | 'stale_crawl'
+  | 'upstream_quota'
+  | 'upstream_unavailable';
+
+export type DealEmptyReason =
+  | 'not_scanned_yet'
+  | 'zero_matches'
+  | 'all_rejected'
+  | 'none_under_market'
+  | 'filters_hide_all'
+  | 'all_expired'
+  | 'all_dismissed';
+
+export type RejectReason =
+  | 'wrong_language'
+  | 'proxy_custom'
+  | 'lot'
+  | 'sealed'
+  | 'accessory'
+  | 'non_usd_currency'
+  | 'wrong_print'
+  | 'wrong_set'
+  | 'unpriced_grade'
+  | 'grade_unclear';
+
+export const REJECT_REASON_LABELS: Record<RejectReason, [one: string, many: string]> = {
+  wrong_language: ['in another language', 'in another language'],
+  proxy_custom: ['proxy or custom card', 'proxies or custom cards'],
+  lot: ['lot or multi-card listing', 'lots or multi-card listings'],
+  sealed: ['sealed product', 'sealed products'],
+  accessory: ['accessory or empty case', 'accessories or empty cases'],
+  non_usd_currency: ['not priced in US dollars', 'not priced in US dollars'],
+  wrong_print: ['print we do not track', 'prints we do not track'],
+  wrong_set: ['from a different set', 'from a different set'],
+  unpriced_grade: ['slab with no price for its grade', 'slabs with no price for their grade'],
+  grade_unclear: ['slab whose grade could not be read', 'slabs whose grade could not be read'],
+};
+
+export interface FeedCounts {
+  fetched: number;
+  scanned: number;
+  unmatched: number;
+  noMarket: number;
+  rejected: Record<RejectReason, number>;
+  rejectedTotal: number;
+  poolDeals: number;
+  poolReview: number;
+  eligible: number;
+  deals: number;
+  review: number;
+  duplicates: number;
+  expired: number;
+  hiddenByFilters: number;
+  dismissed: number;
 }
 
 export function ebayRetryRemainingMs(meta: DealsMeta | null | undefined, now = Date.now()): number {

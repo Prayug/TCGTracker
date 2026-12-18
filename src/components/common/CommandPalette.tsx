@@ -109,32 +109,23 @@ function getNavCommands(isOnePiece: boolean): NavCommand[] {
       keywords: 'binders plan planner page 3x3 organize collection',
       icon: Album,
     },
-    isOnePiece
-      ? {
-          label: 'OP booster simulator',
-          to: '/open',
-          keywords: 'packs booster rip simulator open one piece /open',
-          icon: Package,
-        }
-      : {
-          label: 'Pack shop',
-          to: '/packs',
-          keywords: 'packs booster rip simulator open /packs',
-          icon: Package,
-        },
-    isOnePiece
-      ? {
-          label: 'Pack shop',
-          to: '/packs',
-          keywords: 'packs tiered shop booster /packs',
-          icon: Package,
-        }
-      : {
-          label: 'OP booster simulator',
-          to: '/open',
-          keywords: 'packs open one piece /open simulator',
-          icon: Package,
-        },
+    {
+      label: isOnePiece ? 'One Piece play-money packs' : 'Pokémon play-money packs',
+      to: '/packs',
+      keywords: 'packs pack shop play money tiered brackets rip simulator open /packs',
+      icon: Package,
+    },
+    // The set simulator only opens One Piece sets, so it is not offered under Pokémon.
+    ...(isOnePiece
+      ? [
+          {
+            label: 'One Piece set simulator',
+            to: '/open',
+            keywords: 'packs booster box case rip simulator open one piece /open',
+            icon: Package,
+          },
+        ]
+      : []),
     {
       label: 'Scan a card',
       to: '/scanner',

@@ -85,11 +85,23 @@ def export_segmentation(checkpoint: Path, out: Path) -> dict:
 
 
 def export_calibration(models_dir: Path, maes: dict[str, float | None]) -> None:
-    """Simple identity calibration bins; refine after real PSA holdout eval."""
-    bins = [{"x": float(i), "y": float(i)} for i in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]
-    data = {"bins": bins, "global": bins, "maes": {k: v for k, v in maes.items() if v is not None}}
+    """
+    Write an explicit "no calibration" marker.
+
+    A calibration curve can only be fitted on real held-out labels. Until
+    ml/eval_report.py has such data, the file says so and the runtime ignores
+    it (model_inference.load_calibration only accepts status "fitted" with
+    fittedOn "held-out").
+    """
+    data = {
+        "status": "unfitted",
+        "fittedOn": None,
+        "reason": "No real held-out labelled cards. Scores from the ONNX models are uncalibrated.",
+        "bins": [],
+        "trainingValidationMae": {k: v for k, v in maes.items() if v is not None},
+    }
     path = models_dir / "calibration.json"
-    path.write_text(json.dumps(data, indent=2))
+    path.write_text(json.dumps(data, indent=2) + "\n")
     print(f"Wrote {path}")
 
 

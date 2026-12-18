@@ -18,40 +18,65 @@ const rarityRank = (rarity?: string): number => {
   return 1;
 };
 
-export const sortSetTrackerCards = (
-  cards: SetTrackerCard[],
-  sortBy: SetCardSort
-): SetTrackerCard[] => {
-  const sorted = [...cards];
-  const price = (c: SetTrackerCard) => c.marketPrice ?? 0;
+type SortableCard = Pick<SetTrackerCard, 'name' | 'number' | 'rarity'>;
+
+/**
+ * Sort rows that each show a card at a price (a card, or one slot of a card).
+ * `priceOf` returns the row's price or null/0 for no price. Ties keep the
+ * rows' incoming order, so a card's finishes stay together.
+ */
+export function sortSetRows<T>(
+  rows: T[],
+  sortBy: SetCardSort,
+  cardOf: (row: T) => SortableCard,
+  priceOf: (row: T) => number | null | undefined
+): T[] {
+  const price = (row: T) => priceOf(row) ?? 0;
+  const name = (row: T) => cardOf(row).name || '';
+  const indexed = rows.map((row, i) => ({ row, i }));
+  const by = (compare: (a: T, b: T) => number) =>
+    indexed.sort((a, b) => compare(a.row, b.row) || a.i - b.i).map((x) => x.row);
 
   switch (sortBy) {
-    // Unpriced cards go last in both directions: no price is not a $0 price.
+    // Unpriced rows go last in both directions: no price is not a $0 price.
     case 'price-high':
-      return sorted.sort(
+      return by(
         (a, b) =>
           Number(price(b) > 0) - Number(price(a) > 0) ||
           price(b) - price(a) ||
-          a.name.localeCompare(b.name)
+          name(a).localeCompare(name(b))
       );
     case 'price-low':
-      return sorted.sort(
+      return by(
         (a, b) =>
           Number(price(b) > 0) - Number(price(a) > 0) ||
           price(a) - price(b) ||
-          a.name.localeCompare(b.name)
+          name(a).localeCompare(name(b))
       );
     case 'name':
-      return sorted.sort((a, b) => a.name.localeCompare(b.name));
+      return by((a, b) => name(a).localeCompare(name(b)));
     case 'rarity':
-      return sorted.sort(
-        (a, b) => rarityRank(b.rarity) - rarityRank(a.rarity) || price(b) - price(a)
+      return by(
+        (a, b) => rarityRank(cardOf(b).rarity) - rarityRank(cardOf(a).rarity) || price(b) - price(a)
       );
     case 'number':
     default:
-      return sorted.sort(
+      return by(
         (a, b) =>
-          cardNumberSortKey(a.number) - cardNumberSortKey(b.number) || a.name.localeCompare(b.name)
+          cardNumberSortKey(cardOf(a).number || '') - cardNumberSortKey(cardOf(b).number || '') ||
+          (cardOf(a).number || '').localeCompare(cardOf(b).number || '') ||
+          name(a).localeCompare(name(b))
       );
   }
-};
+}
+
+export const sortSetTrackerCards = (
+  cards: SetTrackerCard[],
+  sortBy: SetCardSort
+): SetTrackerCard[] =>
+  sortSetRows(
+    cards,
+    sortBy,
+    (c) => c,
+    (c) => c.marketPrice
+  );

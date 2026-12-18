@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
 import type { PokemonCard } from '../types/pokemon';
-import { useCards, type AnyCard } from '../hooks/useCards';
+import { CATALOG_PAGE_SIZE, useCatalogBrowse, type AnyCard } from '../hooks/useCards';
+import { useIsMobileViewport } from '../hooks/useMotionPreferences';
 import { useGame } from '../contexts/GameContext';
 import { useCardModal } from '../contexts/CardModalContext';
 import { PageShell, PageHeader, FilterChip } from '../components/layout/PageShell';
@@ -19,11 +20,11 @@ import { FilterRail } from '../features/catalog/FilterRail';
 import {
   type CatalogSort,
   type CatalogState,
+  CLEARED_FILTERS,
   PRICE_BANDS,
   QUICK_FILTERS,
   activeFacetCount,
-  applyCatalogFilters,
-  facetOptions,
+  hasActiveFilters,
   parseCatalogState,
   writeCatalogState,
 } from '../features/catalog/catalogFilters';
@@ -40,8 +41,59 @@ const SORT_LABELS: Record<CatalogSort, string> = {
   'set-desc': 'Set, Z to A',
   'date-new': 'Newest set first',
   'date-old': 'Oldest set first',
-  rarity: 'Rarity',
+  rarity: 'Rarity, scarcest first',
 };
+
+/** Below this width the filter rail becomes a drawer (Tailwind's lg breakpoint). */
+const DRAWER_BELOW = 1023;
+
+/* ───────────── where the reader was, for Back and reload ───────────── */
+
+const RETURN_KEY = 'tcg.catalog.return';
+const RETURN_KEEP = 20;
+
+interface ReturnPoint {
+  /** History entry the view belongs to, plus its query string: the first entry of every tab shares a key. */
+  key: string;
+  search: string;
+  /** Cards that were loaded, so the same rows exist to scroll back to. */
+  count: number;
+  y: number;
+  /** The card that was opened, to put focus back on its tile. */
+  focusId: string | null;
+}
+
+function readReturnPoints(): ReturnPoint[] {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(RETURN_KEY) || '[]');
+    return Array.isArray(parsed) ? (parsed as ReturnPoint[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveReturnPoint(point: ReturnPoint): void {
+  try {
+    const rest = readReturnPoints().filter((p) => p.key !== point.key);
+    sessionStorage.setItem(RETURN_KEY, JSON.stringify([...rest, point].slice(-RETURN_KEEP)));
+  } catch {
+    /* storage unavailable: Back simply starts at the top */
+  }
+}
+
+function findReturnPoint(key: string, search: string): ReturnPoint | null {
+  return readReturnPoints().find((p) => p.key === key && p.search === search) ?? null;
+}
+
+/** The control that opens the filters: the toolbar's, or the landing header's. */
+function findFiltersTrigger(root: HTMLElement | null): HTMLElement | null {
+  if (!root) return null;
+  return (
+    root.querySelector<HTMLElement>('[data-filters-trigger]') ??
+    Array.from(root.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Filters') ??
+    null
+  );
+}
 
 function CatalogSearch({
   value,
@@ -86,7 +138,7 @@ function CatalogSearch({
         placeholder={placeholder}
         aria-busy={loading}
         autoComplete="off"
-        className="input h-10 w-full pl-9 pr-9 [&::-webkit-search-cancel-button]:hidden"
+        className="input h-10 w-full pl-9 pr-10 [&::-webkit-search-cancel-button]:hidden"
       />
       {loading ? (
         <span
@@ -99,8 +151,9 @@ function CatalogSearch({
           onClick={() => {
             setDraft('');
             onCommit('');
+            document.getElementById('catalog-q')?.focus();
           }}
-          className="absolute right-1.5 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded text-ink-muted hover:text-ink-primary"
+          className="absolute right-0 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded text-ink-muted hover:text-ink-primary"
           aria-label="Clear search"
         >
           <X className="h-4 w-4" aria-hidden />
@@ -111,69 +164,89 @@ function CatalogSearch({
 }
 
 /**
- * Catalog. View state (query, sort, view, filters) lives in the URL so a
- * filtered view can be shared and the back button restores it.
+ * Catalog. View state (query, sort, view, filters, the filter panel) lives in
+ * the URL so a filtered view can be shared and the back button restores it.
+ * Filters are available before any search: with no query they narrow the
+ * whole catalog, and every count describes all matching cards, not a page.
  */
 export function BrowsePage() {
   const { game, isPokemon, isOnePiece } = useGame();
   const { openCard } = useCardModal();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const navType = useNavigationType();
   const [params, setParams] = useSearchParams();
   const state = useMemo(() => parseCatalogState(params), [params]);
-  const [railOpen, setRailOpen] = useState(() => {
+  const isDrawer = useIsMobileViewport(DRAWER_BELOW);
+  const [railPref, setRailPref] = useState(() => {
     try {
       return window.localStorage.getItem('tcg.catalog.rail') !== 'closed';
     } catch {
       return true;
     }
   });
-  const [sheetOpen, setSheetOpen] = useState(false);
   const [adding, setAdding] = useState<AnyCard | null>(null);
   const [preview, setPreview] = useState<{ card: AnyCard; layoutId: string } | null>(null);
 
-  const {
-    cards,
-    isLoading,
-    error,
-    setSearchQuery,
-    setSortBy,
-    setCardLanguage,
-    refetch,
-    searchQuery,
-  } = useCards();
+  const hasQuery = state.q.trim().length > 0;
+  const resultsMode = hasQuery || hasActiveFilters(state);
+  const panelOpen = state.panel === 'filters';
 
-  // URL → data hook
-  useEffect(() => setSearchQuery(state.q), [state.q, setSearchQuery]);
-  useEffect(() => setSortBy(state.sort), [state.sort, setSortBy]);
-  useEffect(() => {
-    if (isPokemon) setCardLanguage(state.lang);
-  }, [state.lang, isPokemon, setCardLanguage]);
+  // Coming back to this history entry (Back, or a reload): load what was on screen.
+  const returning = useRef<ReturnPoint | null>(
+    navType === 'POP' ? findReturnPoint(location.key, location.search) : null
+  );
+
+  const browse = useCatalogBrowse(game, state, {
+    mode: resultsMode ? 'results' : panelOpen ? 'facets' : 'off',
+    initialCount: returning.current?.count,
+  });
+  const { cards, total, universe, facets, isLoading, error } = browse;
 
   useEffect(() => {
-    if (searchQuery.trim() && cards.length > 0 && !isLoading) markOnboardingStep('browse');
-  }, [searchQuery, cards.length, isLoading]);
+    if (hasQuery && cards.length > 0 && !isLoading) markOnboardingStep('browse');
+  }, [hasQuery, cards.length, isLoading]);
 
   const update = useCallback(
-    (patch: Partial<CatalogState>, opts: { push?: boolean } = {}) => {
+    (patch: Partial<CatalogState>, opts: { push?: boolean; state?: unknown } = {}) => {
       setParams((prev) => writeCatalogState(prev, patch), {
         replace: !opts.push,
         preventScrollReset: true,
+        state: opts.state,
       });
     },
     [setParams]
   );
 
+  // The search box sits in the landing header before a search and in the toolbar after
+  // it; when a commit swaps one for the other, typing carries on in the new box.
+  const keepSearchFocus = useRef(false);
   const commitQuery = useCallback(
     (q: string) => {
-      // A new search starts from a clean facet slate: old set/rarity picks rarely apply.
-      const patch: Partial<CatalogState> = { q, set: '', rarity: '', type: '', finish: '' };
+      keepSearchFocus.current = document.activeElement?.id === 'catalog-q';
+      const patch: Partial<CatalogState> = { q };
       if (queryContainsCjk(q)) patch.lang = 'ja';
       update(patch);
     },
     [update]
   );
 
-  const setRail = (open: boolean) => {
-    setRailOpen(open);
+  useLayoutEffect(() => {
+    if (!keepSearchFocus.current) return;
+    keepSearchFocus.current = false;
+    const input = document.getElementById('catalog-q') as HTMLInputElement | null;
+    if (!input || document.activeElement === input) return;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, [resultsMode]);
+
+  /* ── filter panel: a rail on wide screens, a drawer below ── */
+  const rootRef = useRef<HTMLDivElement>(null);
+  const railHeading = useRef<HTMLHeadingElement>(null);
+  const trigger = useRef<HTMLElement | null>(null);
+
+  const storeRailPref = (open: boolean) => {
+    setRailPref(open);
     try {
       window.localStorage.setItem('tcg.catalog.rail', open ? 'open' : 'closed');
     } catch {
@@ -181,16 +254,82 @@ export function BrowsePage() {
     }
   };
 
-  const facets = useMemo(() => facetOptions(cards), [cards]);
-  const filtered = useMemo(() => applyCatalogFilters(cards, state), [cards, state]);
-  const reveal = useIncrementalReveal(filtered);
+  const openPanel = () => {
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // A new history entry, so Back closes the panel the way it closes a sheet on a phone.
+    update({ panel: 'filters' }, { push: true, state: { panelFrom: location.search } });
+  };
+
+  const closePanel = useCallback(() => {
+    const opened = location.state as { panelFrom?: string } | null;
+    const untouched =
+      opened?.panelFrom != null &&
+      writeCatalogState(new URLSearchParams(location.search), { panel: '' }).toString() ===
+        new URLSearchParams(opened.panelFrom).toString();
+    // Nothing was changed while it was open: step back onto the entry that opened it
+    // instead of leaving a duplicate behind. Otherwise keep the chosen filters.
+    if (untouched) navigate(-1);
+    else update({ panel: '' });
+  }, [location.search, location.state, navigate, update]);
+
+  const railVisible = !isDrawer && (panelOpen || (resultsMode && railPref));
+  const drawerOpen = isDrawer && panelOpen;
+
+  const toggleFilters = () => {
+    if (isDrawer) return panelOpen ? closePanel() : openPanel();
+    if (!resultsMode) return panelOpen ? closePanel() : openPanel();
+    if (railVisible) {
+      storeRailPref(false);
+      if (panelOpen) update({ panel: '' });
+    } else {
+      storeRailPref(true);
+    }
+  };
+
+  // Opening moves the keyboard into the filters; closing hands it back to the control that
+  // opened them. A drawer is modal, so it takes focus even when the page loads with it open.
+  const wasOpen = useRef(panelOpen && !isDrawer);
+  useEffect(() => {
+    if (wasOpen.current === panelOpen) return;
+    wasOpen.current = panelOpen;
+    const frame = requestAnimationFrame(() => {
+      if (panelOpen) {
+        railHeading.current?.focus();
+        return;
+      }
+      const target = trigger.current?.isConnected
+        ? trigger.current
+        : findFiltersTrigger(rootRef.current);
+      target?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [panelOpen, isDrawer]);
+
+  const onRailKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    // Opened from the landing page: Escape closes it. Beside results the rail is a
+    // standing part of the page, so Escape only steps back to its toggle.
+    if (panelOpen && !resultsMode) closePanel();
+    else findFiltersTrigger(rootRef.current)?.focus();
+  };
+
+  /* ── results ── */
   const facetCount = activeFacetCount(state);
-  const hasQuery = state.q.trim().length > 0;
   const gameLabel = isOnePiece ? 'One Piece' : 'Pokémon';
   const typeLabel = isOnePiece ? 'Colour' : 'Type';
+  const resetFilters = () => update(CLEARED_FILTERS);
+  /** The settled total. null while a count is on its way: a pending count is not zero. */
+  const settled = isLoading ? null : total;
+  const counted = settled != null;
 
-  const resetFilters = () =>
-    update({ set: '', rarity: '', type: '', price: 'all', quick: 'all', finish: '' });
+  const reveal = useIncrementalReveal({
+    loaded: cards.length,
+    pageSize: CATALOG_PAGE_SIZE,
+    hasMore: browse.hasMore,
+    busy: browse.isLoadingMore || isLoading,
+    loadMore: browse.loadMore,
+  });
 
   const activeTokens: { key: keyof CatalogState; label: string }[] = [];
   if (state.set) activeTokens.push({ key: 'set', label: state.set });
@@ -202,10 +341,78 @@ export function BrowsePage() {
       key: 'price',
       label: PRICE_BANDS.find((b) => b.value === state.price)?.label ?? state.price,
     });
-
   const quickFilters = QUICK_FILTERS.filter((f) => !f.pokemonOnly || isPokemon);
-  const showRail = hasQuery && !error && cards.length > 0;
-  const resultsRef = useRef<HTMLDivElement>(null);
+
+  const ofUniverse =
+    settled != null && universe != null && universe !== settled
+      ? ` of ${universe.toLocaleString()}`
+      : '';
+  const matchVerb = settled === 1 && !ofUniverse ? 'card matches' : 'cards match';
+  const matchLine =
+    settled == null
+      ? 'Counting matching cards'
+      : `${settled.toLocaleString()}${ofUniverse} ${gameLabel} ${matchVerb} ${
+          hasQuery ? `“${state.q}”` : 'these filters'
+        }`;
+
+  // One polite announcement per settled count, instead of re-reading the whole grid.
+  const announcement = error
+    ? 'The catalog did not load.'
+    : browse.needsScope || settled == null || !resultsMode
+      ? ''
+      : settled === 0
+        ? 'No cards match.'
+        : `${settled.toLocaleString()} ${settled === 1 ? 'card matches' : 'cards match'}.`;
+
+  /* ── return point ── */
+  const leaving = useRef({ count: cards.length, focusId: null as string | null });
+  leaving.current.count = cards.length;
+  const here = useRef({ key: location.key, search: location.search });
+  here.current = { key: location.key, search: location.search };
+
+  const rememberPlace = useCallback((focusId?: string) => {
+    if (focusId) leaving.current.focusId = focusId;
+    saveReturnPoint({
+      ...here.current,
+      count: leaving.current.count,
+      y: window.scrollY,
+      focusId: leaving.current.focusId,
+    });
+  }, []);
+
+  // A layout cleanup runs before the next page's layout effects, so the scroll
+  // position is still this page's when it is read.
+  useLayoutEffect(() => {
+    const onHide = () => rememberPlace();
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      rememberPlace();
+    };
+  }, [rememberPlace]);
+
+  useEffect(() => {
+    const point = returning.current;
+    if (!point || isLoading) return;
+    if (cards.length === 0) {
+      if (counted || error) returning.current = null;
+      return;
+    }
+    returning.current = null;
+    requestAnimationFrame(() => {
+      window.scrollTo(0, point.y);
+      if (!point.focusId) return;
+      const tile = Array.from(
+        rootRef.current?.querySelectorAll<HTMLElement>('[data-card-id]') ?? []
+      ).find((el) => el.dataset.cardId === point.focusId);
+      tile?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+    });
+  }, [cards.length, isLoading, counted, error]);
+
+  const open = (card: AnyCard) => {
+    rememberPlace(card.id);
+    openCard(card as PokemonCard);
+  };
 
   const rail = (
     <FilterRail
@@ -215,290 +422,324 @@ export function BrowsePage() {
       onChange={(p) => update(p)}
       onReset={resetFilters}
       activeCount={facetCount}
+      headingRef={railHeading}
+      note={
+        hasQuery
+          ? 'Counts cover every card matching the search.'
+          : isOnePiece && !state.set
+            ? 'Choose a set or search a name; the other filters then apply to those cards.'
+            : `Counts cover the whole ${gameLabel} catalog.`
+      }
     />
+  );
+
+  const railAside = railVisible ? (
+    <aside
+      id="catalog-rail"
+      aria-label="Catalog filters"
+      onKeyDown={onRailKeyDown}
+      className="self-start lg:sticky lg:top-[calc(var(--header-h)+16px)] lg:max-h-[calc(100dvh-var(--header-h)-32px)] lg:overflow-y-auto lg:pr-2"
+    >
+      {rail}
+    </aside>
+  ) : null;
+
+  const drawer = (
+    <Modal
+      isOpen={drawerOpen}
+      onClose={closePanel}
+      size="medium"
+      ariaLabel="Catalog filters"
+      footer={
+        <div className="flex items-center justify-between gap-3">
+          <span className="font-mono text-[12.5px] text-ink-muted" aria-live="polite">
+            {browse.needsScope
+              ? 'Choose a set or search'
+              : settled != null
+                ? `${settled.toLocaleString()} ${settled === 1 ? 'card' : 'cards'}`
+                : 'Counting cards'}
+          </span>
+          <button type="button" className="btn-primary min-h-[44px]" onClick={closePanel}>
+            {resultsMode ? 'Show results' : 'Done'}
+          </button>
+        </div>
+      }
+    >
+      {rail}
+    </Modal>
   );
 
   const searchBox = (
     <CatalogSearch
       value={state.q}
       onCommit={commitQuery}
-      loading={isLoading}
+      loading={resultsMode && isLoading}
       placeholder={
         isOnePiece ? 'Search by name, set or code, e.g. OP05-119' : 'Search by name, set or number'
       }
     />
   );
 
-  if (!hasQuery) {
-    return (
-      <PageShell wide className="space-y-5">
-        <DiscoverShowcase
-          search={searchBox}
-          onSearch={(q, patch) =>
-            update(
-              { q, set: '', rarity: '', type: '', finish: '', ...(patch as Partial<CatalogState>) },
-              { push: true }
-            )
-          }
-          onAdvanced={() => document.getElementById('catalog-q')?.focus()}
-        />
-      </PageShell>
-    );
-  }
-
   return (
     <PageShell wide className="space-y-5">
-      <PageHeader
-        title="Catalog"
-        meta={
-          hasQuery && !isLoading && !error && cards.length > 0
-            ? `${filtered.length.toLocaleString()} of ${cards.length.toLocaleString()} ${gameLabel} cards match “${state.q}”`
-            : `Every printed ${gameLabel} card, with market prices`
-        }
-      />
+      <div ref={rootRef} className="space-y-5">
+        {/* Slot kept in both modes so the grid below, and the rail in it, never remounts. */}
+        {resultsMode ? (
+          <div className="space-y-5">
+            <PageHeader
+              title="Catalog"
+              meta={error || browse.needsScope ? `Every printed ${gameLabel} card` : matchLine}
+            />
+            <p role="status" data-testid="catalog-status" className="sr-only">
+              {announcement}
+            </p>
 
-      {/* Toolbar: search, language, sort, view, filters */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex w-full min-w-0 items-center gap-2 lg:w-auto lg:flex-1">
-          <CatalogSearch
-            value={state.q}
-            onCommit={commitQuery}
-            loading={isLoading}
-            placeholder={
-              isOnePiece
-                ? 'Search by name, set or code, e.g. OP05-119'
-                : 'Search by name, set or number'
-            }
-          />
-        </div>
-        {isPokemon ? (
-          <div className="segmented" role="radiogroup" aria-label="Card language">
-            {(['en', 'ja'] as const).map((l) => (
-              <button
-                key={l}
-                type="button"
-                role="radio"
-                aria-checked={state.lang === l}
-                onClick={() => update({ lang: l })}
+            {/* Toolbar: search, language, sort, view, filters */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex w-full min-w-0 items-center gap-2 lg:w-auto lg:flex-1">
+                {searchBox}
+              </div>
+              {isPokemon ? (
+                <div className="segmented" role="radiogroup" aria-label="Card language">
+                  {(['en', 'ja'] as const).map((l) => (
+                    <button
+                      key={l}
+                      type="button"
+                      role="radio"
+                      aria-checked={state.lang === l}
+                      onClick={() => update({ lang: l })}
+                    >
+                      {l === 'en' ? 'English' : 'Japanese'}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <label className="sr-only" htmlFor="catalog-sort">
+                Sort by
+              </label>
+              <select
+                id="catalog-sort"
+                value={state.sort}
+                onChange={(e) => update({ sort: e.target.value as CatalogSort })}
+                className="input h-10 w-auto min-w-0 pr-8 text-[13px]"
               >
-                {l === 'en' ? 'English' : 'Japanese'}
+                {(Object.keys(SORT_LABELS) as CatalogSort[])
+                  .filter((s) => isOnePiece || (s !== 'set-asc' && s !== 'set-desc'))
+                  .map((s) => (
+                    <option key={s} value={s}>
+                      {SORT_LABELS[s]}
+                    </option>
+                  ))}
+              </select>
+              <div className="segmented" role="radiogroup" aria-label="Layout">
+                {(['grid', 'compact', 'list'] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="radio"
+                    aria-checked={state.view === v}
+                    onClick={() => update({ view: v })}
+                  >
+                    {v === 'grid' ? 'Large' : v === 'compact' ? 'Compact' : 'Research'}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                data-filters-trigger
+                onClick={toggleFilters}
+                aria-expanded={isDrawer ? drawerOpen : railVisible}
+                aria-controls={isDrawer ? undefined : 'catalog-rail'}
+                aria-haspopup={isDrawer ? 'dialog' : undefined}
+                className="btn-secondary h-10 max-lg:min-h-[44px]"
+              >
+                <SlidersHorizontal className="h-4 w-4" aria-hidden />
+                {!isDrawer && railVisible ? 'Hide filters' : 'Filters'}
+                {facetCount > 0 ? (
+                  <span className="font-mono text-[12px] text-accent">
+                    <span aria-hidden>{facetCount}</span>
+                    <span className="sr-only">{facetCount} active</span>
+                  </span>
+                ) : null}
               </button>
-            ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {quickFilters.map((f) => (
+                <FilterChip
+                  key={f.value}
+                  active={state.quick === f.value}
+                  onClick={() => update({ quick: state.quick === f.value ? 'all' : f.value })}
+                >
+                  {f.label}
+                </FilterChip>
+              ))}
+              {activeTokens.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => update({ [t.key]: t.key === 'price' ? 'all' : '' })}
+                  className="inline-flex h-8 items-center gap-1 rounded-full bg-accent-muted px-3 text-[13px] text-accent hover:underline"
+                >
+                  <span className="sr-only">Remove filter: </span>
+                  {t.label}
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              ))}
+              {facetCount > 0 || state.quick !== 'all' ? (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="h-8 px-2 text-[13px] text-ink-muted hover:text-ink-primary"
+                >
+                  Clear all
+                </button>
+              ) : null}
+              {isPokemon ? (
+                <p className="w-full text-[11.5px] text-ink-muted sm:ml-auto sm:w-auto">
+                  Movement compares the latest TCGplayer market price with the same source 7 and 30
+                  days earlier.
+                </p>
+              ) : null}
+            </div>
           </div>
         ) : null}
-        <label className="sr-only" htmlFor="catalog-sort">
-          Sort by
-        </label>
-        <select
-          id="catalog-sort"
-          value={state.sort}
-          onChange={(e) => update({ sort: e.target.value as CatalogSort })}
-          className="input h-10 w-auto min-w-0 pr-8 text-[13px]"
+
+        <div
+          className={cn('grid min-w-0 gap-8', railVisible && 'lg:grid-cols-[15rem_minmax(0,1fr)]')}
         >
-          {(Object.keys(SORT_LABELS) as CatalogSort[])
-            .filter((s) => isOnePiece || (s !== 'set-asc' && s !== 'set-desc'))
-            .map((s) => (
-              <option key={s} value={s}>
-                {SORT_LABELS[s]}
-              </option>
-            ))}
-        </select>
-        <div className="segmented" role="radiogroup" aria-label="Layout">
-          {(['grid', 'compact', 'list'] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              role="radio"
-              aria-checked={state.view === v}
-              onClick={() => update({ view: v })}
-            >
-              {v === 'grid' ? 'Large' : v === 'compact' ? 'Compact' : 'Research'}
-            </button>
-          ))}
-        </div>
-        {showRail ? (
-          <>
-            <button
-              type="button"
-              onClick={() => setRail(!railOpen)}
-              aria-expanded={railOpen}
-              aria-controls="catalog-rail"
-              className="btn-secondary hidden h-10 lg:inline-flex"
-            >
-              <SlidersHorizontal className="h-4 w-4" aria-hidden />
-              {railOpen ? 'Hide filters' : 'Filters'}
-              {facetCount > 0 ? (
-                <span className="font-mono text-[12px] text-accent">{facetCount}</span>
-              ) : null}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSheetOpen(true)}
-              className="btn-secondary h-10 lg:hidden"
-            >
-              <SlidersHorizontal className="h-4 w-4" aria-hidden />
-              Filters
-              {facetCount > 0 ? (
-                <span className="font-mono text-[12px] text-accent">{facetCount}</span>
-              ) : null}
-            </button>
-          </>
-        ) : null}
-      </div>
+          {railAside}
 
-      {hasQuery ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {quickFilters.map((f) => (
-            <FilterChip
-              key={f.value}
-              active={state.quick === f.value}
-              onClick={() => update({ quick: state.quick === f.value ? 'all' : f.value })}
-            >
-              {f.label}
-            </FilterChip>
-          ))}
-          {activeTokens.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => update({ [t.key]: t.key === 'price' ? 'all' : '' })}
-              className="inline-flex h-8 items-center gap-1 rounded-full bg-accent-muted px-3 text-[13px] text-accent hover:underline"
-            >
-              {t.label}
-              <X className="h-3.5 w-3.5" aria-hidden />
-              <span className="sr-only">Remove filter</span>
-            </button>
-          ))}
-          {facetCount > 0 || state.quick !== 'all' ? (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="h-8 px-2 text-[13px] text-ink-muted hover:text-ink-primary"
-            >
-              Clear all
-            </button>
-          ) : null}
-          {isPokemon ? (
-            <p className="w-full text-[11.5px] text-ink-muted sm:ml-auto sm:w-auto">
-              Weekly movement compares the Cardmarket trend with its 7- and 30-day averages.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div
-        className={cn(
-          'grid min-w-0 gap-8',
-          showRail && railOpen && 'lg:grid-cols-[15rem_minmax(0,1fr)]'
-        )}
-      >
-        {showRail && railOpen ? (
-          <aside
-            id="catalog-rail"
-            aria-label="Catalog filters"
-            className="hidden self-start lg:sticky lg:top-[calc(var(--header-h)+16px)] lg:block lg:max-h-[calc(100dvh-var(--header-h)-32px)] lg:overflow-y-auto lg:pr-2"
-          >
-            {rail}
-          </aside>
-        ) : null}
-
-        <div ref={resultsRef} className="min-w-0" aria-live="polite" aria-busy={isLoading}>
-          {error ? (
-            <Unavailable title="The catalog did not load">
-              {error}{' '}
-              <button type="button" onClick={refetch} className="text-accent hover:underline">
-                Try again
-              </button>
-            </Unavailable>
-          ) : isLoading && cards.length === 0 ? (
-            <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {Array.from({ length: 10 }).map((_, i) => (
-                <div key={i}>
-                  <div className="skeleton aspect-[63/88] rounded-md" />
-                  <div className="skeleton mt-2.5 h-3.5 w-3/4 rounded" />
-                  <div className="skeleton mt-1.5 h-3 w-1/2 rounded" />
-                </div>
-              ))}
+          {!resultsMode ? (
+            <div className="min-w-0">
+              <DiscoverShowcase
+                search={searchBox}
+                onSearch={(q, patch) =>
+                  update(
+                    { q, ...CLEARED_FILTERS, ...(patch as Partial<CatalogState>) },
+                    { push: true }
+                  )
+                }
+                onAdvanced={toggleFilters}
+              />
             </div>
-          ) : cards.length === 0 ? (
-            <Unavailable title={`No cards match “${state.q}”`}>
-              Check the spelling, try fewer words, or search by set name or card number.
-              {isPokemon && state.lang === 'en' ? (
-                <>
-                  {' '}
+          ) : (
+            <div className="min-w-0" aria-busy={isLoading}>
+              {error ? (
+                <Unavailable title="The catalog did not load">
+                  {error}{' '}
                   <button
                     type="button"
-                    onClick={() => update({ lang: 'ja' })}
+                    onClick={browse.refetch}
                     className="text-accent hover:underline"
                   >
-                    Search Japanese cards instead
+                    Try again
                   </button>
-                </>
-              ) : null}
-            </Unavailable>
-          ) : filtered.length === 0 ? (
-            <Unavailable title="No cards match these filters">
-              {cards.length.toLocaleString()} cards match the search, but none pass the current
-              filters.{' '}
-              <button type="button" onClick={resetFilters} className="text-accent hover:underline">
-                Clear filters
-              </button>
-            </Unavailable>
-          ) : (
-            <>
-              {state.view === 'list' ? (
-                <CatalogTable
-                  cards={reveal.visible}
-                  game={game}
-                  onOpen={(c) => openCard(c as PokemonCard)}
-                  onAdd={setAdding}
-                />
+                </Unavailable>
+              ) : browse.needsScope ? (
+                <Unavailable title="Choose a set or search a name">
+                  {gameLabel} filters apply to the cards of a set or a search. Pick a set in the
+                  filters, or type a name above.
+                </Unavailable>
+              ) : cards.length === 0 && !counted ? (
+                <div
+                  className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+                  data-testid="catalog-loading"
+                >
+                  {Array.from({ length: 10 }).map((_, i) => (
+                    <div key={i}>
+                      <div className="skeleton aspect-[63/88] rounded-md" />
+                      <div className="skeleton mt-2.5 h-3.5 w-3/4 rounded" />
+                      <div className="skeleton mt-1.5 h-3 w-1/2 rounded" />
+                    </div>
+                  ))}
+                </div>
+              ) : settled === 0 && (universe ?? 0) === 0 ? (
+                <Unavailable
+                  title={hasQuery ? `No cards match “${state.q}”` : 'No cards match these filters'}
+                >
+                  Check the spelling, try fewer words, or search by set name or card number.
+                  {isPokemon && state.lang === 'en' && hasQuery ? (
+                    <>
+                      {' '}
+                      <button
+                        type="button"
+                        onClick={() => update({ lang: 'ja' })}
+                        className="text-accent hover:underline"
+                      >
+                        Search Japanese cards instead
+                      </button>
+                    </>
+                  ) : null}
+                </Unavailable>
+              ) : settled === 0 ? (
+                <Unavailable title="No cards match these filters">
+                  {(universe ?? 0).toLocaleString()}{' '}
+                  {universe === 1 ? 'card matches' : 'cards match'}{' '}
+                  {hasQuery ? 'the search' : 'before filters'}, but none pass the current filters.{' '}
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="text-accent hover:underline"
+                  >
+                    Clear filters
+                  </button>
+                </Unavailable>
               ) : (
-                <CatalogGrid
-                  cards={reveal.visible}
-                  game={game}
-                  dense={state.view === 'compact'}
-                  onOpen={(c) => openCard(c as PokemonCard)}
-                  onAdd={setAdding}
-                  onPreview={(card, layoutId) => setPreview({ card, layoutId })}
-                />
+                <>
+                  {browse.cappedAt != null ? (
+                    <Unavailable
+                      compact
+                      className="mb-5"
+                      title="This search is wider than one answer"
+                    >
+                      The catalog returned its first {browse.cappedAt.toLocaleString()} matches, so
+                      filters and sorting cover those. Add a word to narrow the search.
+                    </Unavailable>
+                  ) : null}
+                  <div className={cn(isLoading && 'opacity-60 transition-opacity')}>
+                    {state.view === 'list' ? (
+                      <CatalogTable cards={cards} game={game} onOpen={open} onAdd={setAdding} />
+                    ) : (
+                      <CatalogGrid
+                        cards={cards}
+                        game={game}
+                        dense={state.view === 'compact'}
+                        onOpen={open}
+                        onAdd={setAdding}
+                        onPreview={(card, layoutId) => setPreview({ card, layoutId })}
+                      />
+                    )}
+                  </div>
+                  <div className="mt-8 flex flex-col items-center gap-3">
+                    {reveal.autoMode ? (
+                      <div ref={reveal.sentinelRef} className="h-px w-full" aria-hidden />
+                    ) : null}
+                    <p className="font-mono text-[12px] tabular-nums text-ink-muted">
+                      Showing {cards.length.toLocaleString()}
+                      {settled != null ? ` of ${settled.toLocaleString()}` : ''}
+                    </p>
+                    {browse.hasMore && !reveal.autoMode ? (
+                      <button
+                        type="button"
+                        onClick={browse.loadMore}
+                        disabled={browse.isLoadingMore}
+                        className="btn-secondary min-h-[44px]"
+                      >
+                        {browse.isLoadingMore
+                          ? 'Loading more'
+                          : `Show ${Math.min(CATALOG_PAGE_SIZE, (settled ?? cards.length) - cards.length)} more`}
+                      </button>
+                    ) : null}
+                  </div>
+                </>
               )}
-              <div className="mt-8 flex flex-col items-center gap-3">
-                {reveal.autoMode ? (
-                  <div ref={reveal.sentinelRef} className="h-px w-full" aria-hidden />
-                ) : null}
-                <p className="font-mono text-[12px] tabular-nums text-ink-muted">
-                  Showing {reveal.count.toLocaleString()} of {filtered.length.toLocaleString()}
-                </p>
-                {reveal.hasMore && !reveal.autoMode ? (
-                  <button type="button" onClick={reveal.loadMore} className="btn-secondary">
-                    Show {Math.min(reveal.pageSize, filtered.length - reveal.count)} more
-                  </button>
-                ) : null}
-              </div>
-            </>
+            </div>
           )}
         </div>
       </div>
 
-      <Modal
-        isOpen={sheetOpen}
-        onClose={() => setSheetOpen(false)}
-        size="medium"
-        ariaLabel="Catalog filters"
-        footer={
-          <div className="flex items-center justify-between gap-3 px-5 py-3">
-            <span className="font-mono text-[12.5px] text-ink-muted">
-              {filtered.length.toLocaleString()} cards
-            </span>
-            <button type="button" className="btn-primary" onClick={() => setSheetOpen(false)}>
-              Show results
-            </button>
-          </div>
-        }
-      >
-        {rail}
-      </Modal>
+      {drawer}
 
       <CardSpotlight
         card={(preview?.card as PokemonCard) ?? null}
@@ -511,7 +752,7 @@ export function BrowsePage() {
             onDetails={() => {
               const c = preview.card;
               setPreview(null);
-              openCard(c as PokemonCard);
+              open(c);
             }}
             onAdd={() => {
               const c = preview.card;

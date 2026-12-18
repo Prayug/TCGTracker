@@ -1,75 +1,188 @@
 """
-Evaluate axis models on a holdout split and write a short report.
+Evaluate the grading providers on genuinely held-out, genuinely labelled cards.
 
-Usage:
-  python -m ml.eval_report --data ml/data/crops --models-dir models
+  python -m ml.eval_report --manifest ml/data/manifest.json --images ml/data/raw
+
+Rules this script enforces:
+
+- It only reads rows the manifest marks as the test split, and it refuses to
+  run when the manifest lets linked images cross splits.
+- A row counts only when its label is a grading-company grade for a real
+  photographed card and the grade is not visible in the image. Synthetic
+  images, listing-title labels and slab photos are counted and excluded.
+- With fewer than ml.manifest.MIN_EVAL_SPECIMENS such specimens it reports
+  "not measured" for every provider. It never falls back to training crops.
+- The classical baseline, each ONNX specialist and the fused score are scored
+  independently against the same cards, next to a constant-guess baseline.
+
+The label is one overall grade per card, so per-axis numbers measure agreement
+with the overall grade (weak supervision), and the report says so.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
+from collections import Counter
 from pathlib import Path
+from typing import Any
 
-import cv2
-import numpy as np
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import numpy as np  # noqa: E402
+
+from ml import manifest as mf  # noqa: E402
+
+AXES = ("corners", "edges", "surface")
+PROVIDERS = ("classical", "onnx", "fusion")
+NOT_MEASURED = "not measured"
 
 
-def eval_onnx(models_dir: Path, data_dir: Path) -> dict:
-    try:
-        import onnxruntime as ort
-    except ImportError:
-        return {"error": "onnxruntime not installed"}
+def not_measured_report(reason: str, summary: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
+        "status": NOT_MEASURED,
+        "reason": reason,
+        "specimens": 0,
+        "manifest": summary,
+        "axes": {axis: {provider: NOT_MEASURED for provider in PROVIDERS} for axis in AXES},
+        "overall": {"classical": NOT_MEASURED},
+    }
 
-    index = json.loads((data_dir / "index.json").read_text())
-    report: dict = {"axes": {}}
 
-    for axis in ("corners", "edges", "surface"):
-        onnx_path = models_dir / f"{axis}.onnx"
-        if not onnx_path.exists():
-            report["axes"][axis] = {"skipped": True, "reason": "missing onnx"}
+def _metrics(pred: list[float], true: list[float], seed: int) -> dict[str, Any]:
+    p = np.asarray(pred, dtype=np.float64)
+    t = np.asarray(true, dtype=np.float64)
+    err = np.abs(p - t)
+    rng = np.random.default_rng(seed)
+    boots = [float(err[rng.integers(0, len(err), len(err))].mean()) for _ in range(1000)]
+    return {
+        "n": int(len(err)),
+        "mae": round(float(err.mean()), 3),
+        "maeCi95": [round(float(np.percentile(boots, 2.5)), 3), round(float(np.percentile(boots, 97.5)), 3)],
+        "withinHalf": round(float((err <= 0.5).mean()), 3),
+        "withinOne": round(float((err <= 1.0).mean()), 3),
+        "bias": round(float((p - t).mean()), 3),
+    }
+
+
+def evaluate(manifest: dict[str, Any], images_root: Path, *, seed: int = 0) -> dict[str, Any]:
+    problems = mf.verify(manifest)
+    if problems:
+        report = not_measured_report("The manifest lets linked images cross splits: " + "; ".join(problems[:3]))
+        report["manifestProblems"] = problems
+        return report
+
+    summary = mf.summarize(manifest)
+    rows = mf.evaluation_rows(manifest)
+    specimens = {row["group"] for row in rows}
+    if len(specimens) < mf.MIN_EVAL_SPECIMENS:
+        return not_measured_report(
+            f"{len(specimens)} held-out specimens with a real grade; at least {mf.MIN_EVAL_SPECIMENS} are needed.",
+            summary,
+        )
+
+    import cv2
+
+    from card_geometry import localize_card, rectify
+    from extraction import normalize_canonical
+    from model_inference import fuse, predict_classical, predict_onnx
+
+    # One front image per specimen, chosen by id, so a card with retakes counts once.
+    chosen: dict[str, dict[str, Any]] = {}
+    for row in sorted(rows, key=lambda r: str(r["id"])):
+        if row.get("side", "front") == "front":
+            chosen.setdefault(row["group"], row)
+
+    truth: list[float] = []
+    preds: dict[str, dict[str, list[float]]] = {axis: {p: [] for p in PROVIDERS} for axis in AXES}
+    skipped: Counter[str] = Counter()
+    for row in chosen.values():
+        bgr = cv2.imread(str(images_root / row["file"]))
+        if bgr is None:
+            skipped["image missing or unreadable"] += 1
             continue
-        sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
-        items = [x for x in index if x["axis"] == axis][-200:]  # holdout-ish tail
-        errs = []
-        within1 = 0
-        for row in items:
-            bgr = cv2.imread(str(data_dir / row["file"]))
-            if bgr is None:
-                continue
-            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-            resized = cv2.resize(rgb, (224, 224)).astype(np.float32) / 255.0
-            mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-            std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
-            x = ((resized - mean) / std).transpose(2, 0, 1)[None, ...]
-            pred = float(np.asarray(sess.run(None, {"input": x})[0]).reshape(-1)[0])
-            true = float(row["grade"])
-            err = abs(pred - true)
-            errs.append(err)
-            if err <= 1.0:
-                within1 += 1
-        if not errs:
-            report["axes"][axis] = {"skipped": True, "reason": "no samples"}
+        loc = localize_card(bgr)
+        if not loc.found:
+            skipped["card outline not found"] += 1
             continue
-        report["axes"][axis] = {
-            "n": len(errs),
-            "mae": round(float(np.mean(errs)), 3),
-            "within1": round(within1 / len(errs), 3),
-        }
+        card = normalize_canonical(rectify(bgr, loc.corners))
+        row_preds: dict[str, dict[str, float]] = {}
+        for axis in AXES:
+            classical = float(predict_classical(axis, card)["score"])
+            onnx = predict_onnx(axis, card)
+            fused, _ = fuse(classical, onnx, "active")
+            if onnx is None or fused is None:
+                break
+            row_preds[axis] = {"classical": classical, "onnx": float(onnx["score"]), "fusion": float(fused)}
+        if len(row_preds) != len(AXES):
+            skipped["an ONNX model could not run"] += 1
+            continue
+        truth.append(float(row["label"]["grade"]))
+        for axis in AXES:
+            for provider in PROVIDERS:
+                preds[axis][provider].append(row_preds[axis][provider])
 
-    out = models_dir / "eval_report.json"
-    out.write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
+    if len(truth) < mf.MIN_EVAL_SPECIMENS:
+        report = not_measured_report(
+            f"Only {len(truth)} of {len(chosen)} held-out specimens could be scored; "
+            f"at least {mf.MIN_EVAL_SPECIMENS} are needed.",
+            summary,
+        )
+        report["skipped"] = dict(skipped)
+        return report
+
+    train_grades = [
+        float(r["label"]["grade"]) for r in mf.training_rows(manifest, "train") if (r.get("label") or {}).get("grade") is not None
+    ]
+    constant = float(np.median(train_grades)) if train_grades else float(np.median(truth))
+    report: dict[str, Any] = {
+        "status": "measured",
+        "reason": None,
+        "specimens": len(truth),
+        "labelScope": "overall grade per card (weak supervision for per-axis models)",
+        "manifest": summary,
+        "skipped": dict(skipped),
+        "gradeCounts": dict(sorted(Counter(str(t) for t in truth).items())),
+        "constantBaseline": {"guess": constant, **_metrics([constant] * len(truth), truth, seed)},
+        "axes": {
+            axis: {provider: _metrics(preds[axis][provider], truth, seed) for provider in PROVIDERS} for axis in AXES
+        },
+    }
+    worst = [min(preds[axis]["classical"][i] for axis in AXES) for i in range(len(truth))]
+    report["overall"] = {"classical": _metrics(worst, truth, seed)}
     return report
 
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--data", type=Path, default=Path(__file__).parent / "data" / "crops")
-    p.add_argument("--models-dir", type=Path, default=Path(__file__).resolve().parents[1] / "models")
-    args = p.parse_args()
-    eval_onnx(args.models_dir, args.data)
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--manifest", type=Path, default=ROOT / "ml" / "data" / "manifest.json")
+    parser.add_argument("--images", type=Path, default=ROOT / "ml" / "data" / "raw")
+    parser.add_argument("--out", type=Path, default=ROOT / "models" / "eval_report.json")
+    parser.add_argument("--seed", type=int, default=0)
+    args = parser.parse_args(argv)
+
+    if not args.manifest.exists():
+        try:
+            shown = args.manifest.resolve().relative_to(ROOT)
+        except ValueError:
+            shown = Path(args.manifest.name)
+        report = not_measured_report(
+            f"No manifest at {shown}. Build one with ml.datasets.prepare_crops from labelled, photographed cards."
+        )
+    else:
+        report = evaluate(mf.load(args.manifest), args.images, seed=args.seed)
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if report["status"] == NOT_MEASURED:
+        print(f"{NOT_MEASURED}: {report['reason']}")
+    else:
+        print(json.dumps(report, indent=2))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

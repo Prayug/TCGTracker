@@ -1,16 +1,68 @@
 /**
  * DB-backed buy thesis service — loads market data, graded/pop, prediction,
  * peers; runs pure analyzer; optionally persists backtest summaries.
+ *
+ * The price the analysis reasons about is one print's series on one basis:
+ * the finish asked for (or the card's default finish), from the feed the quote
+ * resolver selects for that print, with restated rows removed. See
+ * `backend/src/pricing/README.md`.
  */
 
+import { pricing } from '@tcgtracker/shared';
 import { getDb } from '../../db/database';
-import { PREDICTION_SOURCES_SQL, predictionSourceRank } from '../predictionSources';
-import type { PricePoint } from '../marketAnalyzer';
+import { annotateDailyRows, rowEvidenceKey } from '../../pricing/carryForward';
+import { loadCompletedRuns, orderFinishes, type FinishOption } from '../../pricing/observationStore';
+import { getCardQuote, type CardQuote } from '../../pricing/quoteService';
+import { PREDICTION_PRICE_SOURCES, PREDICTION_SOURCES_SQL } from '../predictionSources';
 import { analyzeBuyThesis } from './analyze';
 import { backtestBuyThesis, type BuyThesisBacktestResult } from './backtest';
 import { weightsFromEnv } from './weights';
-import type { BuyThesisAnalysis, CardMeta, GradedContext, PredictionSignalInput } from './types';
+import type {
+  BuyThesisAnalysis,
+  CardMeta,
+  DatedPricePoint,
+  GradedContext,
+  PredictionSignalInput,
+} from './types';
 import type { PeerCard } from './comparables';
+
+export interface BuyThesisOptions {
+  /** Finish to analyse, as a variant key ("holofoil"). Omit for the card's default finish. */
+  variant?: string | null;
+  /**
+   * Pin the analysis to a cutoff (a day or an instant). Omit for a live read,
+   * which takes the time once, here, and passes it down.
+   */
+  asOf?: string | Date;
+}
+
+/** What the analysis priced, in the terms the card page uses. */
+export interface ThesisPriceBasis {
+  /** Variant key of the finish analysed. */
+  finish: string;
+  finishLabel: string;
+  /** True when the caller named no finish and the card's default was used. */
+  finishDefaulted: boolean;
+  finishes: FinishOption[];
+  /** Feed whose series the analysis read; `null` when the print has no usable series. */
+  feed: string | null;
+  kind: pricing.ObservationKind | null;
+  marketplace: pricing.Marketplace | null;
+  /** "Near Mint", "Mixed conditions", …: the condition the series actually prices. */
+  condition: string | null;
+  /** Day the latest price in the series was really observed. */
+  observedDay: string | null;
+  /** Rows in the stored series that only restated an earlier figure and were left out. */
+  restatedRowsDropped: number;
+  /** The matching quote: same print, same feed. `null` when the resolver found none. */
+  quote: {
+    purpose: pricing.QuotePurpose;
+    line: pricing.QuoteReceipt['line'];
+    traceRef: string;
+  } | null;
+}
+
+export type BuyThesisResult = BuyThesisAnalysis & { priceBasis: ThesisPriceBasis };
 
 const all = <T>(sql: string, params: unknown[] = []): Promise<T[]> =>
   new Promise((resolve, reject) => {
@@ -36,155 +88,227 @@ interface MappingRow {
   cardNumber: string | null;
   rarity: string | null;
   uniqueIdentifier: string | null;
+  variantKey: string | null;
   setReleaseDate: string | null;
 }
 
-function dedupeByDate(
-  rows: Array<{
-    date: string;
-    price: number;
-    marketPrice?: number | null;
-    volume?: number | null;
-    source?: string;
-  }>
-): PricePoint[] {
-  const byDate = new Map<
-    string,
-    { date: string; price: number; marketPrice?: number; volume?: number; rank: number }
-  >();
-  for (const r of rows) {
-    const date = r.date.includes('T') ? r.date.split('T')[0] : r.date;
-    const price = r.marketPrice ?? r.price;
-    if (!(price > 0)) continue;
-    const rank = predictionSourceRank(r.source);
-    const prev = byDate.get(date);
-    if (!prev || rank < prev.rank) {
-      byDate.set(date, {
-        date,
-        price,
-        marketPrice: price,
-        volume: r.volume ?? undefined,
-        rank,
-      });
-    }
-  }
-  return [...byDate.values()]
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map(({ date, price, marketPrice, volume }) => ({ date, price, marketPrice, volume }));
+const finishKeyOf = (variantKey: string | null | undefined): string => {
+  const parsed = pricing.parseVariantKey(variantKey || 'normal');
+  return `${parsed.edition}|${parsed.finish}`;
+};
+
+interface SelectedPrint {
+  /** Any mapping of the card, for its name and set. */
+  lead: MappingRow;
+  /** The mapping of the finish being analysed; `null` when that finish is not mapped. */
+  mapping: MappingRow | null;
+  variantKey: string;
+  finishDefaulted: boolean;
+  finishes: FinishOption[];
 }
 
-async function resolveMapping(cardId: string): Promise<MappingRow | null> {
-  return get<MappingRow>(
+/**
+ * Picks the finish to analyse. A card usually has one mapping per finish, so
+ * "the card's mapping" is not one row: the finish is the one asked for, else
+ * the card's default finish (the same default the quote endpoints use).
+ */
+async function selectPrint(
+  cardId: string,
+  requestedVariant: string | null | undefined
+): Promise<SelectedPrint | null> {
+  const rows = await all<MappingRow>(
     `SELECT cm.cardId, cm.cardName, cm.setId, cm.setName, cm.cardNumber,
             COALESCE(NULLIF(TRIM(cm.rarity), ''), cc.rarity) AS rarity,
-            cm.uniqueIdentifier, cc.setReleaseDate
+            cm.uniqueIdentifier, cm.variantKey, cc.setReleaseDate
      FROM card_mappings cm
      LEFT JOIN catalog_cards cc ON cc.cardId = cm.cardId
      WHERE cm.cardId = ?
-     LIMIT 1`,
+     ORDER BY cm.uniqueIdentifier ASC`,
     [cardId]
   );
+  if (rows.length === 0) return null;
+  // A channel-keyed mapping ("cardmarket") is an older identifier for a finish
+  // that also has a mapping under its real name; the real one wins.
+  const ordered = [...rows].sort(
+    (x, y) =>
+      Number(/cardmarket/i.test(x.variantKey ?? '')) -
+      Number(/cardmarket/i.test(y.variantKey ?? ''))
+  );
+  const finishes = orderFinishes(ordered.map((row) => row.variantKey || 'normal'));
+  const requested =
+    requestedVariant && requestedVariant.trim() !== '' ? requestedVariant.trim() : null;
+  const variantKey = requested ?? finishes[0].variantKey;
+  const wanted = finishKeyOf(variantKey);
+  return {
+    lead: ordered[0],
+    mapping: ordered.find((row) => finishKeyOf(row.variantKey) === wanted) ?? null,
+    variantKey,
+    finishDefaulted: requested == null,
+    finishes,
+  };
 }
 
+interface HistoryRow {
+  uniqueIdentifier: string;
+  date: string;
+  source: string;
+  price: number | null;
+  marketPrice: number | null;
+  lowPrice: number | null;
+  highPrice: number | null;
+  volume: number | null;
+}
+
+interface LoadedHistory {
+  points: DatedPricePoint[];
+  /** Feed the series was read from. */
+  feed: string | null;
+  restatedRowsDropped: number;
+}
+
+/**
+ * One feed's real observations for one print. Rows that only restate an
+ * earlier figure (a copy onto a day with no update run, a catalog or guide
+ * value filed again unchanged) are not price points and are left out, so a
+ * figure is never counted as fresh evidence on days it was not observed.
+ *
+ * The series never switches feed from day to day: `preferredFeed` (the feed
+ * the resolver selected for this print) is used when it has rows, otherwise
+ * the feed with the most recent real observation.
+ */
 async function loadPriceHistory(
   uniqueIdentifier: string | null,
-  cardId: string
-): Promise<{
-  points: PricePoint[];
-  alternateSourcePrices: number[];
-}> {
-  if (!uniqueIdentifier) {
-    return { points: [], alternateSourcePrices: [] };
-  }
-  const rows = await all<{
-    date: string;
-    price: number;
-    marketPrice: number | null;
-    volume: number | null;
-    source: string;
-  }>(
-    `SELECT date, price, marketPrice, volume, source FROM price_history
+  preferredFeed: string | null
+): Promise<LoadedHistory> {
+  if (!uniqueIdentifier) return { points: [], feed: null, restatedRowsDropped: 0 };
+  const raw = await all<HistoryRow>(
+    `SELECT uniqueIdentifier, date, source, price, marketPrice, lowPrice, highPrice, volume
+     FROM price_history
      WHERE uniqueIdentifier = ? AND source IN (${PREDICTION_SOURCES_SQL})
-     ORDER BY date ASC`,
+     ORDER BY date ASC, source ASC`,
     [uniqueIdentifier]
   );
+  const rows = raw
+    .map((row) => ({ ...row, date: row.date.slice(0, 10) }))
+    .filter((row) => (row.marketPrice ?? row.price ?? 0) > 0);
+  if (rows.length === 0) return { points: [], feed: null, restatedRowsDropped: 0 };
 
-  const points = dedupeByDate(rows);
-
-  // Same-day alternate sources for inconsistency check (latest date)
-  const alternateSourcePrices: number[] = [];
-  if (points.length > 0) {
-    const lastDate = points[points.length - 1].date;
-    const sameDay = rows.filter((r) => {
-      const d = r.date.includes('T') ? r.date.split('T')[0] : r.date;
-      return d === lastDate;
-    });
-    const preferred = points[points.length - 1].price;
-    for (const r of sameDay) {
-      const p = r.marketPrice ?? r.price;
-      if (p > 0 && Math.abs(p - preferred) > 0.001) alternateSourcePrices.push(p);
+  const evidence = annotateDailyRows(rows, await loadCompletedRuns(rows[0].date));
+  const realBySource = new Map<string, HistoryRow[]>();
+  const droppedBySource = new Map<string, number>();
+  for (const row of rows) {
+    if (evidence.get(rowEvidenceKey(row))?.carriedForward) {
+      droppedBySource.set(row.source, (droppedBySource.get(row.source) ?? 0) + 1);
+      continue;
     }
+    const list = realBySource.get(row.source);
+    if (list) list.push(row);
+    else realBySource.set(row.source, [row]);
   }
 
-  // Fallback: try cardId-based history via mappings if empty
-  if (points.length === 0) {
-    const viaCard = await all<{
-      date: string;
-      price: number;
-      marketPrice: number | null;
-      volume: number | null;
-      source: string;
-    }>(
-      `SELECT ph.date, ph.price, ph.marketPrice, ph.volume, ph.source
-       FROM price_history ph
-       INNER JOIN card_mappings cm ON cm.uniqueIdentifier = ph.uniqueIdentifier
-       WHERE cm.cardId = ? AND ph.source IN (${PREDICTION_SOURCES_SQL})
-       ORDER BY ph.date ASC`,
-      [cardId]
+  let feed: string | null =
+    preferredFeed != null && realBySource.has(preferredFeed) ? preferredFeed : null;
+  if (feed == null) {
+    // TCGplayer marks before the mixed-condition guide before the catalog copy.
+    const order = ['tcgcsv', 'tcgdex', 'pricecharting_sold', 'catalog_fallback'];
+    const rank = (source: string): number => {
+      const index = order.indexOf(source);
+      return index < 0 ? order.length : index;
+    };
+    const latestDay = (source: string): string => {
+      const list = realBySource.get(source) as HistoryRow[];
+      return list[list.length - 1].date;
+    };
+    const candidates = PREDICTION_PRICE_SOURCES.filter((source) => realBySource.has(source));
+    candidates.sort(
+      (x, y) => latestDay(y).localeCompare(latestDay(x)) || rank(x) - rank(y)
     );
-    return { points: dedupeByDate(viaCard), alternateSourcePrices };
+    feed = candidates[0] ?? null;
   }
+  if (feed == null) return { points: [], feed: null, restatedRowsDropped: 0 };
 
-  return { points, alternateSourcePrices };
+  const points = (realBySource.get(feed) as HistoryRow[]).map((row): DatedPricePoint => {
+    const price = (row.marketPrice ?? row.price) as number;
+    return {
+      date: row.date,
+      price,
+      marketPrice: price,
+      volume: row.volume ?? undefined,
+      availableAt: evidence.get(rowEvidenceKey(row))?.firstAvailableAt ?? undefined,
+    };
+  });
+  return { points, feed, restatedRowsDropped: droppedBySource.get(feed) ?? 0 };
 }
 
-async function loadGradedContext(cardId: string): Promise<GradedContext | null> {
-  const prices = await all<{
+/**
+ * Graded guides for the finish being analysed. Guides are stored per finish;
+ * the newest verified row per grade is used. A card with a single finish may
+ * have its guides filed under another variant key, so any row is that print.
+ */
+async function loadGradedContext(
+  cardId: string,
+  variantKey: string,
+  finishCount: number
+): Promise<GradedContext | null> {
+  const stored = await all<{
+    variantKey: string | null;
     grader: string;
     grade: string;
     price: number;
     soldListings: number | null;
     listedCount: number | null;
+    fetchedAt: string | null;
+    lastSoldPrice: number | null;
+    lastSoldDate: string | null;
   }>(
-    `SELECT grader, grade, price, soldListings, listedCount
+    `SELECT variantKey, grader, grade, price, soldListings, listedCount, fetchedAt,
+            lastSoldPrice, lastSoldDate
      FROM graded_prices
-     WHERE cardId = ? AND verified = 1 AND price IS NOT NULL AND price > 0`,
+     WHERE cardId = ? AND verified = 1 AND price IS NOT NULL AND price > 0
+     ORDER BY fetchedAt DESC, variantKey ASC, grader ASC, grade ASC`,
     [cardId]
   );
-  if (prices.length === 0) {
-    // Still try population alone
-  }
+  // A slab guide far above that slab's own last sale is an extrapolation; the
+  // shared contract withholds it, and so does the grading math here.
+  const rows = stored.filter(
+    (row) =>
+      !pricing
+        .observationsFromGradedRow(
+          { ...row, cardId, verified: 1 },
+          {
+            game: 'pokemon',
+            language: 'en',
+            setId: '',
+            setName: null,
+            catalogId: cardId,
+            name: null,
+            number: null,
+          }
+        )
+        .some((observation) => observation.flags.contradictedByLastSale)
+  );
+  const wanted = finishKeyOf(variantKey);
+  const sameFinish = rows.filter((row) => finishKeyOf(row.variantKey) === wanted);
+  const prices = sameFinish.length > 0 ? sameFinish : finishCount <= 1 ? rows : [];
+  // Newest first, so the first row found for a grade is the current guide.
+  const newest = (grader: string, grade?: string) =>
+    prices.find((row) => row.grader === grader && (grade == null || row.grade === grade)) ?? null;
 
-  let rawPrice: number | null = null;
-  let psa10Price: number | null = null;
-  let psa9Price: number | null = null;
-  let soldListings: number | null = null;
-  let listedCount: number | null = null;
-
-  for (const row of prices) {
-    if (row.grader === 'ungraded') rawPrice = row.price;
-    if (row.grader === 'psa' && row.grade === '10') {
-      psa10Price = row.price;
-      soldListings = row.soldListings;
-      listedCount = row.listedCount;
-    }
-    if (row.grader === 'psa' && row.grade === '9') psa9Price = row.price;
-  }
+  const rawRow = newest('ungraded');
+  const psa10Row = newest('psa', '10');
+  const psa9Row = newest('psa', '9');
+  const rawPrice = rawRow?.price ?? null;
+  const psa10Price = psa10Row?.price ?? null;
+  const psa9Price = psa9Row?.price ?? null;
+  const soldListings = psa10Row?.soldListings ?? null;
+  const listedCount = psa10Row?.listedCount ?? null;
+  const observedAt = (psa10Row ?? rawRow ?? psa9Row)?.fetchedAt ?? null;
 
   let psa10Pop: number | null = null;
   let psaTotalPop: number | null = null;
-  const popRow = await get<{ payload: string }>(
-    `SELECT payload FROM population_cache WHERE cardId = ? ORDER BY fetchedAt DESC LIMIT 1`,
+  const popRow = await get<{ payload: string; fetchedAt: number | string | null }>(
+    `SELECT payload, fetchedAt FROM population_cache
+     WHERE cardId = ? ORDER BY fetchedAt DESC LIMIT 1`,
     [cardId]
   );
   if (popRow?.payload) {
@@ -217,6 +341,8 @@ async function loadGradedContext(cardId: string): Promise<GradedContext | null> 
     listedCount,
     psa10Pop,
     psaTotalPop,
+    observedAt,
+    populationObservedAt: psa10Pop != null || psaTotalPop != null ? popRow?.fetchedAt : null,
   };
 }
 
@@ -297,9 +423,81 @@ function roundPct(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-export async function getBuyThesisForCard(cardId: string): Promise<BuyThesisAnalysis | null> {
-  const mapping = await resolveMapping(cardId);
-  if (!mapping) {
+const CONDITION_LABELS: Record<pricing.RawConditionScope, string> = {
+  near_mint: 'Near Mint',
+  lightly_played: 'Lightly Played',
+  moderately_played: 'Moderately Played',
+  heavily_played: 'Heavily Played',
+  damaged: 'Damaged',
+  mixed: 'Mixed conditions',
+  unspecified: 'Condition not stated',
+};
+
+/**
+ * The quote for the print being analysed: the TCGplayer market mark when one
+ * resolves, otherwise the sold guide. Both are named for what they are.
+ */
+async function referenceQuote(
+  cardId: string,
+  variantKey: string,
+  now: Date,
+  cutoff: string | null
+): Promise<CardQuote | null> {
+  const clock = { now: () => now };
+  for (const purpose of ['market_mark', 'sold_guide'] as const) {
+    const result = await getCardQuote(
+      { game: 'pokemon', cardId, finish: variantKey, purpose, cutoff },
+      clock
+    );
+    if (result && result.quote.status === 'resolved') return result;
+  }
+  return null;
+}
+
+function priceBasisFor(
+  print: SelectedPrint,
+  history: LoadedHistory,
+  reference: CardQuote | null
+): ThesisPriceBasis {
+  const descriptor = history.feed != null ? pricing.LEGACY_FEEDS[history.feed] : undefined;
+  const matching =
+    reference != null && reference.quote.basis?.feed === history.feed ? reference : null;
+  const asset = matching?.quote.basis?.asset;
+  const lastPoint = history.points.length > 0 ? history.points[history.points.length - 1] : null;
+  return {
+    finish: print.variantKey,
+    finishLabel:
+      print.finishes.find((f) => finishKeyOf(f.variantKey) === finishKeyOf(print.variantKey))
+        ?.label ?? pricing.finishLabel(pricing.parseVariantKey(print.variantKey).finish),
+    finishDefaulted: print.finishDefaulted,
+    finishes: print.finishes,
+    feed: history.feed,
+    kind: descriptor?.kind ?? null,
+    marketplace: descriptor?.marketplace ?? null,
+    condition:
+      asset?.kind === 'raw'
+        ? CONDITION_LABELS[asset.condition]
+        : descriptor
+          ? CONDITION_LABELS[descriptor.condition]
+          : null,
+    observedDay: lastPoint?.date ?? null,
+    restatedRowsDropped: history.restatedRowsDropped,
+    quote: matching
+      ? {
+          purpose: matching.quote.purpose,
+          line: matching.receipt.line,
+          traceRef: matching.quote.traceRef,
+        }
+      : null,
+  };
+}
+
+export async function getBuyThesisForCard(
+  cardId: string,
+  options: BuyThesisOptions = {}
+): Promise<BuyThesisResult | null> {
+  const print = await selectPrint(cardId, options.variant);
+  if (!print) {
     // Allow analysis with minimal meta if predictions exist
     const predOnly = await get<{ card_id: string }>(
       `SELECT card_id FROM card_predictions WHERE card_id = ? LIMIT 1`,
@@ -310,40 +508,86 @@ export async function getBuyThesisForCard(cardId: string): Promise<BuyThesisAnal
 
   const meta: CardMeta = {
     cardId,
-    cardName: mapping?.cardName || cardId,
-    setId: mapping?.setId,
-    setName: mapping?.setName,
-    rarity: mapping?.rarity,
-    cardNumber: mapping?.cardNumber,
-    setReleaseDate: mapping?.setReleaseDate,
+    cardName: print?.lead.cardName || cardId,
+    setId: print?.lead.setId,
+    setName: print?.lead.setName,
+    rarity: print?.lead.rarity,
+    cardNumber: print?.lead.cardNumber,
+    setReleaseDate: print?.lead.setReleaseDate,
     game: 'pokemon',
   };
 
-  const { points, alternateSourcePrices } = await loadPriceHistory(
-    mapping?.uniqueIdentifier ?? null,
-    cardId
+  const asOf =
+    options.asOf == null
+      ? null
+      : options.asOf instanceof Date
+        ? options.asOf.toISOString()
+        : options.asOf;
+  // The only clock read for a live analysis; everything below is handed the time.
+  const now = new Date();
+  const reference = print ? await referenceQuote(cardId, print.variantKey, now, asOf) : null;
+  const history = await loadPriceHistory(
+    print?.mapping?.uniqueIdentifier ?? null,
+    reference?.quote.basis?.feed ?? null
   );
-  const graded = await loadGradedContext(cardId);
+  // Other feeds reporting the same kind of figure for the same print. A sold
+  // guide against a market mark is a different basis, not a disagreement.
+  const alternateSourceQuotes: DatedPricePoint[] =
+    reference != null && reference.quote.basis?.feed === history.feed
+      ? reference.quote.feedRange
+          .filter((entry) => entry.observationId !== reference.quote.selectedObservationId)
+          .map((entry) => ({
+            date: entry.observedDay,
+            price: pricing.moneyToNumber(entry.amount),
+          }))
+      : [];
+
+  const graded = await loadGradedContext(
+    cardId,
+    print?.variantKey ?? 'normal',
+    print?.finishes.length ?? 1
+  );
   const prediction = await loadPrediction(cardId);
   const peers = await loadPeers(meta);
 
-  return analyzeBuyThesis({
+  const analysis = analyzeBuyThesis({
     meta,
-    priceHistory: points,
+    priceHistory: history.points,
     graded,
-    alternateSourcePrices,
+    alternateSourceQuotes,
     prediction,
     peers,
     weights: weightsFromEnv(),
+    ...(asOf != null ? { asOf } : {}),
   });
+  const fallbackPrint: SelectedPrint = print ?? {
+    lead: {
+      cardId,
+      cardName: cardId,
+      setId: null,
+      setName: null,
+      cardNumber: null,
+      rarity: null,
+      uniqueIdentifier: null,
+      variantKey: null,
+      setReleaseDate: null,
+    },
+    mapping: null,
+    variantKey: 'normal',
+    finishDefaulted: true,
+    finishes: [],
+  };
+  return { ...analysis, priceBasis: priceBasisFor(fallbackPrint, history, reference) };
 }
 
 export async function runBuyThesisBacktestForCard(
-  cardId: string
+  cardId: string,
+  options: Pick<BuyThesisOptions, 'variant'> = {}
 ): Promise<BuyThesisBacktestResult | null> {
-  const mapping = await resolveMapping(cardId);
-  if (!mapping?.uniqueIdentifier) return null;
-  const { points } = await loadPriceHistory(mapping.uniqueIdentifier, cardId);
+  const print = await selectPrint(cardId, options.variant);
+  if (!print?.mapping?.uniqueIdentifier) return null;
+  const mapping = print.mapping;
+  const { points } = await loadPriceHistory(mapping.uniqueIdentifier, null);
   if (points.length < 30) return null;
 
   const meta: CardMeta = {

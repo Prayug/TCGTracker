@@ -427,6 +427,8 @@ const initializeDatabaseBody = async (): Promise<void> => {
   logger.info('All database tables and indexes ready.');
   logger.info(`Using database at ${DB_SOURCE}`);
 
+  // Housekeeping must never be what keeps a process alive: the server stays up
+  // because it listens, and a script or a test should exit when its work is done.
   setTimeout(() => {
     database.run('PRAGMA auto_vacuum = INCREMENTAL', (vacuumErr) => {
       if (vacuumErr) {
@@ -435,7 +437,7 @@ const initializeDatabaseBody = async (): Promise<void> => {
         database.run('PRAGMA incremental_vacuum(100)', () => {});
       }
     });
-  }, 10000);
+  }, 10000).unref();
 
   setInterval(
     () => {
@@ -446,7 +448,7 @@ const initializeDatabaseBody = async (): Promise<void> => {
       });
     },
     30 * 60 * 1000
-  );
+  ).unref();
 };
 
 export const initializeDatabase = (): Promise<void> => {

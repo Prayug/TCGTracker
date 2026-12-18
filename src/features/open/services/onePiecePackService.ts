@@ -1,6 +1,5 @@
 import { OnePieceCard, OnePieceSet } from '../../../types/onepiece';
 import { onePieceApi } from '../../../services/onepieceApi';
-import { cacheService } from '../../../services/cacheService';
 import {
   getSetConfig,
   normalizeCode,
@@ -17,7 +16,6 @@ import {
   OpenedPack,
   PullCard,
   RarityPools,
-  Rng,
   SavedPull,
   OddsRow,
 } from '../types';
@@ -28,7 +26,7 @@ import {
   normalizeNumber,
   isReprintInsert,
 } from './rarityClassifier';
-import { openBox, openBoxes, openPack, shuffle, packMarketValue } from './packOdds';
+import { openBox, openBoxes, openPack, packMarketValue, seededRng } from './packOdds';
 
 const PULLS_KEY = 'op_sim_pulls_v1';
 
@@ -51,34 +49,173 @@ function sanitizeSpPoolPrices(pools: RarityPools): void {
   }
 }
 
-class OnePiecePackService {
-  private poolsCache = new Map<string, RarityPools>();
-  private setsCache: OnePieceSet[] = [];
-  private rng: Rng = Math.random;
+/** How long one catalog request may keep a rip waiting. */
+export const SET_REQUEST_TIMEOUT_MS = 12_000;
+/** A set's cards are reused for this long instead of being fetched per rip. */
+export const SET_POOL_TTL_MS = 15 * 60 * 1000;
+const MAX_BULK_BOXES = 48;
+const REMEMBERED_OPENINGS = 12;
 
-  /** Override the RNG (tests). */
-  setRng(rng: Rng): void {
-    this.rng = rng;
+export type OpeningKind = 'pack' | 'box' | 'bulk';
+
+/**
+ * One opening, decided before anything is fetched. The seed fixes every card,
+ * so asking again after a failure gives the same packs, not a new roll.
+ */
+export interface SetOpening {
+  seed: string;
+  kind: OpeningKind;
+  code: string;
+  boxCount: number;
+  createdAt: string;
+}
+
+export type OpeningResult =
+  | { kind: 'pack'; pack: OpenedPack }
+  | { kind: 'box'; session: BoxSession }
+  | { kind: 'bulk'; session: BulkOpenSession };
+
+export type SetSimErrorKind = 'timeout' | 'network' | 'empty' | 'cancelled' | 'unknown_set';
+
+export class SetSimError extends Error {
+  constructor(
+    readonly kind: SetSimErrorKind,
+    message: string
+  ) {
+    super(message);
+    this.name = 'SetSimError';
   }
 
-  async getSets(): Promise<OnePieceSet[]> {
-    if (this.setsCache.length > 0) return this.setsCache;
-    try {
-      const sets = await onePieceApi.getSets();
-      this.setsCache = sets;
-      return sets;
-    } catch (error) {
-      console.error('Failed to load One Piece sets:', error);
-      return [];
+  /** Whether asking again can help. */
+  get retryable(): boolean {
+    return this.kind === 'timeout' || this.kind === 'network';
+  }
+}
+
+export interface RequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export interface SetSimDeps {
+  api: {
+    getSets(): Promise<OnePieceSet[]>;
+    getSetCards(setId: string): Promise<OnePieceCard[]>;
+  };
+  now: () => number;
+  randomSeed: () => string;
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+  poolTtlMs?: number;
+}
+
+/** Wait for the work, but never past the timeout or a cancel. */
+function bounded<T>(work: Promise<T>, what: string, options: RequestOptions = {}): Promise<T> {
+  const { signal, timeoutMs = SET_REQUEST_TIMEOUT_MS } = options;
+  return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new SetSimError('cancelled', 'Cancelled.'));
+      return;
     }
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new SetSimError('cancelled', 'Cancelled.'));
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(
+        new SetSimError(
+          'timeout',
+          `${what} did not load within ${Math.round(timeoutMs / 1000)} seconds.`
+        )
+      );
+    }, timeoutMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (error: unknown) => {
+        cleanup();
+        reject(
+          error instanceof SetSimError
+            ? error
+            : new SetSimError('network', `${what} could not be loaded.`)
+        );
+      }
+    );
+  });
+}
+
+function emptyPools(): RarityPools {
+  return {
+    C: [],
+    UC: [],
+    R: [],
+    L: [],
+    SR: [],
+    SEC: [],
+    AA: [],
+    LAA: [],
+    SP: [],
+    TR: [],
+    MANGA: [],
+    SAA: [],
+    DON: [],
+  };
+}
+
+interface Cached<T> {
+  value: T;
+  loadedAt: number;
+}
+
+export class OnePiecePackService {
+  private poolsCache = new Map<string, Cached<RarityPools>>();
+  private poolLoads = new Map<string, Promise<RarityPools>>();
+  private donCache: Cached<PullCard[]> | null = null;
+  private donLoad: Promise<PullCard[]> | null = null;
+  private setsCache: OnePieceSet[] = [];
+  private setsLoad: Promise<OnePieceSet[]> | null = null;
+  private resolved = new Map<string, OpeningResult>();
+
+  constructor(private readonly deps: SetSimDeps) {}
+
+  private get poolTtlMs(): number {
+    return this.deps.poolTtlMs ?? SET_POOL_TTL_MS;
+  }
+
+  private isFresh(entry: Cached<unknown> | null | undefined): boolean {
+    return !!entry && this.deps.now() - entry.loadedAt < this.poolTtlMs;
+  }
+
+  async getSets(options: RequestOptions = {}): Promise<OnePieceSet[]> {
+    if (this.setsCache.length > 0) return this.setsCache;
+    // One request at a time: a retry joins the request already in flight.
+    if (!this.setsLoad) {
+      const load = this.deps.api.getSets();
+      this.setsLoad = load;
+      const settle = () => {
+        if (this.setsLoad === load) this.setsLoad = null;
+      };
+      load.then((sets) => {
+        this.setsCache = sets;
+        settle();
+      }, settle);
+    }
+    return bounded(this.setsLoad, 'The One Piece set list', options);
   }
 
   /**
    * Sets surfaced in the UI: main boosters OP-01…OP-16 always, plus extra
    * sets (EB/PRB) when present in the catalog.
    */
-  async getOpenableSets(): Promise<OnePieceSetOddsConfig[]> {
-    const live = await this.getSets();
+  async getOpenableSets(options: RequestOptions = {}): Promise<OnePieceSetOddsConfig[]> {
+    const live = await this.getSets(options);
     const liveCodes = new Set(live.map((s) => normalizeCode(s.id)));
     const available = ALL_SET_CONFIGS.filter((cfg) =>
       cfg.catalogIds.some((id) => liveCodes.has(normalizeCode(id)))
@@ -98,50 +235,65 @@ class OnePiecePackService {
   private async fetchSetCards(code: string): Promise<OnePieceCard[]> {
     const cfg = getSetConfig(code);
     if (!cfg) return [];
+    let failure: unknown = null;
     for (const catalogId of cfg.catalogIds) {
       try {
-        const cards = await onePieceApi.getSetCards(catalogId);
+        const cards = await this.deps.api.getSetCards(catalogId);
         if (cards.length > 0) return cards;
-      } catch {
-        /* try next catalog id */
+      } catch (error) {
+        failure = error;
       }
     }
+    // A failed request is not an empty set: say so, so the rip can be retried.
+    if (failure) throw failure;
     return [];
   }
 
   private async fetchDonCards(): Promise<OnePieceCard[]> {
     for (const id of DON_SET_IDS) {
       try {
-        const cards = await onePieceApi.getSetCards(id);
+        const cards = await this.deps.api.getSetCards(id);
         if (cards.length > 0) return cards;
       } catch {
-        /* try next */
+        /* DON!! cards are optional: a box still opens without one */
       }
     }
     return [];
   }
 
-  /** Build rarity pools for a set from the catalog. */
-  async getPools(code: string): Promise<RarityPools> {
+  /**
+   * Rarity pools for a set. Loaded once and reused until they are stale, so a
+   * rip does not fetch the set again; a load already in flight is shared.
+   */
+  async getPools(code: string, options: RequestOptions = {}): Promise<RarityPools> {
     const cached = this.poolsCache.get(code);
-    if (cached) return cached;
+    if (cached && this.isFresh(cached)) return cached.value;
+    let load = this.poolLoads.get(code);
+    if (!load) {
+      const started = this.buildPools(code);
+      load = started;
+      this.poolLoads.set(code, started);
+      const settle = () => {
+        if (this.poolLoads.get(code) === started) this.poolLoads.delete(code);
+      };
+      started.then((pools) => {
+        this.poolsCache.set(code, { value: pools, loadedAt: this.deps.now() });
+        settle();
+      }, settle);
+    }
+    try {
+      return await bounded(load, `The ${code} card list`, options);
+    } catch (error) {
+      // Stale cards beat no cards when the refresh fails.
+      if (cached && (error as SetSimError).kind !== 'cancelled') return cached.value;
+      throw error;
+    }
+  }
 
+  /** Build rarity pools for a set from the catalog. */
+  private async buildPools(code: string): Promise<RarityPools> {
     const cards = await this.fetchSetCards(code);
-    const pools: RarityPools = {
-      C: [],
-      UC: [],
-      R: [],
-      L: [],
-      SR: [],
-      SEC: [],
-      AA: [],
-      LAA: [],
-      SP: [],
-      TR: [],
-      MANGA: [],
-      SAA: [],
-      DON: [],
-    };
+    const pools = emptyPools();
     const seen = new Set<string>();
     const pulls: PullCard[] = [];
 
@@ -184,23 +336,34 @@ class OnePiecePackService {
 
     // Cap absurd SP outliers (bad price matches) so one $4800 listing can't dominate EV.
     sanitizeSpPoolPrices(pools);
-
-    this.poolsCache.set(code, pools);
     return pools;
   }
 
-  async getDonPool(): Promise<PullCard[]> {
-    const cards = await this.fetchDonCards();
-    return cards.map((c) =>
-      toPullCard({
-        id: c.id,
-        name: c.name,
-        number: c.number,
-        rarity: c.rarity,
-        imageUrl: c.images?.small || c.images?.large,
-        marketPrice: c.marketPrice,
-      })
-    );
+  async getDonPool(options: RequestOptions = {}): Promise<PullCard[]> {
+    if (this.donCache && this.isFresh(this.donCache)) return this.donCache.value;
+    if (!this.donLoad) {
+      const load = this.fetchDonCards().then((cards) =>
+        cards.map((c) =>
+          toPullCard({
+            id: c.id,
+            name: c.name,
+            number: c.number,
+            rarity: c.rarity,
+            imageUrl: c.images?.small || c.images?.large,
+            marketPrice: c.marketPrice,
+          })
+        )
+      );
+      this.donLoad = load;
+      const settle = () => {
+        if (this.donLoad === load) this.donLoad = null;
+      };
+      load.then((pool) => {
+        this.donCache = { value: pool, loadedAt: this.deps.now() };
+        settle();
+      }, settle);
+    }
+    return bounded(this.donLoad, 'The DON!! card list', options);
   }
 
   /** Drop cached pools so classifier / price fixes apply without a full reload. */
@@ -209,12 +372,80 @@ class OnePiecePackService {
     else this.poolsCache.clear();
   }
 
-  async openSinglePack(code: string): Promise<OpenedPack> {
-    const cfg = getSetConfig(code);
-    if (!cfg) throw new Error(`Unknown set: ${code}`);
-    this.invalidatePools(code);
-    const pools = await this.getPools(code);
-    return openPack(cfg, pools, this.rng, new Date().toISOString(), 'pack');
+  /** Decide an opening. Nothing is fetched and nothing is rolled yet. */
+  createOpening(kind: OpeningKind, code: string, boxCount = 1): SetOpening {
+    const boxes = kind === 'bulk' ? Math.max(1, Math.min(MAX_BULK_BOXES, Math.floor(boxCount))) : 1;
+    return {
+      seed: this.deps.randomSeed(),
+      kind,
+      code,
+      boxCount: boxes,
+      createdAt: new Date(this.deps.now()).toISOString(),
+    };
+  }
+
+  /**
+   * Turn an opening into its packs. The same opening always resolves to the
+   * same packs: a finished one is remembered, and an unfinished one re-rolls
+   * from its own seed.
+   */
+  async resolveOpening(opening: SetOpening, options: RequestOptions = {}): Promise<OpeningResult> {
+    const done = this.resolved.get(opening.seed);
+    if (done) return done;
+
+    const cfg = getSetConfig(opening.code);
+    if (!cfg)
+      throw new SetSimError('unknown_set', `${opening.code} is not a set this simulator knows.`);
+
+    const pools = await this.getPools(opening.code, options);
+    if (pools.C.length + pools.UC.length + pools.R.length === 0) {
+      throw new SetSimError(
+        'empty',
+        `The catalog has no cards for ${opening.code} yet, so there is nothing to open.`
+      );
+    }
+    const donPool =
+      opening.kind !== 'pack' && cfg.hasDon ? await this.getDonPool(options).catch(() => []) : [];
+    if (options.signal?.aborted) throw new SetSimError('cancelled', 'Cancelled.');
+
+    const rng = seededRng(`${opening.kind}|${opening.code}|${opening.boxCount}|${opening.seed}`);
+    const openedAt = opening.createdAt;
+    let result: OpeningResult;
+    if (opening.kind === 'pack') {
+      result = { kind: 'pack', pack: openPack(cfg, pools, rng, openedAt, 'pack') };
+    } else if (opening.kind === 'box') {
+      const packs = openBox(cfg, pools, rng, openedAt, donPool);
+      result = { kind: 'box', session: this.toBoxSession(cfg.code, cfg.name, packs, openedAt) };
+    } else {
+      const boxPacks = openBoxes(cfg, pools, rng, openedAt, opening.boxCount, donPool);
+      const boxes = boxPacks.map((packs, i) =>
+        this.toBoxSession(cfg.code, cfg.name, packs, openedAt, i)
+      );
+      result = {
+        kind: 'bulk',
+        session: {
+          id: `${cfg.code}-${openedAt}-bulk${opening.boxCount}`,
+          code: cfg.code,
+          setName: cfg.name,
+          boxes,
+          boxCount: opening.boxCount,
+          packCount: boxes.reduce((s, b) => s + b.packs.length, 0),
+          openedAt,
+          hits: boxes
+            .flatMap((b) => b.hits)
+            .sort((a, b) => rarityRank(a.rarity) - rarityRank(b.rarity)),
+          totalValue: boxes.reduce((sum, b) => sum + b.totalValue, 0),
+          isCase: opening.boxCount === BOXES_PER_CASE,
+        },
+      };
+    }
+
+    this.resolved.set(opening.seed, result);
+    if (this.resolved.size > REMEMBERED_OPENINGS) {
+      const oldest = this.resolved.keys().next().value;
+      if (oldest !== undefined) this.resolved.delete(oldest);
+    }
+    return result;
   }
 
   private toBoxSession(
@@ -239,73 +470,14 @@ class OnePiecePackService {
     };
   }
 
-  async openBoosterBox(code: string): Promise<BoxSession> {
-    const cfg = getSetConfig(code);
-    if (!cfg) throw new Error(`Unknown set: ${code}`);
-    this.invalidatePools(code);
-    const pools = await this.getPools(code);
-    const donPool = cfg.hasDon ? await this.getDonPool() : [];
-    const openedAt = new Date().toISOString();
-    const packs = openBox(cfg, pools, this.rng, openedAt, donPool);
-    return this.toBoxSession(code, cfg.name, packs, openedAt);
-  }
-
-  /** Open N boxes at once (skip animation). Case = 12 boxes. */
-  async openBulkBoxes(code: string, boxCount: number): Promise<BulkOpenSession> {
-    const cfg = getSetConfig(code);
-    if (!cfg) throw new Error(`Unknown set: ${code}`);
-    const n = Math.max(1, Math.min(48, Math.floor(boxCount)));
-    this.invalidatePools(code);
-    const pools = await this.getPools(code);
-    const donPool = cfg.hasDon ? await this.getDonPool() : [];
-    const openedAt = new Date().toISOString();
-    const boxPacks = openBoxes(cfg, pools, this.rng, openedAt, n, donPool);
-    const boxes = boxPacks.map((packs, i) => this.toBoxSession(code, cfg.name, packs, openedAt, i));
-    const hits = boxes
-      .flatMap((b) => b.hits)
-      .sort((a, b) => rarityRank(a.rarity) - rarityRank(b.rarity));
-    const totalValue = boxes.reduce((sum, b) => sum + b.totalValue, 0);
-    return {
-      id: `${code}-${openedAt}-bulk${n}`,
-      code,
-      setName: cfg.name,
-      boxes,
-      boxCount: n,
-      packCount: boxes.reduce((s, b) => s + b.packs.length, 0),
-      openedAt,
-      hits,
-      totalValue,
-      isCase: n === BOXES_PER_CASE,
-    };
-  }
-
-  async openCase(code: string): Promise<BulkOpenSession> {
-    return this.openBulkBoxes(code, BOXES_PER_CASE);
-  }
-
-  async getOdds(code: string): Promise<{ rows: OddsRow[]; meta: RarityPoolMeta }> {
+  /** The disclosed rates for a set. Fails rather than showing rates for cards it could not load. */
+  async getOdds(
+    code: string,
+    options: RequestOptions = {}
+  ): Promise<{ rows: OddsRow[]; meta: RarityPoolMeta }> {
     const cfg = getSetConfig(code);
     if (!cfg) return { rows: [], meta: { count: 0 } };
-    let pools: RarityPools;
-    try {
-      pools = await this.getPools(code);
-    } catch {
-      pools = {
-        C: [],
-        UC: [],
-        R: [],
-        L: [],
-        SR: [],
-        SEC: [],
-        AA: [],
-        LAA: [],
-        SP: [],
-        TR: [],
-        MANGA: [],
-        SAA: [],
-        DON: [],
-      };
-    }
+    const pools = await this.getPools(code, options);
     const meta: RarityPoolMeta = {
       count:
         pools.AA.length + pools.SP.length + pools.TR.length + pools.MANGA.length + pools.SEC.length,
@@ -313,11 +485,11 @@ class OnePiecePackService {
     return { rows: buildOddsRows(cfg, meta), meta };
   }
 
-  // ---- Saved pulls collection (localStorage) ----
+  // ---- Simulated collection (this browser only; never the vault) ----
 
   getSavedPulls(): SavedPull[] {
     try {
-      const raw = localStorage.getItem(PULLS_KEY);
+      const raw = this.deps.storage?.getItem(PULLS_KEY);
       if (!raw) return [];
       const parsed = JSON.parse(raw) as SavedPull[];
       return Array.isArray(parsed) ? parsed : [];
@@ -326,25 +498,32 @@ class OnePiecePackService {
     }
   }
 
-  savePulls(pulls: PullCard[], code: string, setName: string, openedAt?: string): void {
+  /** Returns false when the browser refused the write (private mode, full storage). */
+  savePulls(pulls: PullCard[], code: string, setName: string, openedAt?: string): boolean {
+    if (!this.deps.storage) return false;
     try {
       const existing = this.getSavedPulls();
+      const savedAt = openedAt ?? new Date(this.deps.now()).toISOString();
       const entries: SavedPull[] = pulls.map((card) => ({
         card,
         code,
         setName,
-        openedAt: openedAt ?? new Date().toISOString(),
+        openedAt: savedAt,
       }));
-      localStorage.setItem(PULLS_KEY, JSON.stringify([...entries, ...existing]));
-    } catch (error) {
-      console.error('Failed to save pulls:', error);
+      this.deps.storage.setItem(PULLS_KEY, JSON.stringify([...entries, ...existing]));
+      return true;
+    } catch {
+      return false;
     }
   }
 
   removePull(pullId: string): void {
     try {
       const existing = this.getSavedPulls();
-      localStorage.setItem(PULLS_KEY, JSON.stringify(existing.filter((p) => p.card.id !== pullId)));
+      this.deps.storage?.setItem(
+        PULLS_KEY,
+        JSON.stringify(existing.filter((p) => p.card.id !== pullId))
+      );
     } catch {
       /* noop */
     }
@@ -352,7 +531,7 @@ class OnePiecePackService {
 
   clearPulls(): void {
     try {
-      localStorage.removeItem(PULLS_KEY);
+      this.deps.storage?.removeItem(PULLS_KEY);
     } catch {
       /* noop */
     }
@@ -382,15 +561,28 @@ export function sortPullsBestFirst<T extends { rarity: string }>(items: T[]): T[
   return [...items].sort((a, b) => rarityRank(a.rarity) - rarityRank(b.rarity));
 }
 
-export function shuffleSessionPacks(packs: OpenedPack[]): OpenedPack[] {
-  return shuffle(packs, Math.random);
+function browserStorage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
 }
 
-export const onePiecePackService = new OnePiecePackService();
+function randomSeed(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
-/** Load odds for the default set on first visit. */
+export const onePiecePackService = new OnePiecePackService({
+  api: onePieceApi,
+  now: () => Date.now(),
+  randomSeed,
+  storage: browserStorage(),
+});
+
+/** The set shown first when nothing has been picked yet. */
 export function getDefaultSetCode(): string {
   return 'OP-05';
 }
-
-export { cacheService };

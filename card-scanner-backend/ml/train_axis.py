@@ -3,6 +3,10 @@ Train a MobileNetV3-small regression head for corners | edges | surface.
 
 Usage:
   python -m ml.train_axis --axis corners --data ml/data/crops --epochs 8 --out models/corners.pt
+
+The split is by source image group with a fixed seed (ml/manifest.py), and the
+validation error printed here is a training diagnostic only. Accuracy is
+measured by ml/eval_report.py on the untouched test split.
 """
 
 from __future__ import annotations
@@ -12,6 +16,8 @@ import json
 import random
 from pathlib import Path
 
+import sys
+
 import cv2
 import numpy as np
 import torch
@@ -19,19 +25,31 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 from torchvision import models, transforms
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from crop_spec import IMAGENET_MEAN, IMAGENET_STD, INPUT_SIZE  # noqa: E402
+from ml.manifest import split_crop_index  # noqa: E402
+
 
 class CropDataset(Dataset):
-    def __init__(self, root: Path, axis: str, items: list[dict], train: bool = True):
+    def __init__(self, root: Path, axis: str, items: list[dict], train: bool = True, seed: int = 0):
         self.root = root
         self.items = [x for x in items if x["axis"] == axis]
         self.train = train
-        self.tf = transforms.Compose([
+        self.rng = random.Random(seed)
+        # The crop is resized exactly as the runtime does it (crop_spec.to_tensor:
+        # area averaging to 224, RGB, ImageNet normalisation); augmentation only
+        # happens after that resize.
+        self.augment = transforms.Compose([
             transforms.ToPILImage(),
-            transforms.Resize((224, 224)),
-            transforms.ColorJitter(0.2, 0.2, 0.15, 0.05) if train else transforms.Lambda(lambda x: x),
-            transforms.RandomHorizontalFlip() if train else transforms.Lambda(lambda x: x),
+            transforms.ColorJitter(0.2, 0.2, 0.15, 0.05),
+            transforms.RandomHorizontalFlip(),
+        ])
+        self.finish = transforms.Compose([
             transforms.ToTensor(),
-            transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
+            transforms.Normalize(list(IMAGENET_MEAN), list(IMAGENET_STD)),
         ])
 
     def __len__(self):
@@ -39,15 +57,18 @@ class CropDataset(Dataset):
 
     def __getitem__(self, idx):
         row = self.items[idx]
-        path = self.root / row["file"]
-        bgr = cv2.imread(str(path))
+        bgr = cv2.imread(str(self.root / row["file"]))
         if bgr is None:
-            bgr = np.zeros((224, 224, 3), dtype=np.uint8)
+            raise FileNotFoundError(f"crop listed in the index is missing: {row['file']}")
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        # Mild blur / JPEG noise for phone domain gap
-        if self.train and random.random() < 0.25:
-            rgb = cv2.GaussianBlur(rgb, (3, 3), 0)
-        x = self.tf(rgb)
+        if rgb.shape[0] != INPUT_SIZE or rgb.shape[1] != INPUT_SIZE:
+            rgb = cv2.resize(rgb, (INPUT_SIZE, INPUT_SIZE), interpolation=cv2.INTER_AREA)
+        if self.train:
+            if self.rng.random() < 0.25:
+                rgb = cv2.GaussianBlur(rgb, (3, 3), 0)
+            x = self.finish(self.augment(rgb))
+        else:
+            x = self.finish(rgb)
         y = torch.tensor([(float(row["grade"]) - 1.0) / 9.0], dtype=torch.float32)
         return x, y
 
@@ -76,22 +97,29 @@ def train_axis(
     epochs: int = 8,
     batch_size: int = 32,
     lr: float = 1e-3,
+    seed: int = 7,
 ) -> dict:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
     index = json.loads((data_dir / "index.json").read_text())
-    random.shuffle(index)
-    split = int(len(index) * 0.85)
-    train_items, val_items = index[:split], index[split:]
+    # Split by source image group, never by crop: the four corners of one card
+    # must not sit on both sides of the split.
+    parts = split_crop_index(index, seed)
+    train_items, val_items = parts["train"], parts["val"]
 
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     if torch.cuda.is_available():
         device = torch.device("cuda")
 
-    train_ds = CropDataset(data_dir, axis, train_items, train=True)
-    val_ds = CropDataset(data_dir, axis, val_items, train=False)
+    train_ds = CropDataset(data_dir, axis, train_items, train=True, seed=seed)
+    val_ds = CropDataset(data_dir, axis, val_items, train=False, seed=seed)
     if len(train_ds) == 0:
         raise SystemExit(f"No crops for axis={axis}")
 
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=0)
+    train_loader = DataLoader(
+        train_ds, batch_size=batch_size, shuffle=True, num_workers=0, generator=torch.Generator().manual_seed(seed)
+    )
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=0)
 
     model = AxisRegressor().to(device)
@@ -133,7 +161,19 @@ def train_axis(
             out_path.parent.mkdir(parents=True, exist_ok=True)
             torch.save({"model": model.state_dict(), "axis": axis, "val_mae": mae}, out_path)
 
-    return {"axis": axis, "best_mae": best_mae, "history": history, "checkpoint": str(out_path)}
+    synthetic = sum(1 for row in train_ds.items if row.get("synthetic"))
+    return {
+        "axis": axis,
+        # Validation error on the validation split of the training data. It is a
+        # training diagnostic, not an accuracy claim: see ml/eval_report.py.
+        "best_val_mae": best_mae,
+        "history": history,
+        "checkpoint": str(out_path),
+        "seed": seed,
+        "trainCrops": len(train_ds),
+        "valCrops": len(val_ds),
+        "syntheticTrainCrops": synthetic,
+    }
 
 
 def main():
@@ -143,9 +183,10 @@ def main():
     p.add_argument("--out", type=Path, default=None)
     p.add_argument("--epochs", type=int, default=8)
     p.add_argument("--batch-size", type=int, default=32)
+    p.add_argument("--seed", type=int, default=7)
     args = p.parse_args()
     out = args.out or (Path(__file__).resolve().parents[1] / "models" / f"{args.axis}.pt")
-    result = train_axis(args.axis, args.data, out, args.epochs, args.batch_size)
+    result = train_axis(args.axis, args.data, out, args.epochs, args.batch_size, seed=args.seed)
     print(json.dumps(result, indent=2))
 
 

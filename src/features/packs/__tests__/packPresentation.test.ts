@@ -1,29 +1,93 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bracketChance,
+  formatBracketRange,
+  formatChance,
   formatGradePremium,
-  formatOddsLabel,
   getPullTheme,
-  packIdentityStats,
+  packModeSummary,
   pullVisualKind,
 } from '../packPresentation';
-import { PackPull, ValueRange } from '../../../types/pokemon';
+import { PackPull } from '../../../types/pokemon';
+import type { CatalogMode } from '../types';
 
-const platinumRanges: ValueRange[] = [
-  { min: 400, max: 600, probability: 35, label: '$400-600' },
-  { min: 600, max: 800, probability: 35, label: '$600-800' },
-  { min: 800, max: 1000, probability: 20, label: '$800-1000' },
-  { min: 1000, max: 1500, probability: 8, label: '$1000-1500' },
-  { min: 1500, max: 2500, probability: 1.5, label: '$1500-2500' },
-  { min: 2500, max: 5000, probability: 0.5, label: '$2500-5000' },
-];
+function mode(
+  rows: Array<[minCents: number, maxCents: number, configured: number, effective: number | null]>
+): CatalogMode {
+  return {
+    brackets: rows.map(([minCents, maxCents, configuredPercent, effectivePercent], index) => ({
+      index,
+      minCents,
+      maxCents,
+      configuredPercent,
+      candidates: effectivePercent == null ? null : effectivePercent > 0 ? 3 : 0,
+      available: effectivePercent == null ? null : effectivePercent > 0,
+      effectivePercent,
+      expectedValueCents: null,
+    })),
+    available: rows.every((row) => row[3] == null) ? null : rows.some((row) => (row[3] ?? 0) > 0),
+    expectedValueCents: null,
+    beatCostPercent: null,
+    net: null,
+  };
+}
 
-describe('packIdentityStats', () => {
-  it('reads floor, top pull, and jackpot from disclosed ranges', () => {
-    const stats = packIdentityStats(platinumRanges, 1000);
-    expect(stats.floor).toBe(400);
-    expect(stats.top).toBe(5000);
-    expect(stats.jackpotChance).toBe(0.5);
-    expect(stats.beatCostChance).toBe(10);
+describe('packModeSummary', () => {
+  it('reads the floor and top pull from the brackets that can be rolled', () => {
+    const summary = packModeSummary(
+      mode([
+        [40000, 60000, 35, 35],
+        [60000, 80000, 35, 35],
+        [250000, 500000, 0.5, 0.5],
+      ])
+    );
+    expect(summary).toEqual({
+      floorCents: 40000,
+      topCents: 500000,
+      emptyBrackets: 0,
+      poolKnown: true,
+    });
+  });
+
+  it('leaves switched-off brackets out of the range and counts them', () => {
+    const summary = packModeSummary(
+      mode([
+        [1200, 1900, 40.6, 0],
+        [1900, 2500, 30.6, 54.6],
+        [2500, 5000, 25.4, 45.4],
+        [5000, 10000, 3, 0],
+      ])
+    );
+    expect(summary).toEqual({
+      floorCents: 1900,
+      topCents: 5000,
+      emptyBrackets: 2,
+      poolKnown: true,
+    });
+  });
+
+  it('says the pool is not known while the odds are still loading', () => {
+    const summary = packModeSummary(mode([[1200, 1900, 100, null]]));
+    expect(summary.poolKnown).toBe(false);
+    expect(summary.emptyBrackets).toBe(0);
+  });
+});
+
+describe('formatChance', () => {
+  it('prints chances without trailing zeros and keeps tiny ones visible', () => {
+    expect(formatChance(40.6)).toBe('40.6%');
+    expect(formatChance(30)).toBe('30%');
+    expect(formatChance(0.1)).toBe('0.1%');
+    expect(formatChance(61.5151)).toBe('61.5%');
+    expect(formatChance(0.04)).toBe('0.04%');
+    expect(formatChance(0)).toBe('0%');
+  });
+
+  it('prefers the chance the pool really rolls over the listed one', () => {
+    const [bracket] = mode([[1200, 1900, 40.6, 61.5]]).brackets;
+    expect(bracketChance(bracket)).toBe(61.5);
+    const [loading] = mode([[1200, 1900, 40.6, null]]).brackets;
+    expect(bracketChance(loading)).toBe(40.6);
   });
 });
 
@@ -69,8 +133,10 @@ describe('formatGradePremium', () => {
   });
 });
 
-describe('formatOddsLabel', () => {
+describe('formatBracketRange', () => {
   it('uses an en dash between compact currency bounds', () => {
-    expect(formatOddsLabel(platinumRanges[0])).toBe('$400–600');
+    expect(formatBracketRange(40000, 60000)).toBe('$400–600');
+    expect(formatBracketRange(50, 500)).toBe('$0.50–5');
+    expect(formatBracketRange(1000000, 5000000)).toBe('$10,000–50,000');
   });
 });

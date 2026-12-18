@@ -4,10 +4,19 @@ import { GradeComparisonStage } from '../market/components/GradeComparisonStage'
 import { fetchTopGradedPremiums, type GradedSpreadRow } from '../../services/gradedPricesApi';
 import { Link, useNavigate } from 'react-router-dom';
 import { SlidersHorizontal } from 'lucide-react';
-import { PriceHistoryApi, type TopMoverEntry } from '../../services/priceHistoryApi';
+import type { TopMoverEntry } from '../../services/moversApi';
+import { useMarketMovers } from '../../hooks/useMarketMovers';
+import { MoverNotice } from '../../components/movers/MoverNotice';
 import { pokemonApi } from '../../services/pokemonApi';
 import { onePieceApi } from '../../services/onepieceApi';
-import { moverKey, moverSubtitle, moverToCard } from '../../utils/topMovers';
+import {
+  describeMovers,
+  formatMarketDay,
+  moverKey,
+  moverSubtitle,
+  moverToCard,
+  type MoverView,
+} from '../../utils/topMovers';
 import { getCardPrice } from '../../utils/cardPrice';
 import { useCardModal } from '../../contexts/CardModalContext';
 import { useGame } from '../../contexts/GameContext';
@@ -46,21 +55,71 @@ function fromMover(e: TopMoverEntry): GalleryEntry {
   };
 }
 
-/** Trending cards: Pokémon from the real 7-day movers; One Piece from the most valuable Luffy prints. */
-function useTrending(isOnePiece: boolean) {
-  const [state, setState] = useState<{ items: GalleryEntry[]; basis: string } | null>(null);
+const MOVER_DAYS = 7;
+const MOVER_MIN_PRICE = 2;
+
+interface TrendingState {
+  /** Rising cards from the shared 7-day mover selection (the same query Home asks). */
+  items: GalleryEntry[];
+  view: MoverView;
+  retry: () => void;
+}
+
+/** Rising cards for the chosen game, with the state of the data behind them. */
+function useTrending(game: 'pokemon' | 'onepiece'): TrendingState {
+  const movers = useMarketMovers({
+    game,
+    basis: 'raw',
+    days: MOVER_DAYS,
+    limit: 50,
+    minPrice: MOVER_MIN_PRICE,
+  });
+  const gainers = movers.result?.data?.gainers;
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    const hasArt = (e: TopMoverEntry) => Number(Boolean(e.imageSmall || e.imageLarge));
+    return (gainers ?? [])
+      .filter((e) => {
+        const k = moverKey(e);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return e.changePercent > 0 && e.currentPrice >= MOVER_MIN_PRICE;
+      })
+      .sort(
+        // Art first: the row is a gallery. A mover without a picture still ranks, after those with one.
+        (a, b) =>
+          hasArt(b) - hasArt(a) ||
+          b.currentPrice * b.changePercent - a.currentPrice * a.changePercent
+      )
+      .slice(0, 9)
+      .map(fromMover);
+  }, [gainers]);
+  const view = describeMovers(movers, {
+    gameLabel: game === 'onepiece' ? 'One Piece' : 'Pokémon',
+    shownCount: items.length,
+    now: Date.now(),
+  });
+  return { items, view, retry: movers.retry };
+}
+
+/** One Piece prints worth the most, shown while its movers are late: real cards to open. */
+function useValuablePrints(enabled: boolean): GalleryEntry[] | null {
+  const [items, setItems] = useState<GalleryEntry[] | null>(null);
   useEffect(() => {
+    if (!enabled) {
+      setItems(null);
+      return undefined;
+    }
     let alive = true;
-    setState(null);
-    (async () => {
-      try {
-        if (isOnePiece) {
-          const cards = await onePieceApi.searchCards('Luffy');
-          const items = cards
-            .filter((c) => c.images?.large || c.images?.small)
+    onePieceApi
+      .searchCards('Luffy')
+      .then((cards) => {
+        if (!alive) return;
+        setItems(
+          cards
             .map((c) => ({ c, p: getCardPrice(c) }))
-            .sort((a, b) => b.p - a.p)
-            .slice(0, 8)
+            .sort((x, y) => y.p - x.p)
+            .slice(0, 9)
             .map(({ c, p }) => ({
               key: c.id,
               card: c as unknown as PokemonCard,
@@ -68,35 +127,17 @@ function useTrending(isOnePiece: boolean) {
               change: null,
               previous: null,
               subtitle: [c.set?.name, c.number].filter(Boolean).join(' · '),
-            }));
-          if (alive) setState({ items, basis: 'Most valuable Luffy prints, by market price' });
-          return;
-        }
-        const r = await PriceHistoryApi.getTopMovers(7, 50);
-        const seen = new Set<string>();
-        const items = (r.gainers ?? [])
-          .filter((e) => {
-            const k = moverKey(e);
-            if (seen.has(k)) return false;
-            seen.add(k);
-            return (
-              e.changePercent > 0 && e.currentPrice >= 2 && Boolean(e.imageSmall || e.imageLarge)
-            );
-          })
-          .sort((a, b) => b.currentPrice * b.changePercent - a.currentPrice * a.changePercent)
-          .slice(0, 9)
-          .map(fromMover);
-        if (alive)
-          setState({ items, basis: '7-day change in TCGplayer market price · cards over $2' });
-      } catch {
-        if (alive) setState({ items: [], basis: '' });
-      }
-    })();
+            }))
+        );
+      })
+      .catch(() => {
+        if (alive) setItems([]);
+      });
     return () => {
       alive = false;
     };
-  }, [isOnePiece]);
-  return state;
+  }, [enabled]);
+  return items;
 }
 
 /**
@@ -114,8 +155,8 @@ export function DiscoverShowcase({
   onSearch: (q: string, patch?: Record<string, string>) => void;
   onAdvanced: () => void;
 }) {
-  const { isOnePiece } = useGame();
-  const trending = useTrending(isOnePiece);
+  const { game, isOnePiece } = useGame();
+  const trending = useTrending(game);
 
   return (
     <div className="space-y-10">
@@ -194,37 +235,68 @@ function GradedSpotlight() {
 
 /* ───────────── Rising this week ───────────── */
 
-function Trending({ trending }: { trending: { items: GalleryEntry[]; basis: string } | null }) {
+function TrendingRow({ items }: { items: GalleryEntry[] }) {
   const { openCard } = useCardModal();
-  const { isOnePiece } = useGame();
   return (
-    <section aria-labelledby="trend-h">
-      <SectionHeader
-        id="trend-h"
-        title={isOnePiece ? 'Most valuable Luffy prints' : 'Rising this week'}
-        note={trending?.basis || undefined}
-      />
-      {!trending ? (
-        <LoadingTiles className="mt-4" count={8} label="Loading trending cards" />
-      ) : trending.items.length === 0 ? (
-        <p className="mt-3 text-[13px] text-ink-muted">
-          No price movement recorded this week. Search the catalog above.
-        </p>
+    <ul className="mt-4 grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-9">
+      {items.slice(0, 9).map((it, i) => (
+        <li key={it.key} className={cn(i >= 6 && 'hidden xl:block', i >= 3 && 'max-sm:hidden')}>
+          <CardTile
+            card={it.card}
+            density="compact"
+            onSelect={() => openCard(it.card)}
+            priority={i < 4}
+            figure={<Price value={it.price} size="sm" />}
+            aside={it.change != null ? <Delta pct={it.change} /> : null}
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Trending({ trending }: { trending: TrendingState }) {
+  const { isOnePiece } = useGame();
+  const { items, view } = trending;
+  const now = Date.now();
+  const current = view.kind === 'healthy' || view.kind === 'partial';
+  const empty = items.length === 0 && view.kind !== 'loading';
+  // One Piece keeps a row of real cards to open while its movers are late or missing.
+  const fallback = useValuablePrints(isOnePiece && empty);
+  const title =
+    current || !view.asOfDate
+      ? 'Rising this week'
+      : `Rising in the week to ${formatMarketDay(view.asOfDate, now)}`;
+  const note = [
+    isOnePiece ? 'Raw market price' : 'Raw Near Mint market price',
+    view.span,
+    `cards over $${MOVER_MIN_PRICE}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <section aria-labelledby="trend-h" data-mover-state={view.kind}>
+      <SectionHeader id="trend-h" title={title} note={note} />
+      {view.kind === 'loading' ? (
+        <LoadingTiles className="mt-4" count={8} label="Loading rising cards" />
+      ) : empty ? (
+        <>
+          <MoverNotice view={view} onRetry={trending.retry} className="mt-3" />
+          {fallback && fallback.length > 0 ? (
+            <div className="mt-6">
+              <h3 className="text-h3">Most valuable Luffy prints</h3>
+              <p className="mt-0.5 text-meta text-ink-muted">
+                By current market price. Not a ranking of movement.
+              </p>
+              <TrendingRow items={fallback} />
+            </div>
+          ) : null}
+        </>
       ) : (
-        <ul className="mt-4 grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-9">
-          {trending.items.slice(0, 9).map((it, i) => (
-            <li key={it.key} className={cn(i >= 6 && 'hidden xl:block', i >= 3 && 'max-sm:hidden')}>
-              <CardTile
-                card={it.card}
-                density="compact"
-                onSelect={() => openCard(it.card)}
-                priority={i < 4}
-                figure={<Price value={it.price} size="sm" />}
-                aside={it.change != null ? <Delta pct={it.change} /> : null}
-              />
-            </li>
-          ))}
-        </ul>
+        <>
+          <MoverNotice view={view} onRetry={trending.retry} explore={false} className="mt-3" />
+          <TrendingRow items={items} />
+        </>
       )}
     </section>
   );
@@ -287,17 +359,23 @@ function NewestSet() {
 
 /* ───────────── Biggest dollar move ───────────── */
 
-function BiggestMove({ trending }: { trending: { items: GalleryEntry[] } | null }) {
+function BiggestMove({ trending }: { trending: TrendingState }) {
   const { openCard } = useCardModal();
+  const { items, view } = trending;
   const bigMove = useMemo(() => {
-    const list = (trending?.items ?? []).filter((i) => i.price != null && i.previous != null);
-    return list.sort((a, b) => b.price! - b.previous! - (a.price! - a.previous!))[0] ?? null;
-  }, [trending]);
+    const list = items.filter((i) => i.price != null && i.previous != null);
+    return [...list].sort((a, b) => b.price! - b.previous! - (a.price! - a.previous!))[0] ?? null;
+  }, [items]);
   if (!bigMove) return null;
   const dollars = bigMove.price! - bigMove.previous!;
+  const now = Date.now();
   return (
     <section aria-labelledby="bigmove-h" className="min-w-0">
-      <SectionHeader id="bigmove-h" title="Biggest dollar move" note="Last 7 days" />
+      <SectionHeader
+        id="bigmove-h"
+        title="Biggest dollar move"
+        note={view.span ?? `Last ${MOVER_DAYS} days`}
+      />
       <button
         type="button"
         onClick={() => openCard(bigMove.card)}
@@ -314,7 +392,8 @@ function BiggestMove({ trending }: { trending: { items: GalleryEntry[] } | null 
             <Delta pct={bigMove.change} amount={dollars} />
           </span>
           <span className="mt-0.5 block text-meta text-ink-muted">
-            Was <span className="font-mono">${bigMove.previous!.toFixed(2)}</span> a week ago
+            Was <span className="font-mono">${bigMove.previous!.toFixed(2)}</span>{' '}
+            {view.baselineDate ? `on ${formatMarketDay(view.baselineDate, now)}` : 'a week ago'}
           </span>
         </span>
       </button>

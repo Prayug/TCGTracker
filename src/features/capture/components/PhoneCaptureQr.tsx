@@ -1,265 +1,253 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Loader2, Smartphone, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import {
-  CaptureMode,
-  CaptureSide,
-  CaptureSessionInfo,
-  buildCapturePageUrl,
+  buildCaptureUrl,
   cancelCaptureSession,
-  consumeCaptureSession,
+  CaptureSession,
+  CaptureSessionError,
+  CaptureSide,
+  CapturePurpose,
+  collectCaptureSession,
   createCaptureSession,
+  CreatedCaptureSession,
   getCaptureSession,
-  isLocalhostOrigin,
-  resolvePhoneCaptureOrigin,
+  revokeCaptureLink,
 } from '../../../services/captureSessionApi';
 
 interface PhoneCaptureQrProps {
-  mode: CaptureMode;
-  /** When capturing a single side that isn't the front (e.g. grade back-only). */
-  sideHint?: CaptureSide;
-  onImages: (frontImage: string, backImage?: string) => void;
-  onCancel: () => void;
-  disabled?: boolean;
+  purpose: CapturePurpose;
+  /** Which sides the phone is asked for. */
+  sides: CaptureSide[];
+  game: 'pokemon' | 'onepiece';
+  onImages: (images: { front: string | null; back: string | null }) => void;
+  onClose: () => void;
 }
 
-export function PhoneCaptureQr({
-  mode,
-  sideHint,
-  onImages,
-  onCancel,
-  disabled,
-}: PhoneCaptureQrProps) {
-  const [session, setSession] = useState<CaptureSessionInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [originOverride, setOriginOverride] = useState('');
-  const [statusLabel, setStatusLabel] = useState('Starting session…');
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const consumedRef = useRef(false);
-  const sessionIdRef = useRef<string | null>(null);
+type Phase =
+  | { kind: 'starting' }
+  | { kind: 'open'; session: CreatedCaptureSession; url: string; reachable: boolean }
+  | { kind: 'ended'; reason: 'expired' | 'failed'; message: string };
 
-  useEffect(() => {
-    let active = true;
+const POLL_MS = 1500;
 
-    (async () => {
-      try {
-        const created = await createCaptureSession(mode);
-        if (!active) return;
-        sessionIdRef.current = created.id;
-        setSession(created);
-        setStatusLabel('Waiting for phone…');
-      } catch (e) {
-        if (!active) return;
-        const status = (e as { response?: { status?: number } })?.response?.status;
-        if (status === 404) {
-          setError(
-            'Capture API not found (404). Restart the Vite dev server so it proxies /api/capture-sessions, and make sure the Node backend is running on port 3001.'
-          );
-        } else if (status === 429) {
-          setError(
-            'Too many API requests (429). Wait about a minute, then try Phone camera again.'
-          );
-        } else {
-          setError(e instanceof Error ? e.message : 'Could not start phone capture session');
-        }
-      }
-    })();
-
-    // Do not cancel the session on unmount — React Strict Mode remounts in dev and
-    // that was deleting the QR session before the phone could use it.
-    return () => {
-      active = false;
-    };
-  }, [mode]);
-
-  useEffect(() => {
-    if (!session?.id || consumedRef.current) return;
-
-    const poll = window.setInterval(async () => {
-      if (document.hidden) return;
-      try {
-        const latest = await getCaptureSession(session.id);
-        setSession((prev) => ({
-          ...latest,
-          lanHosts: prev?.lanHosts,
-          primaryLanHost: prev?.primaryLanHost,
-        }));
-
-        if (latest.status === 'partial') {
-          setStatusLabel(
-            latest.hasBack
-              ? 'Photos received — finishing on phone…'
-              : 'Front received — waiting for back or Finish on phone…'
-          );
-        } else if (latest.status === 'waiting') {
-          setStatusLabel('Waiting for phone…');
-        }
-
-        if (latest.status === 'ready' && !consumedRef.current) {
-          consumedRef.current = true;
-          setStatusLabel('Receiving photo…');
-          const consumed = await consumeCaptureSession(session.id);
-          if (!consumed.frontImage) {
-            setError('Phone finished but no image was received. Try again.');
-            consumedRef.current = false;
-            return;
-          }
-          onImages(consumed.frontImage, consumed.backImage || undefined);
-        }
-      } catch (e) {
-        const status = (e as { response?: { status?: number } })?.response?.status;
-        const message = e instanceof Error ? e.message : 'Lost connection to capture session';
-        if (status === 429) {
-          setError('Rate limited — wait ~15 seconds, then close and reopen Phone camera.');
-          return;
-        }
-        if (status === 404 || /404|expired/i.test(message)) {
-          setError('Capture session was lost. Close this panel and open Phone camera again.');
-          window.clearInterval(poll);
-        }
-      }
-    }, 2500);
-
-    return () => window.clearInterval(poll);
-  }, [session?.id, onImages]);
-
-  const lanHost = session?.primaryLanHost || session?.lanHosts?.[0] || null;
-  const phoneOrigin = useMemo(
-    () => resolvePhoneCaptureOrigin(lanHost, originOverride),
-    [lanHost, originOverride]
+function progressLabel(session: CaptureSession, wanted: CaptureSide[]): string {
+  if (session.status === 'ready') return 'Photos are in. Bringing them over.';
+  if (!session.claimed) return 'Waiting for your phone to open the link.';
+  const missing = wanted.filter((side) =>
+    side === 'front' ? !session.hasFront : !session.hasBack
   );
-  const captureUrl = session
-    ? buildCapturePageUrl(session.id, originOverride, sideHint, lanHost)
-    : '';
-  const usedAutoLan = isLocalhostOrigin() && Boolean(lanHost) && !originOverride.trim();
-  const missingLan = isLocalhostOrigin() && !lanHost && !originOverride.trim();
+  if (missing.length === 0) return 'Both sides are in. Tap Send on your phone.';
+  return `Phone connected. Waiting for the ${missing.join(' and ')}.`;
+}
+
+function clock(totalSeconds: number): string {
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/**
+ * Desktop side of phone capture: shows a code, waits for the phone, then
+ * collects the photos. Closing it ends the session and deletes anything
+ * uploaded through it.
+ */
+export function PhoneCaptureQr({ purpose, sides, game, onImages, onClose }: PhoneCaptureQrProps) {
+  const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
+  const [progress, setProgress] = useState<CaptureSession | null>(null);
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const [offline, setOffline] = useState(false);
+  const live = useRef<{ id: string; readToken: string } | null>(null);
+  const delivered = useRef(false);
+  const sidesKey = sides.join(',');
+
+  const open = useCallback(async () => {
+    setPhase({ kind: 'starting' });
+    setProgress(null);
+    try {
+      const session = await createCaptureSession({
+        purpose,
+        sides: sidesKey.split(',') as CaptureSide[],
+        game,
+      });
+      live.current = { id: session.id, readToken: session.readToken };
+      const link = buildCaptureUrl(session.capturePath, window.location, session.lanHosts);
+      setRemaining(session.ttlSeconds);
+      setPhase({ kind: 'open', session, ...link });
+    } catch (error) {
+      setPhase({
+        kind: 'ended',
+        reason: 'failed',
+        message:
+          error instanceof CaptureSessionError && error.code !== 'network'
+            ? error.message
+            : 'Phone capture could not start. Add the photos from this device instead.',
+      });
+    }
+  }, [purpose, sidesKey, game]);
+
+  useEffect(() => {
+    void open();
+    return () => {
+      // Leaving the panel deletes the session and anything the phone uploaded.
+      const current = live.current;
+      live.current = null;
+      if (current && !delivered.current) void cancelCaptureSession(current.id, current.readToken);
+    };
+  }, [open]);
+
+  const sessionId = phase.kind === 'open' ? phase.session.id : null;
+  const readToken = phase.kind === 'open' ? phase.session.readToken : null;
+
+  useEffect(() => {
+    if (!sessionId || !readToken) return undefined;
+    let stopped = false;
+
+    const tick = async () => {
+      try {
+        const session = await getCaptureSession(sessionId, readToken);
+        if (stopped) return;
+        setOffline(false);
+        setProgress(session);
+        setRemaining(Math.max(0, Math.round((session.expiresAt - session.serverTime) / 1000)));
+        if (session.status === 'ready' && !delivered.current) {
+          const collected = await collectCaptureSession(sessionId, readToken);
+          if (stopped) return;
+          delivered.current = true;
+          onImages({ front: collected.frontImage, back: collected.backImage });
+        }
+      } catch (error) {
+        if (stopped) return;
+        if (error instanceof CaptureSessionError && error.ended) {
+          live.current = null;
+          setPhase({
+            kind: 'ended',
+            reason: 'expired',
+            message: 'This code ran out and its photos were deleted. Start a new one.',
+          });
+        } else {
+          // A dropped poll is not the end of the session: keep the code up.
+          setOffline(true);
+        }
+      }
+    };
+
+    void tick();
+    const timer = window.setInterval(() => void tick(), POLL_MS);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [sessionId, readToken, onImages]);
+
+  useEffect(() => {
+    if (phase.kind !== 'open') return undefined;
+    const timer = window.setInterval(
+      () => setRemaining((s) => (s == null ? s : Math.max(0, s - 1))),
+      1000
+    );
+    return () => window.clearInterval(timer);
+  }, [phase.kind]);
+
+  const newCode = async () => {
+    if (phase.kind !== 'open') return void open();
+    try {
+      const next = await revokeCaptureLink(phase.session.id, phase.session.readToken);
+      const link = buildCaptureUrl(next.capturePath, window.location, phase.session.lanHosts);
+      setProgress(next);
+      setPhase({
+        kind: 'open',
+        session: { ...phase.session, ...next, capturePath: next.capturePath },
+        ...link,
+      });
+    } catch {
+      void open();
+    }
+  };
+
+  const wanted = sidesKey.split(',') as CaptureSide[];
 
   return (
-    <div className="rounded-xl border border-border-default bg-surface-raised p-5 shadow-sm">
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-accent/30 bg-accent/10">
-            <Smartphone className="h-5 w-5 text-accent" />
-          </div>
-          <div>
-            <h3 className="font-semibold text-ink-primary">Phone camera</h3>
-            <p className="mt-0.5 text-sm text-ink-muted">
-              Scan the QR code with your phone. Photos appear here automatically.
-            </p>
-          </div>
+    <div className="rounded-lg border border-border-default bg-surface-raised p-4 sm:p-5">
+      <div className="mb-3 flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-[15px] font-semibold text-ink-primary">Use your phone’s camera</h3>
+          <p className="mt-0.5 text-[13px] text-ink-secondary">
+            Scan the code, photograph the {wanted.join(' and ')}, and the{' '}
+            {wanted.length > 1 ? 'photos appear' : 'photo appears'} here.
+          </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            const id = sessionIdRef.current;
-            if (id && !consumedRef.current) {
-              void cancelCaptureSession(id);
-            }
-            onCancel();
-          }}
-          disabled={disabled}
-          className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-inset hover:text-ink-primary"
-          aria-label="Cancel phone capture"
-        >
-          <X className="h-4 w-4" />
+        <button type="button" onClick={onClose} className="btn-ghost h-8 px-2" aria-label="Close">
+          <X className="h-4 w-4" aria-hidden />
         </button>
       </div>
 
-      {error && (
-        <div className="mb-4 rounded-lg border border-loss/30 bg-loss/10 px-3 py-2 text-sm text-red-200">
-          {error}
+      {phase.kind === 'starting' && (
+        <p className="text-[13px] text-ink-muted" role="status">
+          Getting a code.
+        </p>
+      )}
+
+      {phase.kind === 'ended' && (
+        <div role="alert" className="border-l-2 border-warn py-1 pl-3">
+          <p className="text-[13.5px] text-ink-primary">{phase.message}</p>
+          <button type="button" onClick={() => void open()} className="btn-secondary mt-2 h-8">
+            New code
+          </button>
         </div>
       )}
 
-      <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
-        <div className="rounded-xl border border-border-subtle bg-white p-3 shadow-sm">
-          {captureUrl && !missingLan ? (
-            <QRCodeSVG value={captureUrl} size={180} level="M" includeMargin={false} />
-          ) : (
-            <div className="flex h-[180px] w-[180px] items-center justify-center">
-              <Loader2 className="h-6 w-6 animate-spin text-ink-muted" />
+      {phase.kind === 'open' && (
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+          {phase.reachable ? (
+            <div className="self-center rounded-md bg-white p-3 sm:self-start">
+              <QRCodeSVG value={phase.url} size={168} level="M" includeMargin={false} />
             </div>
-          )}
-        </div>
-
-        <div className="min-w-0 flex-1 space-y-3 text-sm">
-          <div className="flex items-center gap-2 text-ink-secondary">
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
-            <span>{statusLabel}</span>
+          ) : null}
+          <div className="min-w-0 flex-1 space-y-2 text-[13px]">
+            {phase.reachable ? (
+              <>
+                <p className="text-ink-primary" role="status" aria-live="polite">
+                  {progress
+                    ? progressLabel(progress, wanted)
+                    : 'Waiting for your phone to open the link.'}
+                </p>
+                {offline && (
+                  <p className="text-ink-muted">
+                    Connection dropped. Still waiting; nothing was lost.
+                  </p>
+                )}
+                <p className="text-meta text-ink-muted">
+                  {remaining != null ? `Code good for ${clock(remaining)}. ` : ''}
+                  Photos are deleted from the server as soon as they arrive here, or when the code
+                  runs out.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void newCode()}
+                    className="btn-secondary h-8"
+                  >
+                    New code
+                  </button>
+                </div>
+                <p className="text-meta text-ink-muted">
+                  A new code cancels this one and deletes anything sent with it.
+                </p>
+              </>
+            ) : (
+              <div className="border-l-2 border-border-strong py-1 pl-3">
+                <p className="text-ink-primary">A phone cannot reach this address.</p>
+                <p className="mt-0.5 text-ink-muted">
+                  This page is open on “{window.location.hostname}”, which on a phone means the
+                  phone itself. Open the app by this computer’s network address instead, or add the
+                  photos from this device.
+                </p>
+              </div>
+            )}
           </div>
-
-          {captureUrl && !missingLan && (
-            <p className="break-all rounded-lg border border-border-subtle bg-surface-inset px-3 py-2 font-mono text-[11px] text-ink-muted">
-              {captureUrl}
-            </p>
-          )}
-
-          {usedAutoLan && (
-            <p className="rounded-lg border border-gain/25 bg-gain/10 px-3 py-2 text-xs text-gain">
-              Using your Wi‑Fi address automatically ({phoneOrigin}) so this works from localhost.
-              Phone and computer must be on the same Wi‑Fi.
-            </p>
-          )}
-
-          {missingLan && (
-            <div className="space-y-2 rounded-lg border border-neon-amber/25 bg-accent-muted p-3 text-xs text-ink-primary">
-              <p>
-                Couldn&apos;t detect a Wi‑Fi address automatically. Paste your Network URL origin
-                below (from the Vite terminal), e.g.{' '}
-                <code className="text-amber-50">http://192.168.1.9:5173</code>.
-              </p>
-              <label className="block space-y-1">
-                <span className="text-amber-200/80">LAN origin</span>
-                <input
-                  type="url"
-                  value={originOverride}
-                  onChange={(e) => setOriginOverride(e.target.value)}
-                  placeholder="http://192.168.1.9:5173"
-                  className="w-full rounded-md border border-border-default bg-surface-raised px-2 py-1.5 text-ink-primary placeholder:text-ink-muted"
-                />
-              </label>
-            </div>
-          )}
-
-          {!missingLan && (
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowAdvanced((v) => !v)}
-                className="text-xs font-medium text-ink-muted underline-offset-2 hover:text-ink-secondary hover:underline"
-              >
-                {showAdvanced ? 'Hide network options' : 'Wrong Wi‑Fi address?'}
-              </button>
-              {showAdvanced && (
-                <label className="mt-2 block space-y-1 text-xs text-ink-muted">
-                  <span>Override phone URL origin</span>
-                  <input
-                    type="url"
-                    value={originOverride}
-                    onChange={(e) => setOriginOverride(e.target.value)}
-                    placeholder={phoneOrigin}
-                    className="w-full rounded-md border border-border-default bg-surface-inset px-2 py-1.5 text-ink-primary placeholder:text-ink-muted"
-                  />
-                  {session?.lanHosts && session.lanHosts.length > 1 && (
-                    <p className="text-[11px] text-ink-muted">
-                      Detected: {session.lanHosts.join(', ')}
-                    </p>
-                  )}
-                </label>
-              )}
-            </div>
-          )}
-
-          <ul className="list-disc space-y-1 pl-4 text-xs text-ink-muted">
-            <li>Keep this page open on your computer while you shoot on your phone.</li>
-            <li>
-              {mode === 'grade'
-                ? 'On your phone: capture the front, optionally the back, then tap Finish.'
-                : 'On your phone: capture the card — it uploads automatically.'}
-            </li>
-          </ul>
         </div>
-      </div>
+      )}
     </div>
   );
 }

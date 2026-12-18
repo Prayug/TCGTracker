@@ -1,5 +1,84 @@
-import { ScrapedSignal, SignalScraper } from './types';
 import { logger } from '../../utils/logger';
+import { ScrapedSignal, ScraperDeps, SignalScraper, timedFetch } from './types';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function stripHtml(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The publication date an article block states about itself, if any. */
+function publishedDate(html: string): Pick<ScrapedSignal, 'publishedAt' | 'publishedPrecision'> {
+  const stamp = /<time[^>]*\bdatetime="([^"]+)"/i.exec(html)?.[1];
+  const parsed = stamp ? Date.parse(stamp) : NaN;
+  if (!stamp || !Number.isFinite(parsed)) return { publishedAt: null };
+  return {
+    publishedAt: new Date(parsed).toISOString(),
+    publishedPrecision: /T\d{2}:\d{2}/.test(stamp) ? 'exact' : 'day',
+  };
+}
+
+function parseArticle(html: string, now: number): ScrapedSignal | null {
+  const titleMatch = html.match(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/i);
+  const title = titleMatch ? stripHtml(titleMatch[1]) : null;
+  if (!title || title.length < 10) return null;
+
+  const linkMatch = html.match(/href="(https?:\/\/[^"]*pkmnprices[^"]*)"/i);
+  const url = linkMatch?.[1] || 'https://www.pkmnprices.com/';
+
+  const descMatch = html.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+  const summary = descMatch ? stripHtml(descMatch[1]).slice(0, 300) : title;
+
+  const combined = `${title} ${summary}`.toLowerCase();
+  let sentiment = 0;
+  if (/\b(bullish|up|gain|rise|increase|strong)\b/i.test(combined)) sentiment += 0.3;
+  if (/\b(bearish|down|drop|fall|decrease|weak)\b/i.test(combined)) sentiment -= 0.3;
+  if (/\b(hot|popular|trending|demand)\b/i.test(combined)) sentiment += 0.2;
+  if (/\b(reprint|overprinted|common)\b/i.test(combined)) sentiment -= 0.2;
+
+  let riskType = 'announcement';
+  if (/\bprice\b/.test(combined) && /\b(drop|crash)\b/.test(combined)) riskType = 'manipulation';
+  else if (/\b(tournament|meta)\b/.test(combined)) riskType = 'tournament_meta';
+  else if (/\breprint/.test(combined)) riskType = 'reprint';
+  else if (/\b(release|set)\b/.test(combined)) riskType = 'set_release';
+
+  return {
+    sourceUrl: url,
+    sourceType: 'news',
+    title: title.slice(0, 200),
+    summary,
+    sentiment: Math.max(-1, Math.min(1, sentiment)),
+    relevance: 0.6,
+    riskType,
+    expiresAt: new Date(now + 7 * DAY_MS).toISOString(),
+    ...publishedDate(html),
+  };
+}
+
+/** Turns the pkmnprices.com front page into signals. Pure: the caller supplies the clock. */
+export function parsePkmnPricesPage(html: string, now: number): ScrapedSignal[] {
+  const signals: ScrapedSignal[] = [];
+  const articles = html.match(/<article[^>]*>[\s\S]*?<\/article>/gi) || [];
+  for (const article of articles.slice(0, 15)) {
+    const signal = parseArticle(article, now);
+    if (signal) signals.push(signal);
+  }
+  const newsItems =
+    html.match(/<div[^>]*class="[^"]*(?:news|article|post|entry)[^"]*"[^>]*>[\s\S]*?<\/div>/gi) || [];
+  for (const item of newsItems.slice(0, 10)) {
+    const signal = parseArticle(item, now);
+    if (signal) signals.push(signal);
+  }
+  return signals;
+}
 
 /**
  * Scrapes news/articles from pkmnprices.com for card-related signals.
@@ -8,104 +87,25 @@ import { logger } from '../../utils/logger';
 export class PkmnPricesNewsScraper implements SignalScraper {
   name = 'pkmnprices';
 
+  constructor(private readonly deps: ScraperDeps = {}) {}
+
   async scrape(): Promise<ScrapedSignal[]> {
     try {
-      const response = await fetch('https://www.pkmnprices.com/', {
+      const response = await timedFetch(this.deps, 'https://www.pkmnprices.com/', {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         },
       });
-
       if (!response.ok) {
         logger.warn(`pkmnprices.com returned ${response.status}`);
         return [];
       }
-
-      const html = await response.text();
-      const signals: ScrapedSignal[] = [];
-
-      // Extract articles from the page
-      // Look for article patterns in the HTML
-      const articleRegex = /<article[^>]*>[\s\S]*?<\/article>/gi;
-      const articles = html.match(articleRegex) || [];
-
-      for (const article of articles.slice(0, 15)) {
-        const signal = this.parseArticle(article);
-        if (signal) signals.push(signal);
-      }
-
-      // Also look for news items in common patterns
-      const newsRegex =
-        /<div[^>]*class="[^"]*(?:news|article|post|entry)[^"]*"[^>]*>[\s\S]*?<\/div>/gi;
-      const newsItems = html.match(newsRegex) || [];
-
-      for (const item of newsItems.slice(0, 10)) {
-        const signal = this.parseArticle(item);
-        if (signal) signals.push(signal);
-      }
-
+      const signals = parsePkmnPricesPage(await response.text(), (this.deps.now ?? Date.now)());
       logger.info(`pkmnprices scraper found ${signals.length} signals`);
       return signals;
     } catch (err) {
       logger.error('pkmnprices scraper failed:', err);
       return [];
     }
-  }
-
-  private parseArticle(html: string): ScrapedSignal | null {
-    // Extract title
-    const titleMatch = html.match(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/i);
-    const title = titleMatch ? this.stripHtml(titleMatch[1]).trim() : null;
-
-    if (!title || title.length < 10) return null;
-
-    // Extract link
-    const linkMatch = html.match(/href="(https?:\/\/[^"]*pkmnprices[^"]*)"/i);
-    const url = linkMatch?.[1] || 'https://www.pkmnprices.com/';
-
-    // Extract summary/description
-    const descMatch = html.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
-    const summary = descMatch ? this.stripHtml(descMatch[1]).trim().slice(0, 300) : title;
-
-    // Compute sentiment from keywords
-    const combined = `${title} ${summary}`.toLowerCase();
-    let sentiment = 0;
-    if (/\b(bullish|up|gain|rise|increase|strong)\b/i.test(combined)) sentiment += 0.3;
-    if (/\b(bearish|down|drop|fall|decrease|weak)\b/i.test(combined)) sentiment -= 0.3;
-    if (/\b(hot|popular|trending|demand)\b/i.test(combined)) sentiment += 0.2;
-    if (/\b(reprint|overprinted|common)\b/i.test(combined)) sentiment -= 0.2;
-
-    // Determine risk type
-    let riskType = 'announcement';
-    if (combined.includes('price') && (combined.includes('drop') || combined.includes('crash'))) {
-      riskType = 'manipulation';
-    } else if (combined.includes('tournament') || combined.includes('meta')) {
-      riskType = 'tournament_meta';
-    } else if (combined.includes('release') || combined.includes('set')) {
-      riskType = 'set_release';
-    }
-
-    return {
-      sourceUrl: url,
-      sourceType: 'news',
-      title: title.slice(0, 200),
-      summary,
-      sentiment: Math.max(-1, Math.min(1, sentiment)),
-      relevance: 0.6,
-      riskType,
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-    };
-  }
-
-  private stripHtml(html: string): string {
-    return html
-      .replace(/<[^>]+>/g, '')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/\s+/g, ' ')
-      .trim();
   }
 }

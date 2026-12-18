@@ -49,3 +49,6 @@ Thumbs.db
 
 # Hard-negative feedback dumps
 data/hard_negatives.jsonl
+
+# Local reference index built by build_reference.py
+index_data/

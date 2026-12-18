@@ -15,6 +15,11 @@ import { aiMigrations } from './ai';
 import { packsMigrations } from './packs';
 import { relationsMigrations } from './relations';
 import { accountMigrations } from './account';
+import { searchMigrations } from './search';
+import { opsMigrations } from './ops';
+import { securityMigrations } from './security';
+import { yearbookMigrations } from './yearbook';
+import { signalsMigrations } from './signals';
 
 /**
  * Area-owned migrations. Each area keeps its own file and a reserved id range
@@ -42,6 +47,11 @@ export const MIGRATION_AREAS: Array<{
   { area: 'packs', start: 360, end: 379, migrations: packsMigrations },
   { area: 'relations', start: 380, end: 399, migrations: relationsMigrations },
   { area: 'account', start: 400, end: 419, migrations: accountMigrations },
+  { area: 'search', start: 420, end: 439, migrations: searchMigrations },
+  { area: 'ops', start: 440, end: 459, migrations: opsMigrations },
+  { area: 'security', start: 460, end: 479, migrations: securityMigrations },
+  { area: 'yearbook', start: 480, end: 499, migrations: yearbookMigrations },
+  { area: 'signals', start: 500, end: 519, migrations: signalsMigrations },
 ];
 
 function collect(): Migration[] {

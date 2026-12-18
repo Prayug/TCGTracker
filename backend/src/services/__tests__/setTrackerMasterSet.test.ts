@@ -4,6 +4,7 @@ import {
   computeSetSummary,
   type SetCardDto,
 } from '../setTrackerService';
+import { customScope } from '../setScope';
 
 describe('isReverseFinish', () => {
   it('detects common reverse key forms', () => {
@@ -53,41 +54,84 @@ const card = (
   ...partial,
 });
 
-describe('computeSetSummary master set', () => {
-  it('adds reverse holos on top of the checklist total', () => {
-    const summary = computeSetSummary(
-      [
-        card({ id: 'sv8-1', marketPrice: 0.14, reverseMarketPrice: 0.26 }),
-        card({ id: 'sv8-2', marketPrice: 10, reverseMarketPrice: 0 }),
-      ],
-      new Set(['sv8-1']),
-      new Set()
-    );
+describe('computeSetSummary scopes', () => {
+  const cards = [
+    card({ id: 'sv8-1', marketPrice: 0.14, reverseMarketPrice: 0.26 }),
+    card({ id: 'sv8-2', marketPrice: 10, reverseMarketPrice: 2 }),
+  ];
 
-    expect(summary.checklistValue).toBeCloseTo(10.14);
-    expect(summary.reverseHoloValue).toBeCloseTo(0.26);
-    expect(summary.reverseHoloCount).toBe(1);
-    expect(summary.masterSetValue).toBeCloseTo(10.4);
-    expect(summary.ownedValue).toBeCloseTo(0.14);
+  it('reports the numbered checklist by default, value and cost on the same slots', () => {
+    const summary = computeSetSummary(cards, new Set(['sv8-1']), new Set());
+
+    expect(summary.scope.kind).toBe('numbered');
+    expect(summary.requiredCount).toBe(2);
+    expect(summary.ownedCount).toBe(1);
+    expect(summary.valueCents).toBe(1014);
+    expect(summary.ownedValueCents).toBe(14);
+    expect(summary.missingCostCents).toBe(1000);
+    expect(summary.setValue).toBeCloseTo(10.14);
     expect(summary.costToComplete).toBeCloseTo(10);
+    // Named figures stay available whatever the scope.
+    expect(summary.checklistValue).toBeCloseTo(10.14);
+    expect(summary.masterSetValue).toBeCloseTo(12.4);
+    expect(summary.reverseHoloCount).toBe(2);
+    expect(summary.reverseHoloValue).toBeCloseTo(2.26);
     expect(summary.missingReverseValue).toBe(0);
   });
 
-  it('includes missing reverse finishes in master-set cost-to-complete', () => {
-    const summary = computeSetSummary(
-      [
-        card({ id: 'sv8-1', marketPrice: 0.14, reverseMarketPrice: 0.26 }),
-        card({ id: 'sv8-2', marketPrice: 10, reverseMarketPrice: 2 }),
-      ],
-      new Set(['sv8-1']),
-      new Set(),
-      { ownedReverseIds: new Set(['sv8-1']), includeReverseInCost: true }
-    );
+  it('master set counts each reverse holo as its own slot', () => {
+    const summary = computeSetSummary(cards, new Set(['sv8-1']), new Set(), {
+      ownedReverseIds: new Set(['sv8-1']),
+      includeReverseInCost: true,
+    });
 
-    // Missing primary: sv8-2 ($10). Missing reverse: sv8-2 ($2). Owned reverse counted in ownedValue.
-    expect(summary.ownedValue).toBeCloseTo(0.14 + 0.26);
+    expect(summary.scope.kind).toBe('master');
+    expect(summary.requiredCount).toBe(4);
+    expect(summary.ownedCount).toBe(2);
     expect(summary.ownedReverseCount).toBe(1);
+    expect(summary.ownedValue).toBeCloseTo(0.14 + 0.26);
     expect(summary.missingReverseValue).toBeCloseTo(2);
     expect(summary.costToComplete).toBeCloseTo(12);
+    expect(summary.ownedValueCents + summary.missingCostCents).toBe(summary.valueCents);
+  });
+
+  it('a reverse-only owner fills one master pocket, not two', () => {
+    const summary = computeSetSummary(cards, new Set(), new Set(), {
+      ownedReverseIds: new Set(['sv8-2']),
+    });
+
+    expect(summary.ownedCount).toBe(1);
+    expect(summary.byRole.primary?.owned).toBe(0);
+    expect(summary.byRole.reverse?.owned).toBe(1);
+    expect(summary.missingCostCents).toBe(14 + 26 + 1000);
+  });
+
+  it('an explicit scope wins over the legacy switches', () => {
+    const summary = computeSetSummary(cards, new Set(), new Set(), {
+      includeReverseInCost: true,
+      scope: customScope(['reverse'], null),
+    });
+
+    expect(summary.scope.label).toBe('Custom scope');
+    expect(summary.requiredCount).toBe(2);
+    expect(summary.valueCents).toBe(226);
+    expect(summary.missingCostCents).toBe(226);
+  });
+
+  it('a card with no price is unknown, counted as unpriced, never added as zero', () => {
+    const summary = computeSetSummary(
+      [...cards, card({ id: 'sv8-3', marketPrice: 0, priceSource: null })],
+      new Set(),
+      new Set()
+    );
+
+    expect(summary.requiredCount).toBe(3);
+    expect(summary.pricedSlotCount).toBe(2);
+    expect(summary.unpricedSlotCount).toBe(1);
+    expect(summary.missingUnpricedCount).toBe(1);
+    expect(summary.costIsComplete).toBe(false);
+    expect(summary.slotCoveragePct).toBeCloseTo((2 / 3) * 100);
+    expect(summary.pricedCardCount).toBe(2);
+    expect(summary.priceCoveragePct).toBeCloseTo((2 / 3) * 100);
   });
 });

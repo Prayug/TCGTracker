@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   categorySummary,
   displayCardName,
+  emptyCategory,
+  historyHeadline,
+  relativeTime,
   formatCenteringSplit,
   formatScore,
   humanCategoryNarrative,
@@ -16,7 +19,7 @@ import {
   wearMarkBoxes,
   whyThisGrade,
 } from '../gradingPresentation';
-import { GradingResult } from '../../../types/grading';
+import { GradingHistoryEntry, GradingResult } from '../../../types/grading';
 
 function result(partial: Partial<GradingResult>): GradingResult {
   const cat = (score: number, defects: string[] = [], details = '') => ({
@@ -208,5 +211,85 @@ describe('formatScore', () => {
   it('keeps one decimal for half-points', () => {
     expect(formatScore(3.5)).toBe('3.5');
     expect(formatScore(9)).toBe('9');
+  });
+});
+
+describe('withheld categories', () => {
+  const withheldSurface = result({
+    surface: {
+      score: null,
+      withheld: true,
+      withheldReason: 'Glare covers the lower right corner.',
+      details: '',
+      defects: [],
+    },
+  });
+
+  it('ranks a withheld category last with no number standing in for it', () => {
+    const rows = rankedCategories(withheldSurface);
+    const surface = rows[rows.length - 1];
+    expect(surface).toMatchObject({
+      key: 'surface',
+      score: null,
+      withheld: true,
+      limiting: false,
+      summary: 'Glare covers the lower right corner.',
+    });
+    expect(rows.map((row) => row.score)).toEqual([6.1, 6.9, 9.3, null]);
+    expect(limitingCategoryKey(withheldSurface)).toBe('edges');
+  });
+
+  it('gives a category nothing was reported for no score', () => {
+    expect(emptyCategory()).toMatchObject({ score: null, withheld: true, status: 'withheld' });
+  });
+});
+
+describe('history rows', () => {
+  const entry = (partial: Partial<GradingHistoryEntry>): GradingHistoryEntry => ({
+    id: 'grade-1',
+    cardId: '',
+    cardName: 'Unknown Card',
+    cardConfirmed: false,
+    game: 'pokemon',
+    grade: 8.5,
+    gradeStatus: 'measured',
+    gradeLabel: 'NM-MT+ 8.5',
+    gradeLow: 7,
+    gradeHigh: 9,
+    axes: {
+      centering: { score: 9, status: 'measured' },
+      corners: { score: 8.5, status: 'measured' },
+      edges: { score: 9, status: 'measured' },
+      surface: { score: null, status: 'withheld' },
+    },
+    thumb: null,
+    hasBack: true,
+    yourGrade: null,
+    timestamp: '2026-12-18T18:00:00.000Z',
+    source: 'account',
+    ...partial,
+  });
+
+  it('shows the estimate as a range', () => {
+    expect(historyHeadline(entry({}))).toBe('Estimate 7 to 9');
+    expect(historyHeadline(entry({ gradeLow: null, gradeHigh: null }))).toBe('Estimate 8.5');
+  });
+
+  it('says a withheld estimate was withheld, with how much was measured', () => {
+    const withheld = entry({
+      grade: null,
+      gradeStatus: 'withheld',
+      gradeLow: null,
+      gradeHigh: null,
+    });
+    expect(historyHeadline(withheld)).toBe('No overall estimate · 3 of 4 measured');
+    expect(historyHeadline(withheld)).not.toMatch(/\b0\b|10/);
+  });
+
+  it('words the age from an injected clock', () => {
+    const now = Date.UTC(2026, 11, 18, 18, 30, 0);
+    expect(relativeTime('2026-12-18T18:00:00.000Z', now)).toBe('30m ago');
+    expect(relativeTime('2026-12-18T18:29:50.000Z', now)).toBe('Just now');
+    expect(relativeTime('not a date', now)).toBe('');
   });
 });

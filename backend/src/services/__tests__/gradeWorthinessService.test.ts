@@ -1,7 +1,12 @@
-import { estimatePsaGradingFee, scoreCard } from '../gradeWorthinessService';
+import {
+  PSA_FEE_CONTEXT,
+  estimatePsaGradingFee,
+  scoreCard,
+  worthinessEconomics,
+} from '../gradeWorthinessService';
 
 describe('PSA grading fee estimate', () => {
-  it('uses Regular (~$80) as the floor while Value tiers are paused', () => {
+  it('uses the Regular estimate as the lowest tier', () => {
     const low = estimatePsaGradingFee(80);
     expect(low.tier).toBe('Regular');
     expect(low.baseFee).toBe(79.99);
@@ -25,6 +30,45 @@ describe('PSA grading fee estimate', () => {
     const fee = estimatePsaGradingFee(80).fee;
     const net = 80 - 5 - fee;
     expect(net).toBeLessThan(0);
+  });
+
+  it('keeps the exact tier boundary of the schedule', () => {
+    expect(estimatePsaGradingFee(1499).tier).toBe('Regular');
+    expect(estimatePsaGradingFee(1499.01).tier).toBe('Express');
+    expect(estimatePsaGradingFee(499).insurance).toBe(0);
+  });
+
+  it('labels the schedule as an estimate with a source and date, not as current pricing', () => {
+    expect(PSA_FEE_CONTEXT.status).toBe('editable-estimate');
+    expect(PSA_FEE_CONTEXT.asOf).toBe('2026-06');
+    expect(PSA_FEE_CONTEXT.source).toMatch(/Not checked against PSA/);
+    expect(PSA_FEE_CONTEXT.note).toMatch(/our estimate as of June 2026/);
+    expect(PSA_FEE_CONTEXT.note).not.toMatch(/current floor/);
+    expect(PSA_FEE_CONTEXT.floorFee).toBe(79.99);
+  });
+});
+
+describe('worth-grading economics', () => {
+  it('counts selling fees, postage and shipping, not just slab minus raw minus fee', () => {
+    const e = worthinessEconomics({ rawPrice: 100, psa10Price: 600 });
+    // 600 - 79.50 - 0.30 - 5.00 = 515.20 from the sale.
+    // Out: 100 + 1 shipping + 79.99 fee + 25 shipping + 2.02 insurance = 208.01.
+    expect(e?.gradingFee).toBe(82.01);
+    expect(e?.gradingCost).toBe(107.01);
+    expect(e?.costBasis).toBe(208.01);
+    expect(e?.netProfit).toBe(307.19);
+    // The old figure was 600 - 100 - 82.01 = 417.99.
+    expect(e?.netProfit).toBeLessThan(417.99);
+    expect(e?.netRoiPct).toBeCloseTo((307.19 / 208.01) * 100, 3);
+  });
+
+  it('charges the upper tier one cent past a ceiling', () => {
+    const under = worthinessEconomics({ rawPrice: 200, psa10Price: 1499 });
+    const over = worthinessEconomics({ rawPrice: 200, psa10Price: 1499.01 });
+    expect(under?.gradingTier).toBe('Regular');
+    expect(over?.gradingTier).toBe('Express');
+    // $69.01 more fee for one more cent of slab price.
+    expect((under?.netProfit ?? 0) - (over?.netProfit ?? 0)).toBeCloseTo(69, 2);
   });
 });
 

@@ -14,6 +14,12 @@ import {
   type DealQuery,
   type DealSort,
 } from '../services/ebayDealService';
+import { taxRatePpmFromPercent } from '../services/deals/dealMoney';
+import {
+  INCORRECT_MATCH_REASONS,
+  matchPrecisionReport,
+  recordMatchFeedback,
+} from '../services/deals/matchFeedback';
 
 const router = Router();
 
@@ -39,6 +45,8 @@ const querySchema = z.object({
   cardId: z.string().optional(),
   desiredAuctionMargin: z.coerce.number().min(0).max(90).optional(),
   refresh: z.enum(['1', 'true', '0', 'false', 'full']).optional(),
+  /** The reader's sales tax, as a percentage. Left out of totals when absent. */
+  taxRate: z.coerce.number().min(0).max(25).optional(),
 });
 
 function parseQuery(req: AuthRequest): DealQuery {
@@ -63,6 +71,7 @@ function parseQuery(req: AuthRequest): DealQuery {
     desiredAuctionMargin: parsed.desiredAuctionMargin,
     refresh: parsed.refresh === '1' || parsed.refresh === 'true' || parsed.refresh === 'full',
     fullRescan: parsed.refresh === 'full',
+    taxRatePpm: taxRatePpmFromPercent(parsed.taxRate),
   };
 }
 
@@ -141,6 +150,74 @@ router.post(
     const game = gameSchema.parse(req.body?.game || req.query.game || 'pokemon');
     await dismissDeal(req.user!.id, listingId, game);
     return ok(res, { dismissed: true });
+  })
+);
+
+const feedbackSchema = z
+  .object({
+    game: gameSchema,
+    verdict: z.enum(['correct', 'incorrect']),
+    reason: z.enum(INCORRECT_MATCH_REASONS).nullable().optional(),
+    listingTitle: z.string().min(1).max(400),
+    itemCountry: z.string().max(8).nullable().optional(),
+    cardId: z.string().min(1),
+    uniqueIdentifier: z.string().min(1),
+    cardName: z.string().min(1),
+    setId: z.string(),
+    setName: z.string(),
+    cardNumber: z.string().nullable().optional(),
+    variantKey: z.string().nullable().optional(),
+    grader: z.string().nullable().optional(),
+    grade: z.string().nullable().optional(),
+    matchConfidence: z.number().min(0).max(1).nullable().optional(),
+    feed: z.enum(['deal', 'review']).nullable().optional(),
+  })
+  .refine((body) => body.verdict === 'correct' || Boolean(body.reason), {
+    message: 'A rejected match needs a reason',
+  });
+
+/** One tap: this match is right, or it is wrong for this reason. */
+router.post(
+  '/:listingId/feedback',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const listingId = decodeURIComponent(req.params.listingId);
+    const parsed = feedbackSchema.safeParse(req.body);
+    if (!parsed.success) return fail(res, 'Invalid match feedback', 400);
+    const body = parsed.data;
+    await recordMatchFeedback({
+      userId: req.user!.id,
+      game: body.game,
+      listingId,
+      verdict: body.verdict,
+      reason: body.reason ?? null,
+      listingTitle: body.listingTitle,
+      itemCountry: body.itemCountry ?? null,
+      card: {
+        cardId: body.cardId,
+        cardName: body.cardName,
+        setId: body.setId,
+        setName: body.setName,
+        cardNumber: body.cardNumber ?? null,
+        variantKey: body.variantKey ?? null,
+        uniqueIdentifier: body.uniqueIdentifier,
+      },
+      grade: body.grader && body.grade ? `${body.grader.toLowerCase()}:${body.grade}` : 'raw',
+      matchConfidence: body.matchConfidence ?? null,
+      feed: body.feed ?? null,
+    });
+    // A match this reader called wrong leaves their feed.
+    if (body.verdict === 'incorrect') await dismissDeal(req.user!.id, listingId, body.game);
+    return ok(res, { recorded: true, dismissed: body.verdict === 'incorrect' }, 201);
+  })
+);
+
+/** Per-class precision and recall: the synthetic set, and matches people reviewed. */
+router.get(
+  '/match-precision',
+  authenticate,
+  asyncHandler(async (_req, res) => {
+    return ok(res, await matchPrecisionReport());
   })
 );
 

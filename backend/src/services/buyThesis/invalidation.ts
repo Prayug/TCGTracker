@@ -1,10 +1,20 @@
 /**
  * Programmatic invalidation — collector-facing "what would change my mind?"
+ *
+ * Thresholds come from features measured at the analysis cutoff, and the one
+ * dated condition (quotes going stale) counts from the last known quote, so the
+ * list reads the same whenever the analysis is re-run for that cutoff.
  */
 
+import { formatDay, toDayNumber } from './clock';
 import { percentile, round2 } from './stats';
 import type { BuyThesisFeatures } from './features';
 import type { BuyCategory, BuyThesisScores, InvalidationCondition } from './types';
+
+/** Matches the staleness line the signals draw: older than this is stale. */
+const STALE_AFTER_DAYS = 14;
+/** Same gap rule as the 14-day spike: a jump across a longer silence is a re-quote. */
+const MAX_SPIKE_GAP_DAYS = 7;
 
 export function buildInvalidationConditions(input: {
   features: BuyThesisFeatures;
@@ -43,15 +53,21 @@ export function buildInvalidationConditions(input: {
 
   const moves: number[] = [];
   for (let i = 1; i < f.priceHistory.length; i++) {
-    const prev = f.priceHistory[i - 1].marketPrice ?? f.priceHistory[i - 1].price;
-    const curr = f.priceHistory[i].marketPrice ?? f.priceHistory[i].price;
-    if (prev > 0 && curr > 0) moves.push(Math.abs(((curr - prev) / prev) * 100));
+    const prev = f.priceHistory[i - 1];
+    const curr = f.priceHistory[i];
+    const gap = (toDayNumber(curr.date) as number) - (toDayNumber(prev.date) as number);
+    if (gap > MAX_SPIKE_GAP_DAYS) continue;
+    const prevPrice = prev.marketPrice ?? prev.price;
+    const currPrice = curr.marketPrice ?? curr.price;
+    if (prevPrice > 0 && currPrice > 0) {
+      moves.push(Math.abs(((currPrice - prevPrice) / prevPrice) * 100));
+    }
   }
   const p90Move = percentile(moves, 0.9);
   if (p90Move != null && (category === 'strong_buy' || category === 'buy')) {
     conditions.push({
       id: 'volatility_break',
-      description: `A single wild day beyond ~${p90Move.toFixed(0)}% would make me treat this as a chase.`,
+      description: `A single jump beyond ~${p90Move.toFixed(0)}% between quotes would make me treat this as a chase.`,
       metric: 'absDayMovePct',
       currentValue: f.maxSpike14d,
       threshold: round2(p90Move),
@@ -109,5 +125,21 @@ export function buildInvalidationConditions(input: {
     }
   }
 
-  return conditions.slice(0, 5);
+  if (
+    f.lastDate != null &&
+    f.daysSinceLastQuote != null &&
+    f.daysSinceLastQuote <= STALE_AFTER_DAYS
+  ) {
+    const staleDay = (toDayNumber(f.lastDate) as number) + STALE_AFTER_DAYS + 1;
+    conditions.push({
+      id: 'quotes_go_stale',
+      description: `If no new price shows up by ${formatDay(staleDay)}, this read is out of date.`,
+      metric: 'daysSinceLastQuote',
+      currentValue: f.daysSinceLastQuote,
+      threshold: STALE_AFTER_DAYS,
+      direction: 'above',
+    });
+  }
+
+  return conditions.slice(0, 6);
 }

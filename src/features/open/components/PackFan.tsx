@@ -184,7 +184,7 @@ export const PackFan: React.FC<PackFanProps> = ({ cards, onDone, onFlippedChange
       {/* Hint */}
       <p className="absolute inset-x-0 bottom-0 z-40 pb-1 text-center text-[11px] text-ink-muted">
         {allFlipped ? (
-          'Click any card to send it to your collection'
+          'Click any card to send it to your simulated collection'
         ) : (
           <span className="inline-flex items-center gap-1.5">
             <MousePointerClick className="h-3.5 w-3.5" />

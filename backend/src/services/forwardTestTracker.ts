@@ -1,8 +1,37 @@
 import { getDb } from '../db/database';
 import { logger } from '../utils/logger';
 import { computeValidationMetrics } from './validationMetrics';
+import { historySourceRank } from './predictionEngine';
+import { PREDICTION_SOURCES_SQL } from './predictionSources';
+import {
+  DEFAULT_LABEL_POLICY,
+  ForecastLabel,
+  LabelEntry,
+  LabelObservation,
+  LabelPolicy,
+  addDays,
+  fetchRawLabelObservations,
+  isOnePieceUid,
+  labelWindow,
+  lastCompleteDay,
+  onePieceBasis,
+  rawBasis,
+  resolveLabel,
+  toIsoDate,
+  toleranceDaysForHorizon,
+} from '../research/labels';
 
 const WINDOW_DAYS = [7, 30, 90, 180, 365] as const;
+
+/** Windows that decide a prediction's overall hit / missed status. */
+const STATUS_WINDOWS = [7, 30, 90] as const;
+
+/**
+ * Days after a window closes during which a missing outcome is still retried
+ * (covers a tracker that was down or a feed that backfilled late). After that
+ * the window stays unresolved instead of being re-queried forever.
+ */
+const RETRY_GRACE_DAYS = 45;
 
 const WINDOW_COLS: Record<number, { price: string; dir: string }> = {
   7: { price: 'actual_7d_price', dir: 'direction_correct_7d' },
@@ -45,6 +74,8 @@ export interface ForwardTestStatus {
   latestRunId: number | null;
   latestRunDate: string | null;
   matureEnoughFor7d: number;
+  /** Predictions whose 7/30/90 day windows all closed without a usable outcome quote. */
+  unscorable?: number;
   byWindow: {
     _7d: WindowAccuracy;
     _30d: WindowAccuracy;
@@ -58,15 +89,6 @@ export interface ForwardTestStatus {
     fiveToFifty: { total: number; hit: number; accuracy: number | null };
     overFifty: { total: number; hit: number; accuracy: number | null };
   };
-}
-
-function daysSincePrediction(predictionDate: string, now = new Date()): number {
-  const predDate = new Date(predictionDate + 'T00:00:00Z');
-  return Math.floor((now.getTime() - predDate.getTime()) / (1000 * 60 * 60 * 24));
-}
-
-function computeReturn(actual: number | null, currentPrice: number): number | null {
-  return actual !== null && currentPrice > 0 ? (actual - currentPrice) / currentPrice : null;
 }
 
 function computeError(
@@ -108,42 +130,200 @@ export function resolveStatus(windows: Array<{ has: boolean; hit: boolean }>): s
   return 'missed';
 }
 
+export interface ForwardPrediction {
+  id: number;
+  prediction_date: string;
+  current_price: number | null;
+  expected_7d_return: number | null;
+  expected_30d_return: number | null;
+  expected_90d_return: number | null;
+  expected_180d_return: number | null;
+  expected_365d_return: number | null;
+  actual_7d_price: number | null;
+  actual_30d_price: number | null;
+  actual_90d_price: number | null;
+  actual_180d_price: number | null;
+  actual_365d_price: number | null;
+}
+
+type WindowDays = (typeof WINDOW_DAYS)[number];
+
+export interface ForwardWindowScore {
+  price: number | null;
+  actualReturn: number | null;
+  error: number | null;
+  direction: number | null;
+}
+
+export interface ForwardScore {
+  windows: Record<WindowDays, ForwardWindowScore>;
+  status: string;
+}
+
+/**
+ * Scores one forward prediction from its labels. A window gets an outcome only
+ * when its label is resolved; an immature or missing label leaves it empty.
+ * When the 7/30/90 day windows have all closed without an outcome the
+ * prediction is `no_outcome` rather than pending forever.
+ */
+export function scoreForwardPrediction(
+  prediction: ForwardPrediction,
+  labels: Partial<Record<WindowDays, ForecastLabel>>
+): ForwardScore {
+  const windows = {} as Record<WindowDays, ForwardWindowScore>;
+  for (const days of WINDOW_DAYS) {
+    const label = labels[days];
+    const resolved = label?.status === 'resolved' ? label : null;
+    const actualReturn = resolved?.realizedReturn ?? null;
+    const expected = prediction[`expected_${days}d_return` as keyof ForwardPrediction] as
+      | number
+      | null;
+    windows[days] = {
+      price: resolved?.exitPrice ?? null,
+      actualReturn,
+      error: computeError(expected, actualReturn),
+      direction: computeDirection(expected, actualReturn),
+    };
+  }
+
+  const statusWindows = STATUS_WINDOWS.map((days) => {
+    const w = windows[days];
+    return {
+      has: w.price !== null,
+      hit: windowIsHit(w.direction, w.error, w.actualReturn),
+      closedWithoutOutcome: labels[days]?.status === 'missing',
+    };
+  });
+  let status = resolveStatus(statusWindows);
+  if (status === 'pending' && statusWindows.every((w) => w.closedWithoutOutcome)) {
+    status = 'no_outcome';
+  }
+  return { windows, status };
+}
+
+/**
+ * Labels for every window of one prediction. Resolution is deterministic, so a
+ * window scored on an earlier run resolves to the same outcome again.
+ * `observations` must cover (prediction date, prediction date + 365 + tolerance].
+ */
+export function forwardLabels(
+  prediction: ForwardPrediction,
+  entry: LabelEntry | null,
+  observations: readonly LabelObservation[],
+  now: string,
+  policy: LabelPolicy = DEFAULT_LABEL_POLICY
+): Partial<Record<WindowDays, ForecastLabel>> {
+  const labels: Partial<Record<WindowDays, ForecastLabel>> = {};
+  if (!entry) return labels;
+  for (const days of WINDOW_DAYS) {
+    labels[days] = resolveLabel({
+      asOf: prediction.prediction_date,
+      horizonDays: days,
+      entry,
+      observations,
+      now,
+      policy,
+    });
+  }
+  return labels;
+}
+
+/** SQL predicate: this prediction has a window that can still be resolved at `now`. */
+export function pendingWindowSql(
+  predictionAlias: string,
+  resultAlias: string,
+  now: string,
+  policy: LabelPolicy = DEFAULT_LABEL_POLICY
+): string {
+  const age = `julianday('${toIsoDate(now)}') - julianday(${predictionAlias}.prediction_date)`;
+  const open = WINDOW_DAYS.map((days) => {
+    const closes = days + toleranceDaysForHorizon(days, policy) + RETRY_GRACE_DAYS;
+    return `(${resultAlias}.actual_${days}d_price IS NULL AND ${age} >= ${days} AND ${age} <= ${closes})`;
+  });
+  return `${age} >= ${WINDOW_DAYS[0]} AND (${resultAlias}.id IS NULL OR ${open.join(' OR ')})`;
+}
+
+/**
+ * Writes a forward score. Outcomes already stored are never overwritten, and
+ * the row remembers the evaluation date the label policy first scored it.
+ */
+export async function upsertForwardScore(
+  table: 'prediction_results' | 'slab_prediction_results',
+  predictionId: number,
+  score: ForwardScore,
+  now: string
+): Promise<void> {
+  const columns: string[] = ['prediction_id', 'label_policy_since'];
+  const values: unknown[] = [predictionId, toIsoDate(now)];
+  const updates: string[] = [
+    `label_policy_since = COALESCE(${table}.label_policy_since, excluded.label_policy_since)`,
+  ];
+  const add = (column: string, value: unknown) => {
+    columns.push(column);
+    values.push(value);
+    updates.push(`${column} = COALESCE(${table}.${column}, excluded.${column})`);
+  };
+  for (const days of WINDOW_DAYS) {
+    const w = score.windows[days];
+    add(`actual_${days}d_price`, w.price);
+    add(`actual_${days}d_return`, w.actualReturn);
+    add(`error_${days}d`, w.error);
+    columns.push(`direction_correct_${days}d`);
+    values.push(w.direction ?? 0);
+    // The direction default is 0, so only a newly scored window may set it.
+    updates.push(
+      `direction_correct_${days}d = CASE WHEN ${table}.actual_${days}d_price IS NULL
+         THEN excluded.direction_correct_${days}d ELSE ${table}.direction_correct_${days}d END`
+    );
+  }
+  columns.push('status');
+  values.push(score.status);
+  await new Promise<void>((resolve, reject) => {
+    getDb().run(
+      `INSERT INTO ${table} (${columns.join(', ')})
+       VALUES (${columns.map(() => '?').join(', ')})
+       ON CONFLICT(prediction_id) DO UPDATE SET
+         ${updates.join(',\n         ')},
+         status = CASE
+           WHEN excluded.status IN ('pending', 'no_outcome')
+             AND ${table}.status NOT IN ('pending', 'no_outcome') THEN ${table}.status
+           ELSE excluded.status
+         END`,
+      values,
+      (err) => (err ? reject(err) : resolve())
+    );
+  });
+}
+
+function allRows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+  return new Promise((resolve, reject) => {
+    getDb().all(sql, params, (err, rows) => (err ? reject(err) : resolve((rows || []) as T[])));
+  });
+}
+
 /**
  * Clear actuals that were written before their window matured (legacy bug:
  * fetchActualPrice used "latest price ≤ future target date" = today's price).
  */
-async function scrubPrematureActuals(): Promise<number> {
+async function scrubPrematureActuals(now: string): Promise<number> {
   const db = getDb();
+  const age = `julianday('${toIsoDate(now)}') - julianday(cp.prediction_date)`;
+  const clear = (days: number) => `
+         actual_${days}d_price = CASE WHEN ${age} < ${days} THEN NULL ELSE actual_${days}d_price END,
+         actual_${days}d_return = CASE WHEN ${age} < ${days} THEN NULL ELSE actual_${days}d_return END,
+         error_${days}d = CASE WHEN ${age} < ${days} THEN NULL ELSE error_${days}d END,
+         direction_correct_${days}d = CASE WHEN ${age} < ${days} THEN 0 ELSE direction_correct_${days}d END`;
   return new Promise((resolve, reject) => {
     db.run(
       `UPDATE prediction_results
-       SET
-         actual_30d_price = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 30 THEN NULL ELSE actual_30d_price END,
-         actual_30d_return = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 30 THEN NULL ELSE actual_30d_return END,
-         error_30d = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 30 THEN NULL ELSE error_30d END,
-         direction_correct_30d = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 30 THEN 0 ELSE direction_correct_30d END,
-         actual_90d_price = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 90 THEN NULL ELSE actual_90d_price END,
-         actual_90d_return = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 90 THEN NULL ELSE actual_90d_return END,
-         error_90d = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 90 THEN NULL ELSE error_90d END,
-         direction_correct_90d = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 90 THEN 0 ELSE direction_correct_90d END,
-         actual_180d_price = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 180 THEN NULL ELSE actual_180d_price END,
-         actual_180d_return = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 180 THEN NULL ELSE actual_180d_return END,
-         error_180d = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 180 THEN NULL ELSE error_180d END,
-         direction_correct_180d = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 180 THEN 0 ELSE direction_correct_180d END,
-         actual_365d_price = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 365 THEN NULL ELSE actual_365d_price END,
-         actual_365d_return = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 365 THEN NULL ELSE actual_365d_return END,
-         error_365d = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 365 THEN NULL ELSE error_365d END,
-         direction_correct_365d = CASE WHEN julianday('now') - julianday(cp.prediction_date) < 365 THEN 0 ELSE direction_correct_365d END,
-         status = CASE
-           WHEN julianday('now') - julianday(cp.prediction_date) < 7 THEN 'pending'
-           ELSE status
-         END
+       SET ${[30, 90, 180, 365].map(clear).join(',')},
+         status = CASE WHEN ${age} < 7 THEN 'pending' ELSE status END
        FROM card_predictions cp
        WHERE cp.id = prediction_results.prediction_id
-         AND julianday('now') - julianday(cp.prediction_date) < 90
+         AND ${age} < 90
          AND (
-           (julianday('now') - julianday(cp.prediction_date) < 30 AND prediction_results.actual_30d_price IS NOT NULL)
-           OR (julianday('now') - julianday(cp.prediction_date) < 90 AND prediction_results.actual_90d_price IS NOT NULL)
+           (${age} < 30 AND prediction_results.actual_30d_price IS NOT NULL)
+           OR (${age} < 90 AND prediction_results.actual_90d_price IS NOT NULL)
          )`,
       function (this: { changes: number }, err) {
         if (err) return reject(err);
@@ -153,11 +333,67 @@ async function scrubPrematureActuals(): Promise<number> {
   });
 }
 
-export async function updateActualResults(): Promise<{ updated: number }> {
-  const db = getDb();
+/**
+ * The price basis a raw forecast was made on, reconstructed as of the
+ * prediction date with the series rule the engine uses: sold comps alone once
+ * there are eight of them, otherwise the newest day's preferred feed. When
+ * several feeds quoted that day, the one matching the recorded price wins.
+ */
+export async function resolveRawEntry(
+  uniqueIdentifier: string,
+  predictionDate: string,
+  currentPrice: number,
+  lastHistoryDate?: string | null
+): Promise<LabelEntry | null> {
+  const untilExclusive = addDays(predictionDate, 1);
+  const onePiece = isOnePieceUid(uniqueIdentifier);
+  const rows = onePiece
+    ? await allRows<{ date: string; price: number | null; source: string | null }>(
+        `SELECT date, COALESCE(marketPrice, inventoryPrice) AS price, source
+         FROM onepiece_price_history
+         WHERE catalogId = ? AND date < ?
+         ORDER BY date DESC LIMIT 400`,
+        [uniqueIdentifier.slice(3), untilExclusive]
+      )
+    : await allRows<{ date: string; price: number | null; source: string | null }>(
+        `SELECT date, COALESCE(marketPrice, price) AS price, source
+         FROM price_history
+         WHERE uniqueIdentifier = ? AND source IN (${PREDICTION_SOURCES_SQL}) AND date < ?
+         ORDER BY date DESC LIMIT 400`,
+        [uniqueIdentifier, untilExclusive]
+      );
+  const usable = rows.filter((r) => r.price != null && r.price > 0);
+  if (usable.length === 0) return null;
+
+  const sold = usable.filter((r) => r.source === 'pricecharting_sold');
+  const series = sold.length >= 8 ? sold : usable;
+  const newestDay = toIsoDate(series[0].date);
+  const cents = Math.round(currentPrice * 100);
+  const sameDay = series
+    .filter((r) => toIsoDate(r.date) === newestDay)
+    .sort(
+      (a, b) =>
+        Number(Math.round((b.price as number) * 100) === cents) -
+          Number(Math.round((a.price as number) * 100) === cents) ||
+        historySourceRank(a.source) - historySourceRank(b.source) ||
+        String(a.source).localeCompare(String(b.source))
+    );
+  const basisOf = onePiece ? onePieceBasis : rawBasis;
+  return {
+    date: lastHistoryDate ? toIsoDate(lastHistoryDate) : newestDay,
+    price: currentPrice,
+    basis: basisOf(sameDay[0].source),
+  };
+}
+
+export async function updateActualResults(
+  options: { now?: string; policy?: LabelPolicy } = {}
+): Promise<{ updated: number }> {
+  const now = toIsoDate(options.now ?? lastCompleteDay());
+  const policy = options.policy ?? DEFAULT_LABEL_POLICY;
 
   try {
-    const scrubbed = await scrubPrematureActuals();
+    const scrubbed = await scrubPrematureActuals(now);
     if (scrubbed > 0) {
       logger.info(`Scrubbed premature forward-test actuals on ${scrubbed} rows`);
     }
@@ -165,159 +401,56 @@ export async function updateActualResults(): Promise<{ updated: number }> {
     logger.warn('Failed to scrub premature forward-test actuals:', err);
   }
 
-  // Only predictions old enough for at least the 7d window, still needing work.
-  const pendingPredictions: any[] = await new Promise((resolve, reject) => {
-    db.all(
-      `SELECT cp.id, cp.card_id, cp.unique_identifier, cp.prediction_date, cp.current_price,
-              cp.expected_7d_return, cp.expected_30d_return, cp.expected_90d_return,
-              cp.expected_180d_return, cp.expected_365d_return,
-              pr.status AS existing_status,
-              pr.actual_7d_price, pr.actual_30d_price, pr.actual_90d_price,
-              pr.actual_180d_price, pr.actual_365d_price
-       FROM card_predictions cp
-       LEFT JOIN prediction_results pr ON pr.prediction_id = cp.id
-       WHERE julianday('now') - julianday(cp.prediction_date) >= 7
-         AND (
-           pr.id IS NULL
-           OR pr.status = 'pending'
-           OR (pr.actual_7d_price IS NULL)
-           OR (pr.actual_30d_price IS NULL AND julianday('now') - julianday(cp.prediction_date) >= 30)
-           OR (pr.actual_90d_price IS NULL AND julianday('now') - julianday(cp.prediction_date) >= 90)
-           OR (pr.actual_180d_price IS NULL AND julianday('now') - julianday(cp.prediction_date) >= 180)
-           OR (pr.actual_365d_price IS NULL AND julianday('now') - julianday(cp.prediction_date) >= 365)
-         )
-       ORDER BY CASE WHEN pr.actual_7d_price IS NULL THEN 0 ELSE 1 END,
-                cp.prediction_date ASC
-       LIMIT 20000`,
-      [],
-      (err, rows: any[]) => {
-        if (err) return reject(err);
-        resolve(rows || []);
-      }
-    );
-  });
+  // Only predictions with a window that can still be resolved.
+  const pendingPredictions = await allRows<
+    ForwardPrediction & {
+      card_id: string;
+      unique_identifier: string | null;
+      last_history_date: string | null;
+    }
+  >(
+    `SELECT cp.id, cp.card_id, cp.unique_identifier, cp.prediction_date, cp.current_price,
+            cp.last_history_date,
+            cp.expected_7d_return, cp.expected_30d_return, cp.expected_90d_return,
+            cp.expected_180d_return, cp.expected_365d_return,
+            pr.actual_7d_price, pr.actual_30d_price, pr.actual_90d_price,
+            pr.actual_180d_price, pr.actual_365d_price
+     FROM card_predictions cp
+     LEFT JOIN prediction_results pr ON pr.prediction_id = cp.id
+     WHERE ${pendingWindowSql('cp', 'pr', now, policy)}
+     ORDER BY CASE WHEN pr.actual_7d_price IS NULL THEN 0 ELSE 1 END,
+              cp.prediction_date ASC
+     LIMIT 20000`
+  );
 
   let updated = 0;
+  const longest = labelWindow('2000-01-01', WINDOW_DAYS[WINDOW_DAYS.length - 1], policy);
+  const spanDays = WINDOW_DAYS[WINDOW_DAYS.length - 1] + longest.toleranceDays;
 
   for (const pred of pendingPredictions) {
     try {
-      const daysSince = daysSincePrediction(pred.prediction_date);
-      if (daysSince < 7) continue;
-
-      const uid = pred.unique_identifier || null;
-      const actual7d =
-        daysSince >= 7 ? await fetchActualPrice(pred.card_id, pred.prediction_date, 7, uid) : null;
-      const actual30d =
-        daysSince >= 30
-          ? await fetchActualPrice(pred.card_id, pred.prediction_date, 30, uid)
-          : null;
-      const actual90d =
-        daysSince >= 90
-          ? await fetchActualPrice(pred.card_id, pred.prediction_date, 90, uid)
-          : null;
-      const actual180d =
-        daysSince >= 180
-          ? await fetchActualPrice(pred.card_id, pred.prediction_date, 180, uid)
-          : null;
-      const actual365d =
-        daysSince >= 365
-          ? await fetchActualPrice(pred.card_id, pred.prediction_date, 365, uid)
-          : null;
-
+      // The outcome must be the same printing and feed the forecast was made on.
+      const uid = pred.unique_identifier || (await soleMappingFor(pred.card_id));
       const currentPrice = pred.current_price || 0;
-
-      const actual7dReturn = computeReturn(actual7d, currentPrice);
-      const actual30dReturn = computeReturn(actual30d, currentPrice);
-      const actual90dReturn = computeReturn(actual90d, currentPrice);
-      const actual180dReturn = computeReturn(actual180d, currentPrice);
-      const actual365dReturn = computeReturn(actual365d, currentPrice);
-
-      const error7d = computeError(pred.expected_7d_return, actual7dReturn);
-      const error30d = computeError(pred.expected_30d_return, actual30dReturn);
-      const error90d = computeError(pred.expected_90d_return, actual90dReturn);
-      const error180d = computeError(pred.expected_180d_return, actual180dReturn);
-      const error365d = computeError(pred.expected_365d_return, actual365dReturn);
-
-      const directionCorrect7d = computeDirection(pred.expected_7d_return, actual7dReturn);
-      const directionCorrect30d = computeDirection(pred.expected_30d_return, actual30dReturn);
-      const directionCorrect90d = computeDirection(pred.expected_90d_return, actual90dReturn);
-      const directionCorrect180d = computeDirection(pred.expected_180d_return, actual180dReturn);
-      const directionCorrect365d = computeDirection(pred.expected_365d_return, actual365dReturn);
-
-      const has7d = actual7d !== null;
-      const has30d = actual30d !== null;
-      const has90d = actual90d !== null;
-      const status = resolveStatus([
-        { has: has7d, hit: windowIsHit(directionCorrect7d, error7d, actual7dReturn) },
-        { has: has30d, hit: windowIsHit(directionCorrect30d, error30d, actual30dReturn) },
-        { has: has90d, hit: windowIsHit(directionCorrect90d, error90d, actual90dReturn) },
-      ]);
-
-      await new Promise<void>((resolve, reject) => {
-        db.run(
-          `INSERT INTO prediction_results
-           (prediction_id, actual_7d_price, actual_30d_price, actual_90d_price,
-            actual_180d_price, actual_365d_price,
-            actual_7d_return, actual_30d_return, actual_90d_return,
-            actual_180d_return, actual_365d_return,
-            error_7d, error_30d, error_90d, error_180d, error_365d,
-            direction_correct_7d, direction_correct_30d, direction_correct_90d,
-            direction_correct_180d, direction_correct_365d,
-            status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(prediction_id) DO UPDATE SET
-             actual_7d_price = COALESCE(excluded.actual_7d_price, prediction_results.actual_7d_price),
-             actual_30d_price = COALESCE(excluded.actual_30d_price, prediction_results.actual_30d_price),
-             actual_90d_price = COALESCE(excluded.actual_90d_price, prediction_results.actual_90d_price),
-             actual_180d_price = COALESCE(excluded.actual_180d_price, prediction_results.actual_180d_price),
-             actual_365d_price = COALESCE(excluded.actual_365d_price, prediction_results.actual_365d_price),
-             actual_7d_return = COALESCE(excluded.actual_7d_return, prediction_results.actual_7d_return),
-             actual_30d_return = COALESCE(excluded.actual_30d_return, prediction_results.actual_30d_return),
-             actual_90d_return = COALESCE(excluded.actual_90d_return, prediction_results.actual_90d_return),
-             actual_180d_return = COALESCE(excluded.actual_180d_return, prediction_results.actual_180d_return),
-             actual_365d_return = COALESCE(excluded.actual_365d_return, prediction_results.actual_365d_return),
-             error_7d = COALESCE(excluded.error_7d, prediction_results.error_7d),
-             error_30d = COALESCE(excluded.error_30d, prediction_results.error_30d),
-             error_90d = COALESCE(excluded.error_90d, prediction_results.error_90d),
-             error_180d = COALESCE(excluded.error_180d, prediction_results.error_180d),
-             error_365d = COALESCE(excluded.error_365d, prediction_results.error_365d),
-             direction_correct_7d = COALESCE(excluded.direction_correct_7d, prediction_results.direction_correct_7d),
-             direction_correct_30d = COALESCE(excluded.direction_correct_30d, prediction_results.direction_correct_30d),
-             direction_correct_90d = COALESCE(excluded.direction_correct_90d, prediction_results.direction_correct_90d),
-             direction_correct_180d = COALESCE(excluded.direction_correct_180d, prediction_results.direction_correct_180d),
-             direction_correct_365d = COALESCE(excluded.direction_correct_365d, prediction_results.direction_correct_365d),
-             status = excluded.status`,
-          [
-            pred.id,
-            actual7d,
-            actual30d,
-            actual90d,
-            actual180d,
-            actual365d,
-            actual7dReturn,
-            actual30dReturn,
-            actual90dReturn,
-            actual180dReturn,
-            actual365dReturn,
-            error7d,
-            error30d,
-            error90d,
-            error180d,
-            error365d,
-            directionCorrect7d ?? 0,
-            directionCorrect30d ?? 0,
-            directionCorrect90d ?? 0,
-            directionCorrect180d ?? 0,
-            directionCorrect365d ?? 0,
-            status,
-          ],
-          function (err) {
-            if (err) return reject(err);
-            resolve();
-          }
-        );
-      });
-
+      const entry =
+        uid && currentPrice > 0
+          ? await resolveRawEntry(uid, pred.prediction_date, currentPrice, pred.last_history_date)
+          : null;
+      const observations =
+        uid && entry
+          ? await fetchRawLabelObservations(
+              uid,
+              addDays(pred.prediction_date, 1),
+              addDays(pred.prediction_date, spanDays)
+            )
+          : [];
+      const labels = forwardLabels(pred, entry, observations, now, policy);
+      await upsertForwardScore(
+        'prediction_results',
+        pred.id,
+        scoreForwardPrediction(pred, labels),
+        now
+      );
       updated++;
     } catch (err) {
       logger.warn(`Forward test update failed for prediction ${pred.id}:`, err);
@@ -336,6 +469,18 @@ export async function updateActualResults(): Promise<{ updated: number }> {
   }
 
   return { updated };
+}
+
+/**
+ * Older predictions stored only a card id. They can be scored only when the
+ * card has exactly one printing; guessing among finishes would mix bases.
+ */
+async function soleMappingFor(cardId: string): Promise<string | null> {
+  const rows = await allRows<{ uniqueIdentifier: string }>(
+    `SELECT uniqueIdentifier FROM card_mappings WHERE cardId = ? LIMIT 2`,
+    [cardId]
+  );
+  return rows.length === 1 ? rows[0].uniqueIdentifier : null;
 }
 
 /**
@@ -401,76 +546,6 @@ async function bulkRefreshStatuses(): Promise<number> {
   });
 }
 
-async function fetchActualPrice(
-  cardId: string,
-  predictionDate: string,
-  daysAhead: number,
-  uniqueIdentifier?: string | null
-): Promise<number | null> {
-  const db = getDb();
-  const targetDate = new Date(predictionDate + 'T00:00:00Z');
-  targetDate.setUTCDate(targetDate.getUTCDate() + daysAhead);
-  const targetStr = targetDate.toISOString().split('T')[0];
-
-  // Require a quote near the target — don't silently use a much older price as
-  // a stand-in for a window that hasn't produced new market data.
-  const slackDays = Math.min(Math.max(Math.floor(daysAhead * 0.25), 2), 7);
-
-  const lookup = (sql: string, params: unknown[]): Promise<number | null> =>
-    new Promise((resolve, reject) => {
-      db.get(sql, params, (err, row: any) => {
-        if (err) return reject(err);
-        if (!row) return resolve(null);
-        resolve(row.marketPrice ?? row.price);
-      });
-    });
-
-  // Prefer the exact finish/variant the prediction was made on.
-  if (uniqueIdentifier) {
-    if (uniqueIdentifier.startsWith('op:')) {
-      const catalogId = uniqueIdentifier.slice(3);
-      const byOp = await lookup(
-        `SELECT marketPrice, inventoryPrice AS price, date
-         FROM onepiece_price_history
-         WHERE catalogId = ?
-           AND date <= ?
-           AND date >= date(?, ?)
-           AND date >= ?
-           AND (marketPrice > 0 OR inventoryPrice > 0)
-         ORDER BY date DESC LIMIT 1`,
-        [catalogId, targetStr, targetStr, `-${slackDays} days`, predictionDate]
-      );
-      if (byOp != null) return byOp;
-    }
-
-    const byUid = await lookup(
-      `SELECT ph.marketPrice, ph.price, ph.date
-       FROM price_history ph
-       WHERE ph.uniqueIdentifier = ?
-         AND ph.date <= ?
-         AND ph.date >= date(?, ?)
-         AND ph.date >= ?
-         AND (ph.marketPrice > 0 OR ph.price > 0)
-       ORDER BY ph.date DESC LIMIT 1`,
-      [uniqueIdentifier, targetStr, targetStr, `-${slackDays} days`, predictionDate]
-    );
-    if (byUid != null) return byUid;
-  }
-
-  return lookup(
-    `SELECT ph.marketPrice, ph.price, ph.date
-     FROM price_history ph
-     JOIN card_mappings cm ON cm.uniqueIdentifier = ph.uniqueIdentifier
-     WHERE cm.cardId = ?
-       AND ph.date <= ?
-       AND ph.date >= date(?, ?)
-       AND ph.date >= ?
-       AND (ph.marketPrice > 0 OR ph.price > 0)
-     ORDER BY ph.date DESC LIMIT 1`,
-    [cardId, targetStr, targetStr, `-${slackDays} days`, predictionDate]
-  );
-}
-
 function trackingScopeSql(alias = 'cp'): string {
   return `${alias}.prediction_date >= date('now', '-${TRACKING_LOOKBACK_DAYS} days')`;
 }
@@ -525,14 +600,15 @@ export async function getForwardTestStatus(): Promise<ForwardTestStatus> {
          SUM(CASE WHEN pr.status = 'hit' THEN 1 ELSE 0 END) AS hit,
          SUM(CASE WHEN pr.status = 'missed' THEN 1 ELSE 0 END) AS missed,
          SUM(CASE WHEN pr.status = 'partially_correct' THEN 1 ELSE 0 END) AS partial,
-         SUM(CASE WHEN pr.id IS NULL OR pr.status = 'pending' THEN 1 ELSE 0 END) AS pending
+         SUM(CASE WHEN pr.id IS NULL OR pr.status = 'pending' THEN 1 ELSE 0 END) AS pending,
+         SUM(CASE WHEN pr.status = 'no_outcome' THEN 1 ELSE 0 END) AS unscorable
        FROM card_predictions cp
        LEFT JOIN prediction_results pr ON pr.prediction_id = cp.id
        WHERE ${trackingScopeSql('cp')}`,
       [],
       (err, row: any) => {
         if (err) return reject(err);
-        resolve(row || { hit: 0, missed: 0, partial: 0, pending: 0 });
+        resolve(row || { hit: 0, missed: 0, partial: 0, pending: 0, unscorable: 0 });
       }
     );
   });
@@ -747,6 +823,7 @@ export async function getForwardTestStatus(): Promise<ForwardTestStatus> {
     latestRunId: latestRun?.id ?? null,
     latestRunDate: latestRun?.prediction_date ?? null,
     matureEnoughFor7d,
+    unscorable: statusCounts.unscorable || 0,
     byWindow: { _7d, _30d, _90d, _180d, _365d },
     byCategory,
     byPriceRange,

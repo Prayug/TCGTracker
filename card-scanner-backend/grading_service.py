@@ -26,10 +26,12 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 from defect_grouping import (
     Detection,
+    aggregate_flaws,
     detection_from_frac,
     detections_to_defect_strings,
     merge_detections,
 )
+from service_errors import QualityRejected
 from grade_math import bottleneck_overall, category_range, confidence_band
 
 
@@ -1407,14 +1409,19 @@ def analyze_centering(
     display: np.ndarray | None = None,
     meta: dict[str, int] | None = None,
     is_front: bool = True,
+    borders: dict[str, int] | None = None,
 ) -> CategoryResult:
     """
     Measure border symmetry using PSA centering ratio table.
     Worst-axis ratio determines the centering subgrade.
+
+    Pass `borders` (pixels) to draw the proof crops from an existing
+    measurement instead of measuring again with the older scanline method.
     """
     h, w = card.shape[:2]
 
-    borders = _detect_card_borders(card)
+    if borders is None:
+        borders = _detect_card_borders(card)
     left = float(borders["left"])
     right = float(borders["right"])
     top = float(borders["top"])
@@ -1605,28 +1612,9 @@ def analyze_corners(
         # PSA-style: start at 10.0, deduct for defects
         cscore = 10.0
 
-        # Soft / rounded corners (low gradient)
-        if local < 0.35:
-            detections.append(Detection(
-                label=f"Soft/rounded {name} corner",
-                kind="wear",
-                category="corners",
-                severity="moderate",
-                confidence=0.72,
-                location=loc,
-            ))
-            cscore -= 2.0 * 0.72
-        elif local < 0.5:
-            detections.append(Detection(
-                label=f"Slight wear on {name} corner",
-                kind="wear",
-                category="corners",
-                severity="light",
-                confidence=0.58,
-                location=loc,
-            ))
-            cscore -= 0.8 * 0.58
-
+        # Image sharpness inside the corner box describes the artwork printed
+        # there, not the shape of the corner, so it is not turned into a wear
+        # claim. Corner wear is claimed from colour evidence only.
         white_det = detection_from_frac(
             label=f"Whitening on {name} corner",
             kind="whitening",
@@ -1650,16 +1638,6 @@ def analyze_corners(
                 location=loc,
             ))
             cscore -= 3.5 * 0.7
-        elif edge_density > 0.40:
-            detections.append(Detection(
-                label=f"Possible fraying at {name} corner",
-                kind="wear",
-                category="corners",
-                severity="light",
-                confidence=0.6,
-                location=loc,
-            ))
-            cscore -= 1.5 * 0.6
 
         # PSA-style sub-scores (1-10 scale) — whitening lowers fill
         fray_score = round(min(10.0, 7.0 + 3.0 * (1.0 - min(edge_density * 2, 1.0))), 1)
@@ -1887,27 +1865,9 @@ def analyze_edges(
             "bottom": {"x": 0.0, "y": (h - white_strip) / h, "width": 1.0, "height": white_strip / h},
         }[name]
 
-        if variance > 1500:
-            detections.append(Detection(
-                label=f"Uneven / chipped {name} edge",
-                kind="chip",
-                category="edges",
-                severity="moderate",
-                confidence=0.7,
-                location=loc,
-            ))
-            escore -= 2.5 * 0.7
-        elif variance > 800:
-            detections.append(Detection(
-                label=f"Minor roughness on {name} edge",
-                kind="wear",
-                category="edges",
-                severity="light",
-                confidence=0.55,
-                location=loc,
-            ))
-            escore -= 1.0 * 0.55
-
+        # Canny statistics inside the strip respond to the printed frame and
+        # artwork, so they are kept as a descriptive sub-score only. Edge wear
+        # is claimed from colour evidence.
         white_det = detection_from_frac(
             label=f"Whitening on {name} edge",
             kind="whitening",
@@ -1922,18 +1882,6 @@ def analyze_edges(
             detections.append(white_det)
             escore -= min(4.5, 12.0 * white_det.coverage) * white_det.confidence
 
-        # Also flag high Canny density as possible whitening
-        if density > 0.35 and white_frac < 0.03:
-            detections.append(Detection(
-                label=f"Possible whitening/lifting on {name} edge",
-                kind="whitening",
-                category="edges",
-                severity="trace",
-                confidence=0.48,
-                location=loc,
-            ))
-            escore -= 1.2 * 0.48
-
         edge_integrity = round(min(10.0, 4.0 + 6.0 * continuity), 1)
         strip_scores.append(round(np.clip(escore, 1.0, 10.0), 1))
         edge_details.append({
@@ -1946,29 +1894,9 @@ def analyze_edges(
             "height": rh / h,
         })
 
-    lines = cv2.HoughLinesP(
-        edges, 1, np.pi / 180, threshold=80, minLineLength=min(h, w) // 3, maxLineGap=10
-    )
+    # Long straight lines across the card are printed design. A flat photo
+    # cannot show warp, so no warp penalty is taken here.
     warp_penalty = 0.0
-    if lines is not None and len(lines) > 0:
-        angles = []
-        for line in lines[:40]:
-            pts = np.asarray(line).reshape(-1)
-            if pts.size < 4:
-                continue
-            x1, y1, x2, y2 = map(float, pts[:4])
-            ang = abs(np.degrees(np.arctan2(y2 - y1, x2 - x1))) % 90
-            angles.append(min(ang, 90 - ang))
-        mean_dev = float(np.mean(angles)) if angles else 0
-        if mean_dev > 4:
-            detections.append(Detection(
-                label="Possible card warp / edge skew",
-                kind="wear",
-                category="edges",
-                severity="light",
-                confidence=0.5,
-            ))
-            warp_penalty = min(2.0, mean_dev * 0.2)
 
     avg = float(np.mean(strip_scores)) if strip_scores else 4.0
     worst = min(strip_scores) if strip_scores else 4.0
@@ -2219,8 +2147,6 @@ def analyze_surface(
             withheld_reason=details,
             confidence=0.2,
             confidence_band="low",
-            score_low=5.0,
-            score_high=8.0,
             detections=[],
             crops=[],
             deviations={"structural": {"severity": 0, "creaseCount": 0, "majorCrease": False, "possibleTear": False}},
@@ -2475,6 +2401,146 @@ def analyze_surface(
 
 # ── Single-side grading pipeline ─────────────────────────────────────────────
 
+def _glare_blocks(mask: np.ndarray | None, zones: dict[str, tuple[int, int, int, int]]) -> str | None:
+    """Name the first zone (x, y, w, h in pixels) that a reflection mask covers, if any."""
+    if mask is None:
+        return None
+    for name, (x, y, zw, zh) in zones.items():
+        zone = mask[y : y + zh, x : x + zw]
+        if zone.size and float(np.mean(zone > 0)) >= 0.02:
+            return name
+    return None
+
+
+SURFACE_NOT_SCORED = (
+    "Surface wear was not scored. From one straight-on photo per side, scratches and creases "
+    "cannot be told apart from printed lines and artwork."
+)
+
+
+def surface_mode() -> str:
+    """shadow (default): surface findings are recorded but the axis is withheld. active: scored."""
+    import os
+
+    mode = (os.environ.get("SCANNER_SURFACE_MODE") or "shadow").strip().lower()
+    return mode if mode in ("shadow", "active") else "shadow"
+
+
+def _border_is_light(card: np.ndarray) -> bool:
+    """True when the band just inside the cut edge is pale and nearly colourless."""
+    h, w = card.shape[:2]
+    inner = max(4, int(round(1.0 * w / 63.0)))
+    outer = max(inner + 3, int(round(2.4 * w / 63.0)))
+    lab = cv2.cvtColor(card, cv2.COLOR_BGR2LAB).astype(np.float32)
+    band = np.concatenate(
+        [
+            lab[inner:outer, outer : w - outer].reshape(-1, 3),
+            lab[h - outer : h - inner, outer : w - outer].reshape(-1, 3),
+            lab[outer : h - outer, inner:outer].reshape(-1, 3),
+            lab[outer : h - outer, w - outer : w - inner].reshape(-1, 3),
+        ]
+    )
+    lightness = float(np.median(band[:, 0]))
+    chroma = float(np.median(np.hypot(band[:, 1] - 128.0, band[:, 2] - 128.0)))
+    return lightness >= 170.0 and chroma <= 26.0
+
+
+_CORNER_LABEL = {
+    "top-left": "top left corner", "top-right": "top right corner",
+    "bottom-left": "bottom left corner", "bottom-right": "bottom right corner",
+}
+
+
+def _apply_rim_wear(
+    corners: CategoryResult,
+    edges: CategoryResult,
+    raw_card: np.ndarray,
+    localization: Any,
+    *,
+    borders_mm: dict[str, float] | None,
+    side_name: str,
+) -> dict[str, Any]:
+    """
+    Score corners and edges from the measured length of pale, worn rim.
+
+    This replaces the box-area whitening heuristics, which read printed white
+    as wear and could not see a thin worn rim. When the rim cannot be measured
+    the axes are withheld with the reason, never scored from a guess.
+    """
+    from rim_wear import measure_rim, scores, severity_for
+
+    sigma_mm = localization.sigma_mm() if localization is not None else None
+    blur_mm = None
+    if localization is not None and localization.side_edge_width_px and localization.px_per_mm:
+        blur_mm = max(localization.side_edge_width_px.values()) / float(localization.px_per_mm)
+    rim = measure_rim(raw_card, borders_mm=borders_mm, sigma_mm=sigma_mm, blur_mm=blur_mm)
+    if not rim["measurable"]:
+        reason = f"{rim['reason']} Corners and edges on the {side_name} were not scored."
+        if not corners.withheld:
+            _withhold(corners, reason)
+        if not edges.withheld:
+            _withhold(edges, reason)
+        return rim
+
+    result = scores(rim)
+    limit = f"Wear thinner than {rim['guardMm']:.2f} mm or shorter than {rim['minRunMm']:.0f} mm is not seen."
+    for cat, axis, zone in ((corners, "corners", "corner"), (edges, "edges", "edge")):
+        if cat.withheld:
+            continue
+        detections = []
+        for seg in rim["segments"]:
+            if seg["zone"] != zone:
+                continue
+            where = _CORNER_LABEL[seg["name"]] if zone == "corner" else f"{seg['name']} edge"
+            detections.append(
+                {
+                    "label": f"Whitening along {seg['lengthMm']:.1f} mm of the {where}",
+                    "kind": "whitening",
+                    "category": axis,
+                    "severity": severity_for(seg["lengthMm"]),
+                    "confidence": round(float(min(0.95, 0.5 + seg["contrast"] / 100.0)), 3),
+                    "coverage": round(seg["lengthMm"] / (rim[axis][seg["name"]]["zoneMm"] or 1.0), 4),
+                    "location": seg["box"],
+                    "lengthMm": seg["lengthMm"],
+                }
+            )
+        cat.score = float(result[axis])
+        cat.detections = detections
+        cat.defects = [d["label"] for d in detections]
+        worn = sum(item["wearMm"] for item in rim[axis].values())
+        cat.details = (
+            (f"No pale wear found along the {axis[:-1]} rim. " if worn == 0 else f"{worn:.1f} mm of pale, worn rim on the {axis}. ")
+            + limit
+        )
+        cat.confidence = 0.6
+        cat.confidence_band = confidence_band(cat.confidence)
+        cat.deviations = {
+            **(cat.deviations or {}),
+            "rim": {
+                "wearMm": {name: item["wearMm"] for name, item in rim[axis].items()},
+                "perZoneScore": result["perCorner" if axis == "corners" else "perEdge"],
+                "guardMm": rim["guardMm"],
+                "minRunMm": rim["minRunMm"],
+                "scoreMapping": "heuristic, not calibrated",
+            },
+        }
+    return rim
+
+
+def _withhold(cat: CategoryResult, reason: str) -> None:
+    """Turn a category into an explicit unknown. Nothing it found is kept as a claim."""
+    cat.score = None
+    cat.withheld = True
+    cat.withheld_reason = reason
+    cat.details = reason
+    cat.defects = []
+    cat.detections = []
+    cat.confidence = 0.2
+    cat.confidence_band = "low"
+    cat.score_low = None
+    cat.score_high = None
+
+
 def grade_side(
     bgr: np.ndarray,
     annotate: bool = True,
@@ -2482,17 +2548,24 @@ def grade_side(
     extraction: Any | None = None,
     quality: Any | None = None,
     extra_cards: list[np.ndarray] | None = None,
+    capture: Any | None = None,
 ) -> dict[str, Any]:
     """
     Grade one side (front or back) of a card.
 
-    Uses extraction warp + geometric centering v2 + ONNX/heuristic specialists.
+    Uses extraction warp + geometric centering v2 + classical specialists.
+    ONNX specialists run in shadow mode unless a model has a recorded held-out
+    evaluation: their output is reported but does not move a score.
     Falls back to legacy prepare_card_view when extraction is unavailable.
     """
+    from card_geometry import rectified_sigma_px
+    from capture_quality import glare_regions
     from centering_v2 import analyze_centering_v2
-    from model_inference import predict_axis
+    from rim_wear import background_hides_whitening
+    from model_inference import axis_mode, predict_axis
 
     ext_meta: dict[str, Any] = {}
+    localization = getattr(extraction, "localization", None) if extraction is not None else None
     if extraction is not None and getattr(extraction, "found", False):
         card = extraction.card_bgr
         display = extraction.display_bgr
@@ -2504,16 +2577,44 @@ def grade_side(
     else:
         display, card, found, meta = prepare_card_view(bgr, context_margin=0.08)
 
-    # Centering: geometric v2 on warped card
-    c_info = analyze_centering_v2(card, is_front=is_front)
-    centering = analyze_centering(card, annotate, display=display, meta=meta, is_front=is_front)
-    centering.score = float(c_info["score"])
+    raw_card = getattr(extraction, "raw_card_bgr", None) if extraction is not None else None
+    if raw_card is None or raw_card.shape[:2] != card.shape[:2]:
+        raw_card = card
+    side_name = "front" if is_front else "back"
+
+    # Reflections are located once, on the untouched warp, and every detector
+    # below is kept away from them.
+    glare_boxes, glare_cover, glare_mask = glare_regions(raw_card)
+    has_glare = bool(glare_boxes)
+
+    # Centering: measured borders with an error bound, or withheld.
+    edge_observed = bool(getattr(localization, "edge_observed", found)) if localization is not None else bool(found)
+    outer_sigma = rectified_sigma_px(localization, card.shape[1]) if localization is not None else None
+    c_info = analyze_centering_v2(
+        raw_card,
+        is_front=is_front,
+        outer_sigma_px=outer_sigma,
+        edge_observed=edge_observed and found,
+        exclude_mask=glare_mask if has_glare else None,
+    )
+    centering = analyze_centering(
+        card, annotate, display=display, meta=meta, is_front=is_front,
+        borders=(c_info.get("deviations") or {}).get("borders"),
+    )
     centering.details = c_info["details"]
-    centering.defects = list(c_info.get("defects") or [])
     centering.deviations = {
         **(centering.deviations or {}),
         **(c_info.get("deviations") or {}),
+        "measurement": c_info.get("measurement"),
     }
+    if c_info["status"] == "withheld":
+        _withhold(centering, str(c_info["reason"]))
+        centering.deviations["measurement"] = c_info.get("measurement")
+    else:
+        centering.score = float(c_info["score"])
+        centering.score_low = c_info.get("scoreLow")
+        centering.score_high = c_info.get("scoreHigh")
+        centering.defects = [d for d in (centering.defects or []) if "Significant" not in d] if centering.score >= 7.0 else list(centering.defects or [])
 
     from quality_gate import classify_finish
 
@@ -2524,73 +2625,117 @@ def grade_side(
     edges = analyze_edges(card, annotate, display=display, meta=meta, is_front=is_front)
     surface = analyze_surface(card, annotate, quality=quality, finish=finish)
 
-    corner_pred = predict_axis("corners", card)
-    edge_pred = predict_axis("edges", card)
-
-    heuristic_corners_score = float(corners.score or 5.0)
-    onnx_corners_score = float(corner_pred["score"])
-    onnx_corners_conf = float(corner_pred.get("confidence", 0.5))
-    corners.score = round(heuristic_corners_score * (1.0 - onnx_corners_conf) + onnx_corners_score * onnx_corners_conf, 1)
-    corners.confidence = min(corners.confidence, onnx_corners_conf if corner_pred.get("source") == "onnx" else corners.confidence)
-    corners.confidence_band = confidence_band(corners.confidence)
-    corners.defects = list(dict.fromkeys([*(corners.defects or []), *(corner_pred.get("defects") or [])]))
-    corners.deviations = {
-        **(corners.deviations or {}),
-        "confidence": corner_pred.get("confidence"),
-        "source": corner_pred.get("source"),
-        "heuristicScore": heuristic_corners_score,
-        "onnxScore": onnx_corners_score,
+    h_card, w_card = card.shape[:2]
+    cz_w, cz_h = int(w_card * 0.16), int(h_card * 0.16)
+    corner_zones = {
+        "top left corner": (0, 0, cz_w, cz_h),
+        "top right corner": (w_card - cz_w, 0, cz_w, cz_h),
+        "bottom left corner": (0, h_card - cz_h, cz_w, cz_h),
+        "bottom right corner": (w_card - cz_w, h_card - cz_h, cz_w, cz_h),
     }
-
-    heuristic_edges_score = float(edges.score or 5.0)
-    onnx_edges_score = float(edge_pred["score"])
-    onnx_edges_conf = float(edge_pred.get("confidence", 0.5))
-    edges.score = round(heuristic_edges_score * (1.0 - onnx_edges_conf) + onnx_edges_score * onnx_edges_conf, 1)
-    edges.confidence = min(edges.confidence, onnx_edges_conf if edge_pred.get("source") == "onnx" else edges.confidence)
-    edges.confidence_band = confidence_band(edges.confidence)
-    edges.defects = list(dict.fromkeys([*(edges.defects or []), *(edge_pred.get("defects") or [])]))
-    edges.deviations = {
-        **(edges.deviations or {}),
-        "confidence": edge_pred.get("confidence"),
-        "source": edge_pred.get("source"),
-        "heuristicScore": heuristic_edges_score,
-        "onnxScore": onnx_edges_score,
+    strip = max(8, int(min(h_card, w_card) * 0.05))
+    edge_zones = {
+        "top edge": (0, 0, w_card, strip),
+        "bottom edge": (0, h_card - strip, w_card, strip),
+        "left edge": (0, 0, strip, h_card),
+        "right edge": (w_card - strip, 0, strip, h_card),
     }
-
-    surface_pred: dict[str, Any] = {"score": surface.score, "confidence": 0.2, "defects": [], "source": "withheld"}
-    if not surface.withheld:
-        surface_pred = predict_axis("surface", card)
-        heuristic_surface_score = float(surface.score or 5.0)
-        onnx_surface_score = float(surface_pred["score"])
-        onnx_surface_conf = float(surface_pred.get("confidence", 0.5))
-        # Holo/foil: do not let a generic surface model dominate
-        if finish in ("standard-holo", "textured"):
-            onnx_surface_conf *= 0.45
-        surface.score = round(
-            heuristic_surface_score * (1.0 - onnx_surface_conf) + onnx_surface_score * onnx_surface_conf,
-            1,
+    light_border = _border_is_light(raw_card)
+    # A second outline just outside the detected one means a sleeve or a top
+    # loader, or that the detected outline is not the cut edge at all (a worn
+    # edge on a surface of the same colour). Either way the cut edge is in doubt.
+    outline_doubt = capture is not None and any(
+        c.id in ("sleeve", "toploader") and c.status in ("fail", "warn") for c in capture.checks
+    )
+    pale_table = bool(found and localization is not None and background_hides_whitening(bgr, localization.corners))
+    rim: dict[str, Any] | None = None
+    if outline_doubt:
+        reason = (
+            f"A second outline runs just outside the card edge found on the {side_name} (a sleeve, a top loader, "
+            "or a worn edge against a surface of the same colour), so the cut edge is uncertain."
         )
-        surface.confidence = min(surface.confidence, max(0.25, onnx_surface_conf))
-        surface.confidence_band = confidence_band(surface.confidence)
-        surface.defects = list(dict.fromkeys([*(surface.defects or []), *(surface_pred.get("defects") or [])]))
-        structural = (surface.deviations or {}).get("structural") or {}
-        surface.deviations = {
-            **(surface.deviations or {}),
-            "confidence": surface_pred.get("confidence"),
-            "source": surface_pred.get("source"),
-            "structural": structural,
-        }
+        _withhold(corners, reason)
+        _withhold(edges, reason)
+        if not centering.withheld:
+            _withhold(centering, reason)
+    elif not found:
+        reason = "The card outline was not found, so corners and edges were not scored."
+        _withhold(corners, reason)
+        _withhold(edges, reason)
+    elif not edge_observed:
+        reason = "The cut edges of the card are not visible in the photo, so corners and edges were not scored."
+        _withhold(corners, reason)
+        _withhold(edges, reason)
+    elif c_info.get("measurement", {}).get("layout") == "borderless":
+        reason = (
+            f"The artwork on the {side_name} runs to the cut edge, so whitening on corners and edges "
+            "cannot be told from the artwork in a photo."
+        )
+        _withhold(corners, reason)
+        _withhold(edges, reason)
+    elif light_border:
+        # Whitening is read as pale, colourless pixels. On a pale border that
+        # describes the print itself, so any whitening reported would be invented.
+        reason = (
+            f"The border on the {side_name} is close to white, so whitening on corners and edges "
+            "cannot be told from the print in a photo."
+        )
+        _withhold(corners, reason)
+        _withhold(edges, reason)
+    elif pale_table:
+        reason = (
+            f"The {side_name} was photographed on a pale surface, so worn white edges cannot be told from "
+            "the background. Use a dark surface."
+        )
+        _withhold(corners, reason)
+        _withhold(edges, reason)
     else:
-        structural = (surface.deviations or {}).get("structural") or {}
+        # A reflection on a corner or an edge reads as whitening. Rather than
+        # report wear that may only be light, that axis is withheld for this side.
+        blocked = _glare_blocks(glare_mask if has_glare else None, corner_zones)
+        if blocked:
+            _withhold(corners, f"A reflection covers the {blocked} on the {side_name}, so corners were not scored there.")
+        blocked = _glare_blocks(glare_mask if has_glare else None, edge_zones)
+        if blocked:
+            _withhold(edges, f"A reflection covers the {blocked} on the {side_name}, so edges were not scored there.")
 
-    centering.confidence = float(c_info.get("confidence") or 0.7)
-    centering.confidence_band = "low" if c_info.get("lowConfidence") else confidence_band(centering.confidence)
+        if not (corners.withheld and edges.withheld):
+            rim = _apply_rim_wear(
+                corners, edges, raw_card, localization,
+                borders_mm=((c_info.get("measurement") or {}).get("bordersMm") if c_info["status"] == "measured" else None),
+                side_name=side_name,
+            )
 
-    if not found:
-        for cat in (centering, corners, edges):
-            if cat.score is not None:
-                cat.score = round(max(1.0, cat.score * 0.92), 1)
-        centering.defects.append("Card boundary uncertain — scores may be conservative")
+    shadow: dict[str, Any] = {}
+    if not surface.withheld and surface_mode() != "active":
+        # The classical surface detector reads artwork statistics and long
+        # straight lines. Without a reference image of the print it cannot tell
+        # a printed line from a crease, so by default its result is recorded
+        # but the axis is reported as not scored.
+        shadow["surface-classical"] = {"score": surface.score, "mode": "shadow"}
+        _withhold(surface, SURFACE_NOT_SCORED)
+    for axis_name, cat in (("corners", corners), ("edges", edges), ("surface", surface)):
+        if cat.withheld or cat.score is None:
+            continue
+        mode = axis_mode(axis_name)
+        cat.deviations = {**(cat.deviations or {}), "source": "classical", "heuristicScore": float(cat.score)}
+        if mode == "off":
+            continue
+        pred = predict_axis(axis_name, raw_card, allow_fallback=False)
+        if pred is None:
+            continue
+        shadow[axis_name] = {"score": pred["score"], "mode": mode}
+        cat.deviations["onnxScore"] = pred["score"]
+        cat.deviations["onnxMode"] = mode
+        if mode == "active":
+            # Only reachable for a model whose card records a held-out evaluation.
+            weight = float(pred.get("weight") or 0.0)
+            cat.score = round(float(cat.score) * (1.0 - weight) + float(pred["score"]) * weight, 1)
+            cat.deviations["source"] = "classical+onnx"
+
+    centering.confidence = float(c_info.get("confidence") or 0.0) if not centering.withheld else 0.2
+    centering.confidence_band = "low" if centering.withheld else confidence_band(centering.confidence)
+    structural = (surface.deviations or {}).get("structural") or {}
 
     all_dets: list[Detection] = []
     for cat in (corners, edges, surface):
@@ -2605,38 +2750,40 @@ def grade_side(
                         confidence=float(raw.get("confidence") or 0.5),
                         coverage=float(raw.get("coverage") or 0),
                         location=raw.get("location"),
+                        side=side_name,
                     )
                 )
             except Exception:
                 continue
 
-    surface_ok = not surface.withheld
-    math = bottleneck_overall(
-        {
-            "centering": centering.score,
-            "corners": corners.score,
-            "edges": edges.score,
-            "surface": None if surface.withheld else surface.score,
-        },
-        all_dets,
-        surface_ok=surface_ok,
-    )
-    overall = float(math["grade"])
-    grade, label = score_to_grade(overall)
+    # One physical flaw is penalised once, whichever detectors reported it.
+    all_dets = aggregate_flaws(all_dets)
 
-    axis_conf = [
-        float(c_info.get("confidence") or 0.5),
-        float(corner_pred.get("confidence") or 0.5),
-        float(edge_pred.get("confidence") or 0.5),
-        0.2 if surface.withheld else float(surface_pred.get("confidence") or 0.5),
-    ]
-    side_confidence = float(np.mean(axis_conf))
-    if c_info.get("lowConfidence"):
-        side_confidence = min(side_confidence, 0.45)
+    surface_ok = not surface.withheld
+    side_scores = {
+        "centering": None if centering.withheld else centering.score,
+        "corners": None if corners.withheld else corners.score,
+        "edges": None if edges.withheld else edges.score,
+        "surface": None if surface.withheld else surface.score,
+    }
+    math = bottleneck_overall(side_scores, all_dets, surface_ok=surface_ok)
+    overall = None if math["grade"] is None else float(math["grade"])
+    grade, label = score_to_grade(overall) if overall is not None else (None, "Not enough measured")
+
+    side_confidence = float(np.mean([cat.confidence for cat in (centering, corners, edges, surface)]))
     if not found:
         side_confidence = min(side_confidence, 0.4)
-    if surface.withheld:
+    if any(cat.withheld for cat in (centering, corners, edges, surface)):
         side_confidence = min(side_confidence, 0.55)
+
+    # Detections in rectified-card coordinates, kept before they are remapped
+    # onto the original photo for the legacy overlays.
+    import copy
+
+    rectified_detections = {
+        name: copy.deepcopy(cat.detections or [])
+        for name, cat in (("corners", corners), ("edges", edges), ("surface", surface))
+    }
 
     from measurement import corner_geometry, edge_profiles, to_tcg_points
     from multi_frame import inspect_frames, should_keep_surface_detection
@@ -2683,12 +2830,7 @@ def grade_side(
         "geometry": corner_geometry(card),
     }
 
-    tcg = {
-        "centering": to_tcg_points(centering.score),
-        "corners": to_tcg_points(corners.score),
-        "edges": to_tcg_points(edges.score),
-        "surface": None if surface.withheld else to_tcg_points(surface.score),
-    }
+    tcg = {name: to_tcg_points(value) for name, value in side_scores.items()}
 
     remap_meta = dict(meta or {})
     if extraction is not None and getattr(extraction, "corners", None) is not None:
@@ -2702,7 +2844,7 @@ def grade_side(
         "corners": corners,
         "edges": edges,
         "surface": surface,
-        "totalScore": round(overall * 100, 1),
+        "totalScore": None if overall is None else round(overall * 100, 1),
         "grade": grade,
         "gradeLabel": label,
         "display": display,
@@ -2710,13 +2852,21 @@ def grade_side(
         "confidence": round(side_confidence, 3),
         "extraction": ext_meta,
         "cardImage": card,
+        "rawCardImage": raw_card,
         "finish": finish,
         "surfaceRefused": surface.withheld,
-        "psaRange": {"low": math["low"], "high": math["high"]},
+        "psaRange": None if overall is None else {"low": math["low"], "high": math["high"]},
         "psaDistribution": math["mass"],
         "modelGrade": overall,
         "tcgScore": tcg,
         "multiFrame": fusion,
+        "sideScores": side_scores,
+        "axesUsed": math.get("axesUsed") or [],
+        "centeringInfo": c_info,
+        "rectifiedDetections": rectified_detections,
+        "glare": {"boxes": glare_boxes, "coverage": glare_cover},
+        "shadowModels": shadow,
+        "side": side_name,
     }
 
 
@@ -2763,6 +2913,48 @@ def _tcg_score_payload(side_or_scores: dict[str, Any], score_map: dict[str, floa
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+def _load_side(img: Image.Image, side: str, max_side: int = 2400) -> tuple[np.ndarray, Any]:
+    """PIL photo to BGR (bounded size) plus its capture checks."""
+    from capture_quality import assess_capture
+
+    bgr = pil_to_cv(img)
+    h, w = bgr.shape[:2]
+    if max(h, w) > max_side:
+        scale = max_side / max(h, w)
+        bgr = cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+    return bgr, assess_capture(bgr, side)
+
+
+def _legacy_quality(ext: Any, bgr: np.ndarray, capture: Any) -> Any:
+    """Card-level quality record whose surface decision comes from the capture checks."""
+    from quality_gate import assess_card_quality
+
+    quality = assess_card_quality(ext.card_bgr, extraction=ext, raw_bgr=bgr)
+    quality.surface_ok = bool(capture.surface_usable)
+    quality.surface_message = capture.surface_reason
+    quality.message = capture.surface_reason
+    quality.code = None if capture.surface_usable else "surface_unreliable"
+    return quality
+
+
+def _combine_axis(front: CategoryResult, back: CategoryResult | None) -> tuple[float | None, CategoryResult, str | None]:
+    """Combine one axis across sides. Returns (score, representative category, withheld reason)."""
+    front_ok = not front.withheld and front.score is not None
+    back_ok = back is not None and not back.withheld and back.score is not None
+    if front_ok and back_ok:
+        assert back is not None
+        worse_cat = back if float(back.score) < float(front.score) else front
+        worse, better = sorted((float(front.score), float(back.score)))
+        return round(worse * 0.7 + better * 0.3, 1), worse_cat, None
+    if front_ok:
+        return float(front.score), front, None
+    if back_ok:
+        assert back is not None
+        return float(back.score), back, None
+    reason = front.withheld_reason or (back.withheld_reason if back is not None else None) or "Not measured."
+    return None, front, reason
+
+
 def grade_card_image(
     front_img: Image.Image,
     back_img: Image.Image | None = None,
@@ -2772,30 +2964,31 @@ def grade_card_image(
     scan_mode: str = "quick",
 ) -> dict[str, Any]:
     """
-    Full PSA-style grading pipeline. Accepts front (required) and back (optional) PIL Images.
-    When both sides are provided, each category uses min(front, back) — worst side wins.
-    totalScore = grade * 100.
+    Photo grading pipeline. Accepts front (required) and back (optional) PIL Images.
+
+    Raises QualityRejected with one located correction when a photo cannot be
+    graded as taken. Otherwise every axis is either measured or explicitly
+    withheld, and the overall estimate names the axes it used. See CONTRACT.md.
     """
     from extraction import extract_card
+    from grade_contract import attach_contract
     from model_inference import provider_info
-    from quality_gate import assess_card_quality, assess_image_quality, quality_confidence_penalty
+    from quality_gate import quality_confidence_penalty
 
-    front_quality = assess_image_quality(front_img)
-    if not front_quality.ok:
-        raise ValueError(f"{front_quality.code}:{front_quality.message}")
-
-    front_bgr = pil_to_cv(front_img)
     max_side = 2400
-    h, w = front_bgr.shape[:2]
-    if max(h, w) > max_side:
-        scale = max_side / max(h, w)
-        front_bgr = cv2.resize(front_bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+    front_bgr, front_cap = _load_side(front_img, "front", max_side)
+    if front_cap.blocking:
+        raise QualityRejected(front_cap.correction, front_cap.to_dict(), accepted_sides=[])
+    back_bgr = None
+    back_cap = None
+    if back_img is not None:
+        back_bgr, back_cap = _load_side(back_img, "back", max_side)
+        if back_cap.blocking:
+            # The front is fine: the caller keeps it and asks only for a new back.
+            raise QualityRejected(back_cap.correction, back_cap.to_dict(), accepted_sides=["front"])
 
-    front_ext = extract_card(front_bgr, require_detection=strict_extraction)
-    if strict_extraction and not front_ext.found:
-        raise ValueError(f"{front_ext.code or 'card_not_detected'}:{front_ext.message or 'Card not detected'}")
-
-    front_card_q = assess_card_quality(front_ext.card_bgr, extraction=front_ext, raw_bgr=front_bgr)
+    front_ext = extract_card(front_bgr, require_detection=strict_extraction, localization=front_cap.localization)
+    front_card_q = _legacy_quality(front_ext, front_bgr, front_cap)
     front_extras = _warp_extra_frames(extra_frames, "front", max_side)
     front_result = grade_side(
         front_bgr,
@@ -2804,62 +2997,18 @@ def grade_card_image(
         extraction=front_ext,
         quality=front_card_q,
         extra_cards=front_extras,
+        capture=front_cap,
     )
+    axis_names = ("centering", "corners", "edges", "surface")
+    front_cats: dict[str, CategoryResult] = {k: front_result[k] for k in axis_names}
 
-    front_cats = {
-        "centering": front_result["centering"],
-        "corners": front_result["corners"],
-        "edges": front_result["edges"],
-        "surface": front_result["surface"],
-    }
-
-    q_pen = quality_confidence_penalty(front_card_q.metrics)
-    overall_confidence = float(front_result.get("confidence", 0.6)) * q_pen
-    surface_refused = bool(front_result.get("surfaceRefused"))
-
-    result: dict[str, Any] = {
-        "id": f"grade-{uuid.uuid4().hex[:12]}",
-        "totalScore": front_result["totalScore"],
-        "grade": front_result["grade"],
-        "gradeLabel": front_result["gradeLabel"],
-        "suggestedCondition": grade_to_condition(front_result["grade"]),
-        "front": {k: v.to_dict() for k, v in front_cats.items()},
-        "confidence": round(overall_confidence, 3),
-        "quality": {**front_quality.to_dict(), **front_card_q.to_dict(), "ok": True},
-        "extraction": front_result.get("extraction") or front_ext.to_debug_dict(),
-        "provider": provider_info(),
-        "retakeRecommended": overall_confidence < 0.5,
-        "surfaceRefused": surface_refused,
-        "surfaceRetakeRecommended": surface_refused,
-        "psaRange": front_result.get("psaRange"),
-        "psaDistribution": front_result.get("psaDistribution"),
-        "modelGrade": front_result.get("modelGrade", front_result["grade"]),
-        "finishType": front_result.get("finish"),
-        "scanMode": scan_mode,
-        "tcgScore": _tcg_score_payload(front_result),
-        "multiFrame": front_result.get("multiFrame"),
-        "frameCount": 1 + len(front_extras),
-    }
-    if surface_refused and front_card_q.surface_message:
-        result["limitations"] = front_card_q.surface_message
-
-    # Grade back if provided
-    if back_img is not None:
-        back_quality = assess_image_quality(back_img)
-        if not back_quality.ok:
-            raise ValueError(f"{back_quality.code}:{back_quality.message}")
-
-        back_bgr = pil_to_cv(back_img)
-        h, w = back_bgr.shape[:2]
-        if max(h, w) > max_side:
-            scale = max_side / max(h, w)
-            back_bgr = cv2.resize(back_bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
-
-        back_ext = extract_card(back_bgr, require_detection=strict_extraction)
-        if strict_extraction and not back_ext.found:
-            raise ValueError(f"{back_ext.code or 'card_not_detected'}:{back_ext.message or 'Back card not detected'}")
-
-        back_card_q = assess_card_quality(back_ext.card_bgr, extraction=back_ext, raw_bgr=back_bgr)
+    back_result: dict[str, Any] | None = None
+    back_cats: dict[str, CategoryResult] | None = None
+    back_extras: list[np.ndarray] = []
+    back_card_q = None
+    if back_bgr is not None and back_cap is not None:
+        back_ext = extract_card(back_bgr, require_detection=strict_extraction, localization=back_cap.localization)
+        back_card_q = _legacy_quality(back_ext, back_bgr, back_cap)
         back_extras = _warp_extra_frames(extra_frames, "back", max_side)
         back_result = grade_side(
             back_bgr,
@@ -2868,61 +3017,44 @@ def grade_card_image(
             extraction=back_ext,
             quality=back_card_q,
             extra_cards=back_extras,
+            capture=back_cap,
         )
-        back_cats = {
-            "centering": back_result["centering"],
-            "corners": back_result["corners"],
-            "edges": back_result["edges"],
-            "surface": back_result["surface"],
-        }
-        result["back"] = {k: v.to_dict() for k, v in back_cats.items()}
-        result["backQuality"] = {**back_quality.to_dict(), **back_card_q.to_dict(), "ok": True}
-        result["backExtraction"] = back_result.get("extraction") or back_ext.to_debug_dict()
+        back_cats = {k: back_result[k] for k in axis_names}
 
-        combined_cats: dict[str, dict[str, Any]] = {}
-        score_map: dict[str, float | None] = {}
-        combined_dets: list[Detection] = []
-        for cat_name in front_cats:
-            front_score = front_cats[cat_name].score
-            back_score = back_cats[cat_name].score
-            front_w = bool(getattr(front_cats[cat_name], "withheld", False))
-            back_w = bool(getattr(back_cats[cat_name], "withheld", False))
-            if front_w and back_w:
-                worse = front_cats[cat_name]
-                blended = None
-            elif front_w:
-                worse = back_cats[cat_name]
-                blended = back_score
-            elif back_w:
-                worse = front_cats[cat_name]
-                blended = front_score
-            else:
-                worse = back_cats[cat_name] if (back_score or 10) < (front_score or 10) else front_cats[cat_name]
-                worse_val = min(front_score or 10, back_score or 10)
-                better_val = max(front_score or 1, back_score or 1)
-                blended = round(worse_val * 0.7 + better_val * 0.3, 1)
-            score_map[cat_name] = blended
-            combined = worse.to_dict()
-            combined["score"] = blended
-            if front_w and back_w:
-                combined["withheld"] = True
-                combined["withheldReason"] = (
-                    getattr(front_cats[cat_name], "withheld_reason", None)
-                    or getattr(back_cats[cat_name], "withheld_reason", None)
-                )
-            elif front_w or back_w:
-                combined["withheld"] = False
+    score_map: dict[str, float | None] = {}
+    combined_cats: dict[str, dict[str, Any]] = {}
+    for name in axis_names:
+        back_cat = back_cats[name] if back_cats is not None else None
+        score, rep_cat, reason = _combine_axis(front_cats[name], back_cat)
+        score_map[name] = score
+        combined = rep_cat.to_dict()
+        combined["score"] = score
+        combined["withheld"] = score is None
+        if score is None:
+            combined["withheldReason"] = reason
+            combined["defects"] = []
+            combined["detections"] = []
+        else:
+            combined.pop("withheldReason", None)
+            if back_cat is not None and (front_cats[name].withheld != back_cat.withheld):
+                combined["details"] = (
+                    f"{combined.get('details', '')} Only one side could be scored for this category."
+                ).strip()
+            elif back_cat is not None and front_cats[name].score != back_cat.score:
                 combined["details"] = (
                     f"{combined.get('details', '')} "
-                    "One side could not be scored for this category (glare/sleeve/lighting)."
+                    f"(front {front_cats[name].score}/10, back {back_cat.score}/10, weighted towards the worse side)."
                 ).strip()
-            if front_score != back_score and blended is not None:
-                combined["details"] = (
-                    f"{combined.get('details', '')} "
-                    f"(front {front_score}/10, back {back_score}/10 — weighted blend)."
-                ).strip()
-            combined_cats[cat_name] = combined
-            for raw in (worse.detections or []):
+        combined_cats[name] = combined
+
+    combined_dets: list[Detection] = []
+    for side_result in (front_result, back_result):
+        if side_result is None:
+            continue
+        for cat_name, dets in (side_result.get("rectifiedDetections") or {}).items():
+            if score_map.get(cat_name) is None:
+                continue
+            for raw in dets:
                 try:
                     combined_dets.append(
                         Detection(
@@ -2933,61 +3065,75 @@ def grade_card_image(
                             confidence=float(raw.get("confidence") or 0.5),
                             coverage=float(raw.get("coverage") or 0),
                             location=raw.get("location"),
+                            side=str(side_result.get("side")),
                         )
                     )
-                except Exception:
-                    pass
+                except (TypeError, ValueError):
+                    continue
+    combined_dets = aggregate_flaws(combined_dets)
 
-        surface_refused = bool(
-            (front_result.get("surfaceRefused") and back_result.get("surfaceRefused"))
-            or (front_result.get("surfaceRefused") and score_map.get("surface") is None)
-        )
-        surface_retake = bool(front_result.get("surfaceRefused") or back_result.get("surfaceRefused"))
-        math = bottleneck_overall(score_map, combined_dets, surface_ok=not surface_refused)
-        overall = float(math["grade"])
-        result["grade"] = overall
-        result["gradeLabel"] = score_to_grade(overall)[1]
-        result["totalScore"] = round(overall * 100, 1)
-        result["suggestedCondition"] = grade_to_condition(overall)
-        result["psaRange"] = {"low": math["low"], "high": math["high"]}
-        result["psaDistribution"] = math["mass"]
-        result["modelGrade"] = overall
-        result["surfaceRefused"] = surface_refused
-        result["surfaceRetakeRecommended"] = surface_retake
-        result["finishType"] = front_result.get("finish") or back_result.get("finish")
+    surface_refused = score_map["surface"] is None
+    surface_retake = bool(front_result.get("surfaceRefused") or (back_result or {}).get("surfaceRefused"))
+    math = bottleneck_overall(score_map, combined_dets, surface_ok=not surface_refused)
+    overall = None if math["grade"] is None else float(math["grade"])
 
-        back_pen = quality_confidence_penalty(back_card_q.metrics)
-        overall_confidence = min(
-            overall_confidence,
-            float(back_result.get("confidence", 0.6)) * back_pen,
-        )
-        result["confidence"] = round(overall_confidence, 3)
-        result["retakeRecommended"] = overall_confidence < 0.5
-        if surface_retake:
-            msgs = [front_card_q.surface_message, back_card_q.surface_message]
-            result["limitations"] = next((m for m in msgs if m), result.get("limitations"))
+    confidences = [float(front_result.get("confidence", 0.0)) * quality_confidence_penalty(front_card_q.metrics)]
+    if back_result is not None and back_card_q is not None:
+        confidences.append(float(back_result.get("confidence", 0.0)) * quality_confidence_penalty(back_card_q.metrics))
+    overall_confidence = min(confidences)
 
-        result["defectRegions"] = _build_defect_regions(front_result, back_result, front_bgr, back_bgr)
+    limitations: list[str] = []
+    if back_result is None:
+        limitations.append("Back not provided, so nothing on the back was assessed.")
+    for cap in (front_cap, back_cap):
+        if cap is not None and cap.surface_reason and not cap.surface_usable:
+            limitations.append(cap.surface_reason)
 
-        result["centering"] = combined_cats["centering"]
-        result["corners"] = combined_cats["corners"]
-        result["edges"] = combined_cats["edges"]
-        result["surface"] = combined_cats["surface"]
-        result["tcgScore"] = _tcg_score_payload(front_result, score_map)
-        result["frameCount"] = 2 + len(front_extras) + len(back_extras)
-        result["multiFrame"] = {
-            "front": front_result.get("multiFrame"),
-            "back": back_result.get("multiFrame"),
-        }
+    result: dict[str, Any] = {
+        "id": f"grade-{uuid.uuid4().hex[:12]}",
+        "totalScore": None if overall is None else round(overall * 100, 1),
+        "grade": overall,
+        "gradeLabel": score_to_grade(overall)[1] if overall is not None else "Not enough measured",
+        "suggestedCondition": grade_to_condition(overall) if overall is not None else None,
+        "front": {k: v.to_dict() for k, v in front_cats.items()},
+        "confidence": round(overall_confidence, 3),
+        "quality": {**front_card_q.to_dict(), "ok": True},
+        "extraction": front_result.get("extraction") or front_ext.to_debug_dict(),
+        "provider": provider_info(),
+        "retakeRecommended": overall is None or overall_confidence < 0.5,
+        "surfaceRefused": surface_refused,
+        "surfaceRetakeRecommended": surface_retake,
+        "psaRange": None if overall is None else {"low": math["low"], "high": math["high"]},
+        "psaDistribution": math["mass"],
+        "modelGrade": overall,
+        "finishType": front_result.get("finish"),
+        "scanMode": scan_mode,
+        "tcgScore": _tcg_score_payload(front_result, score_map),
+        "frameCount": 1 + len(front_extras) + (1 + len(back_extras) if back_result is not None else 0),
+        "centering": combined_cats["centering"],
+        "corners": combined_cats["corners"],
+        "edges": combined_cats["edges"],
+        "surface": combined_cats["surface"],
+        "defectRegions": _build_defect_regions(front_result, back_result, front_bgr, back_bgr),
+    }
+    if limitations:
+        result["limitations"] = " ".join(dict.fromkeys(limitations))
+    if back_result is not None and back_cats is not None and back_card_q is not None:
+        result["back"] = {k: v.to_dict() for k, v in back_cats.items()}
+        result["backQuality"] = {**back_card_q.to_dict(), "ok": True}
+        result["backExtraction"] = back_result.get("extraction")
+        result["multiFrame"] = {"front": front_result.get("multiFrame"), "back": back_result.get("multiFrame")}
     else:
-        result["defectRegions"] = _build_defect_regions(front_result, None, front_bgr, None)
-        result["centering"] = result["front"]["centering"]
-        result["corners"] = result["front"]["corners"]
-        result["edges"] = result["front"]["edges"]
-        result["surface"] = result["front"]["surface"]
-        if back_img is None:
-            result["limitations"] = "Back not provided — back defects not assessed."
+        result["multiFrame"] = front_result.get("multiFrame")
 
+    attach_contract(
+        result,
+        sides={"front": front_result, "back": back_result},
+        captures={"front": front_cap, "back": back_cap},
+        score_map=score_map,
+        overall=math,
+        flaws=combined_dets,
+    )
     return result
 
 

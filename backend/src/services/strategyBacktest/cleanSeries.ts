@@ -43,6 +43,11 @@ export interface CleanResult {
   rejected: number;
   confirmedMoves: { date: string; direction: 1 | -1 }[];
   lowConfidence: boolean;
+  /**
+   * Date the flip-flop was confirmed, i.e. the first day the flag could have
+   * been raised. Null when the series is not flagged.
+   */
+  lowConfidenceFrom: string | null;
 }
 
 const DAY_MS = 86_400_000;
@@ -97,17 +102,23 @@ export function cleanDailySeries(
     });
   }
 
-  let lowConfidence = false;
-  for (let i = 1; i < confirmedMoves.length && !lowConfidence; i++) {
+  let lowConfidenceFrom: string | null = null;
+  for (let i = 1; i < confirmedMoves.length && lowConfidenceFrom === null; i++) {
     for (let j = i - 1; j >= 0; j--) {
       const gap = dayNum(confirmedMoves[i].date) - dayNum(confirmedMoves[j].date);
       if (gap > options.flipWindowDays) break;
       if (confirmedMoves[i].direction !== confirmedMoves[j].direction) {
-        lowConfidence = true;
+        lowConfidenceFrom = confirmedMoves[i].date;
         break;
       }
     }
   }
 
-  return { points, rejected, confirmedMoves, lowConfidence };
+  return {
+    points,
+    rejected,
+    confirmedMoves,
+    lowConfidence: lowConfidenceFrom !== null,
+    lowConfidenceFrom,
+  };
 }

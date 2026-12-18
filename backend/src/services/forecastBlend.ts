@@ -5,6 +5,7 @@
  */
 
 import {
+  ForecastClock,
   ForecastResult,
   ReliabilityTier,
   forecastFromHistory,
@@ -50,9 +51,10 @@ function mix(stat: number | undefined, feature: number, w: number): number {
 
 export function blendFeatureAndStatisticalForecast(
   points: SeriesPoint[],
-  feature: FeatureReturns
+  feature: FeatureReturns,
+  clock: ForecastClock = {}
 ): BlendedForecast {
-  const forecast = forecastFromHistory(points, [7, 30, 90, 180, 365]);
+  const forecast = forecastFromHistory(points, [7, 30, 90, 180, 365], clock);
   const w = weightFor(forecast.reliability, forecast.beatsBaseline, forecast.approach);
 
   const h = forecast.horizons;

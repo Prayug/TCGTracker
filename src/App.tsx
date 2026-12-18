@@ -11,9 +11,16 @@ import { CardModalProvider } from './contexts/CardModalContext';
 import { GameProvider } from './contexts/GameContext';
 import { useAuth } from './hooks/useAuth';
 import { env } from './config/env';
-import { BrowsePage } from './pages/BrowsePage';
-import { HomePage } from './features/home/HomePage';
 import { LoadingSpinner } from './components/common/LoadingSpinner';
+
+// Every route is its own chunk, so a fault in one screen's modules cannot take
+// the shell down with it. The landing route starts loading straight away.
+const loadHome = () => import('./features/home/HomePage').then((m) => ({ default: m.HomePage }));
+if (typeof window !== 'undefined' && window.location.pathname === '/') void loadHome();
+const HomePage = lazy(loadHome);
+const BrowsePage = lazy(() =>
+  import('./pages/BrowsePage').then((m) => ({ default: m.BrowsePage }))
+);
 
 const PriceTrackingDashboard = lazy(() =>
   import('./features/market/components/PriceTrackingDashboard').then((m) => ({

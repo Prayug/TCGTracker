@@ -30,8 +30,19 @@ function money(n: number | null | undefined): string | null {
   return `$${n.toFixed(2)}`;
 }
 
-/** Collector English from a typed signal. $/% support the story, not the headline. */
-export function humanizeSignal(signal: BuyThesisSignal): string {
+export interface HumanizeContext {
+  /** False when volatility is an assumed stand-in because quotes were too few. */
+  volatilityMeasured?: boolean;
+}
+
+/**
+ * Collector English from a typed signal. $/% support the story, not the headline.
+ * A signal we know but have nothing plain to say about returns '' and is left
+ * out: its internal summary (moving-average labels, proxy scores) never reaches
+ * a collector. Only signal ids this file has never heard of fall back to their
+ * own summary.
+ */
+export function humanizeSignal(signal: BuyThesisSignal, context: HumanizeContext = {}): string {
   const e = signal.evidence;
   switch (signal.id) {
     case 'value_vs_fair': {
@@ -46,7 +57,7 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
         }
         return `Priced about where this card has been trading lately (${price}).`;
       }
-      break;
+      return '';
     }
     case 'momentum': {
       const c30 = e.change30d != null ? Number(e.change30d) : null;
@@ -61,7 +72,7 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
         if (c7 >= 5) return `Moved up this week — selling a bit hotter than usual.`;
         if (c7 <= -5) return `Softened this week — fewer buyers stepping in.`;
       }
-      break;
+      return '';
     }
     case 'mean_reversion': {
       const drop = e.recentDrop != null ? Math.abs(Number(e.recentDrop)) : null;
@@ -70,7 +81,7 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
           ? `Took a real dip from its recent high (~${drop.toFixed(0)}%) and looks like it stopped falling.`
           : `Took a dip from its recent high (~${drop.toFixed(0)}%) and still feels shaky.`;
       }
-      break;
+      return '';
     }
     case 'liquidity': {
       const pts = e.historyLength != null ? Number(e.historyLength) : null;
@@ -88,7 +99,7 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
       if (vol != null && vol < 3) {
         return `Not many people trading this — expect wide asks and slow fills.`;
       }
-      break;
+      return '';
     }
     case 'grading_spread': {
       const raw = money(Number(e.raw));
@@ -103,7 +114,7 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
         }
         return `Grading spread is modest (raw ~${raw}, PSA 10 ~${psa10}) — only worth it if you're confident in a 10.`;
       }
-      break;
+      return '';
     }
     case 'population_scarcity': {
       const pop = e.psa10Pop != null ? Number(e.psa10Pop) : null;
@@ -114,7 +125,7 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
         if (pop > 8000) return `Tons of PSA 10s already (${pop}) — hard to get a scarcity premium.`;
         return `A fair number of PSA 10s exist (${pop}).`;
       }
-      break;
+      return '';
     }
     case 'buyout_manipulation':
     case 'outlier_spike': {
@@ -129,7 +140,7 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
       if (days != null) {
         return `Haven't seen a fresh market print in ${days} days — don't trust the sticker blindly.`;
       }
-      break;
+      return '';
     }
     case 'thin_market':
       return `Thin sales history — take any "deal" with a grain of salt.`;
@@ -138,7 +149,7 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
       if (spread != null) {
         return `Shops don't agree on the price (about ${spread.toFixed(0)}% apart) — shop around.`;
       }
-      break;
+      return '';
     }
     case 'comparable_cards': {
       const rel = e.relativeValuePct != null ? Number(e.relativeValuePct) : null;
@@ -149,7 +160,7 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
             ? `Priced richer than similar cards in the same lane.`
             : `Lined up with similar cards price-wise.`;
       }
-      break;
+      return '';
     }
     case 'price_forecast': {
       const ret = e.expected30dReturn != null ? Number(e.expected30dReturn) * 100 : null;
@@ -159,7 +170,7 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
         if (ret <= -4) return `Near-term chart lean is soft — don't count on a quick flip.`;
         return `Near-term chart doesn't scream up or down.`;
       }
-      break;
+      return '';
     }
     case 'set_age_rotation': {
       const age = e.setAgeDays != null ? Number(e.setAgeDays) : null;
@@ -169,14 +180,17 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
       if (age != null && age > 730) {
         return `Older set — sealed product is long gone; supply usually tighter.`;
       }
-      break;
+      return '';
     }
     case 'volatility_risk': {
+      if (context.volatilityMeasured === false) {
+        return `Too few recent quotes to tell how much this price swings.`;
+      }
       const vol = e.monthlyVolatility != null ? Number(e.monthlyVolatility) * 100 : null;
       if (vol != null && vol > 18) {
         return `Price whips around a lot — fine for a hold, stressful for a flip.`;
       }
-      break;
+      return '';
     }
     case 'rarity_status': {
       const rarity = e.rarity != null ? String(e.rarity) : null;
@@ -185,7 +199,7 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
           ? `${rarity} — the kind of hit people actually chase for collections.`
           : `${rarity} — common enough that you won't get paid for scarcity alone.`;
       }
-      break;
+      return '';
     }
     case 'supply_demand': {
       const listed = e.listedCount != null ? Number(e.listedCount) : null;
@@ -195,7 +209,14 @@ export function humanizeSignal(signal: BuyThesisSignal): string {
       if (listed != null && listed >= 15) {
         return `Lots of copies listed — you can afford to be picky on price.`;
       }
-      break;
+      const age = e.setAgeDays != null ? Number(e.setAgeDays) : null;
+      if (age != null && age < 45) {
+        return `The set is only ${age} days old, so fresh pulls are still reaching the market.`;
+      }
+      if (age != null && age > 730) {
+        return `The set is ${(age / 365).toFixed(1)} years old, so few new copies are being opened.`;
+      }
+      return '';
     }
     case 'data_quality':
       // Don't surface "data quality" to collectors in why/risk lists
@@ -243,10 +264,12 @@ function confidenceBlurb(
   signals: BuyThesisSignal[]
 ): string {
   const thin = signals.some((s) => s.id === 'thin_market' || s.id === 'stale_data');
-  const hist = reasons.find((r) => /point|history|volume|stale|sparse|insufficient/i.test(r));
+  const hist = reasons.find((r) =>
+    /sparse|single quote|no price history|last quote|few recorded sales/i.test(r)
+  );
 
   if (tier === 'low' || thin) {
-    if (thin || /sparse|insufficient|thin|stale/i.test(hist || '')) {
+    if (thin || hist) {
       return 'Thin sales history — take this with a grain of salt.';
     }
     return "We're guessing more than knowing here — don't bet the binder on it.";
@@ -266,6 +289,8 @@ export function formatReasoning(input: {
   fairValue?: FairValueRange | null;
   confidenceTier?: ConfidenceTier;
   confidenceReasons?: string[];
+  /** False when volatility could not be measured from recent quotes. */
+  volatilityMeasured?: boolean;
 }): BuyThesisReasoning {
   const { category, scores, signals, flags, currentPrice } = input;
   void input.fairValue;
@@ -273,17 +298,22 @@ export function formatReasoning(input: {
 
   const sorted = [...signals].sort((a, b) => Math.abs(b.strength) - Math.abs(a.strength));
 
-  const whyBuy = sorted
-    .filter((s) => s.bullish && s.strength > 0.12)
-    .map(humanizeSignal)
-    .filter((s) => s.length > 0)
-    .slice(0, 3);
+  const context: HumanizeContext = { volatilityMeasured: input.volatilityMeasured };
+  const distinct = (lines: string[]): string[] => [...new Set(lines)];
 
-  const whyNotFromSignals = sorted
-    .filter((s) => !s.bullish && s.strength < -0.12)
-    .map(humanizeSignal)
-    .filter((s) => s.length > 0)
-    .slice(0, 3);
+  const whyBuy = distinct(
+    sorted
+      .filter((s) => s.bullish && s.strength > 0.12)
+      .map((s) => humanizeSignal(s, context))
+      .filter((s) => s.length > 0)
+  ).slice(0, 3);
+
+  const whyNotFromSignals = distinct(
+    sorted
+      .filter((s) => !s.bullish && s.strength < -0.12)
+      .map((s) => humanizeSignal(s, context))
+      .filter((s) => s.length > 0)
+  ).slice(0, 3);
 
   const whyNotFromFlags = flags
     .map(collectorFlagMessage)

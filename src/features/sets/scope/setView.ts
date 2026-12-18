@@ -1,0 +1,89 @@
+import type { OnePieceCard } from '../../../types/onepiece';
+import type { SetTrackerCard } from '../../../services/setTrackerService';
+import {
+  finishLabel,
+  hasCatalogSlots,
+  isVariantPrint,
+  slotsFromCatalogCards,
+  slotsFromPrints,
+  type ScopeSlot,
+} from './setScope';
+
+/** A slot with the card to draw for it. */
+export interface SetSlotView {
+  slot: ScopeSlot;
+  card: SetTrackerCard;
+  /** What sets this slot apart from the numbered card: "Reverse holo", "Parallel", a finish. */
+  tag: string | null;
+  /** Finish to record when a copy is added from this slot. */
+  variantKey: string | null;
+}
+
+export interface SetSlotViews {
+  views: SetSlotView[];
+  /** 'prices' when an older API sent no slot list and reverse slots are only the priced ones. */
+  basis: 'catalog' | 'prices';
+}
+
+export function buildPokemonSlotViews(cards: SetTrackerCard[]): SetSlotViews {
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+  const finishBySlot = new Map<string, NonNullable<SetTrackerCard['finishes']>[number]>();
+  for (const card of cards) for (const f of card.finishes ?? []) finishBySlot.set(f.slotId, f);
+
+  const views = slotsFromCatalogCards(cards).map((slot): SetSlotView => {
+    const finish = finishBySlot.get(slot.slotId);
+    const label = finish?.label ?? finishLabel(slot.finish);
+    return {
+      slot,
+      card: cardById.get(slot.cardId)!,
+      tag: slot.role === 'primary' ? null : (label ?? 'Reverse holo'),
+      variantKey:
+        finish?.catalogKey ??
+        (slot.role === 'reverse' ? 'reverseHolofoil' : (finish?.finish ?? null)),
+    };
+  });
+  return { views, basis: hasCatalogSlots(cards) ? 'catalog' : 'prices' };
+}
+
+/** A print is a variant when its image id or name marks it apart from the plain number. */
+export function isOnePieceVariant(
+  card: Pick<OnePieceCard, 'number' | 'cardImageId' | 'name'>
+): boolean {
+  return isVariantPrint({ number: card.number, imageId: card.cardImageId, name: card.name });
+}
+
+function onePieceTag(card: OnePieceCard): string {
+  const named = [...(card.name || '').matchAll(/\(([^)]+)\)/g)]
+    .map((m) => m[1])
+    .filter((t) => !/^\d+$/.test(t));
+  return named.length > 0 ? named[named.length - 1] : 'Parallel';
+}
+
+export function buildOnePieceSlotViews(cards: OnePieceCard[]): SetSlotViews {
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+  const slots = slotsFromPrints(
+    cards.map((c) => ({
+      id: c.id,
+      number: c.number,
+      rarity: c.rarity ?? null,
+      price: c.marketPrice,
+      variant: isOnePieceVariant(c),
+      sortKey: c.cardImageId || c.id,
+    }))
+  );
+  const views = slots.map((slot): SetSlotView => {
+    const card = cardById.get(slot.cardId)!;
+    return {
+      slot,
+      card: card as unknown as SetTrackerCard,
+      tag: slot.role === 'parallel' ? onePieceTag(card) : null,
+      variantKey: null,
+    };
+  });
+  return { views, basis: 'catalog' };
+}
+
+/** Wishlist key for a slot: the card id for a numbered card, the slot id for its other finishes. */
+export function wishKey(slot: ScopeSlot): string {
+  return slot.role === 'primary' ? slot.cardId : slot.slotId;
+}

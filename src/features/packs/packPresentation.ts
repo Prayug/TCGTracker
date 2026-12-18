@@ -1,5 +1,6 @@
-import { Pack, PackPull, PackTier, ValueRange } from '../../types/pokemon';
+import { PackPull, PackTier } from '../../types/pokemon';
 import { formatCurrency } from '../../utils/cardDisplay';
+import type { CatalogBracket, CatalogMode } from './types';
 
 export type PullVisualKind = 'raw' | 'psa' | 'cgc' | 'bgs';
 
@@ -143,34 +144,47 @@ export function getPullTheme(pull: Pick<PackPull, 'pullKind' | 'grader' | 'grade
   };
 }
 
-export function activePackRanges(pack: Pack, boosted: boolean): ValueRange[] {
-  return boosted && pack.boostedValueRanges ? pack.boostedValueRanges : pack.valueRanges;
+/** "$12–19", "$0.50–5": a bracket's price range from whole cents. */
+export function formatBracketRange(minCents: number, maxCents: number): string {
+  const compact = (cents: number) =>
+    formatCurrency(cents / 100)
+      .replace(/\.00$/, '')
+      .replace(/^\$/, '');
+  return `$${compact(minCents)}–${compact(maxCents)}`;
 }
 
-export function formatOddsLabel(range: ValueRange): string {
-  const compact = (n: number) => formatCurrency(n).replace(/\.00$/, '').replace(/^\$/, '');
-  return `$${compact(range.min)}–${compact(range.max)}`;
+/** A chance as the odds tables print it: no trailing zero, small chances kept visible. */
+export function formatChance(percent: number): string {
+  if (!Number.isFinite(percent)) return '—';
+  if (percent === 0) return '0%';
+  if (percent < 0.1) return `${Number(percent.toFixed(2))}%`;
+  return `${Number(percent.toFixed(1))}%`;
 }
 
-export interface PackIdentityStats {
-  floor: number;
-  top: number;
-  jackpotChance: number;
-  beatCostChance: number;
+/** The chance a bracket is really rolled: the pool's when known, else the listed one. */
+export function bracketChance(bracket: CatalogBracket): number {
+  return bracket.effectivePercent ?? bracket.configuredPercent;
 }
 
-export function packIdentityStats(ranges: ValueRange[], packPrice: number): PackIdentityStats {
-  if (ranges.length === 0) {
-    return { floor: 0, top: 0, jackpotChance: 0, beatCostChance: 0 };
-  }
-  const last = ranges[ranges.length - 1];
+export interface PackModeSummary {
+  /** Lowest and highest value a pull can have, from the brackets that can be rolled. */
+  floorCents: number;
+  topCents: number;
+  /** Brackets with no card in the pool right now; they are switched off. */
+  emptyBrackets: number;
+  /** False while the pool is still loading, when availability is not known. */
+  poolKnown: boolean;
+}
+
+export function packModeSummary(mode: CatalogMode): PackModeSummary {
+  const poolKnown = mode.available != null;
+  const live = mode.brackets.filter((bracket) => bracket.available !== false);
+  const rows = live.length > 0 ? live : mode.brackets;
   return {
-    floor: ranges[0].min,
-    top: last.max,
-    jackpotChance: last.probability,
-    beatCostChance: ranges
-      .filter((range) => range.min >= packPrice)
-      .reduce((sum, range) => sum + range.probability, 0),
+    floorCents: rows[0]?.minCents ?? 0,
+    topCents: rows[rows.length - 1]?.maxCents ?? 0,
+    emptyBrackets: mode.brackets.filter((bracket) => bracket.available === false).length,
+    poolKnown,
   };
 }
 

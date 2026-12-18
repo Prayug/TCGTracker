@@ -38,6 +38,14 @@ class SetWishlistService {
     return list.has(cardId);
   }
 
+  /** Add several keys at once (card ids, or slot ids for a card's other finishes). */
+  addMany(setId: string, keys: string[]): void {
+    if (keys.length === 0) return;
+    const map = this.load();
+    map[setId] = [...new Set([...(map[setId] || []), ...keys])];
+    this.save(map);
+  }
+
   removeFromWishlist(setId: string, cardId: string): void {
     const map = this.load();
     const list = (map[setId] || []).filter((id) => id !== cardId);

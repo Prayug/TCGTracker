@@ -14,22 +14,20 @@ import { initializeDatabase, getDb } from '../db/database';
 import { runMigrations } from '../db/migrations';
 import {
   collectForwardTestSamples,
+  collectSlabForwardTestSamples,
   harvestBacktestSamples,
   rebuildAllCalibrationModels,
   getCalibrationStatus,
 } from '../services/returnCalibration';
+import { DEFAULT_BACKTEST_SEED } from '../services/backtestEngine';
+import { addDays, lastCompleteDay } from '../research/labels';
 import { logger } from '../utils/logger';
 
 const SAMPLE_SIZE = 2500;
 
-function cutoffs(weeksBeforeToday: number[]): string[] {
-  const out: string[] = [];
-  for (const w of weeksBeforeToday) {
-    const d = new Date();
-    d.setDate(d.getDate() - w * 7);
-    out.push(d.toISOString().slice(0, 10));
-  }
-  return out;
+/** Cutoffs counted back from the last fully ingested day, so a re-run on the same data repeats. */
+function cutoffs(now: string, weeksBefore: number[]): string[] {
+  return weeksBefore.map((w) => addDays(now, -w * 7));
 }
 
 async function main() {
@@ -50,30 +48,37 @@ async function main() {
 
   // Forward-test samples: only runs that recorded a true raw signal_score
   // (v4.0.0+) are eligible; v3.x rows are scale-polluted and stay out.
+  const now = lastCompleteDay();
   logger.info('Collecting forward-test samples (signal_score IS NOT NULL)...');
-  const ft = await collectForwardTestSamples();
-  logger.info(`Forward-test samples collected: ${ft}`);
+  const ft = await collectForwardTestSamples(undefined, { now });
+  const slabFt = await collectSlabForwardTestSamples(undefined, { now });
+  logger.info(`Forward-test samples collected: ${ft} raw, ${slabFt} PSA 10`);
 
-  // Backtest harvest: cutoffs picked so each window's outcome has matured
-  // against real price history (price_history starts 2026-02-11).
+  // Backtest harvest: every cutoff is far enough back that its outcome window
+  // has closed; a cutoff whose labels are not mature yet is skipped.
   const harvests: Array<{ days: number; cutoffs: string[] }> = [
-    { days: 7, cutoffs: cutoffs([1, 2, 3]) },
-    { days: 30, cutoffs: cutoffs([4, 6, 8]) },
-    { days: 90, cutoffs: cutoffs([12, 16, 20]) },
+    { days: 7, cutoffs: cutoffs(now, [2, 3, 4]) },
+    { days: 30, cutoffs: cutoffs(now, [5, 7, 9]) },
+    { days: 90, cutoffs: cutoffs(now, [15, 18, 21]) },
   ];
   for (const h of harvests) {
     logger.info(`Harvesting ${h.days}d backtest samples at ${h.cutoffs.join(', ')}...`);
-    const stored = await harvestBacktestSamples(h.cutoffs, h.days, SAMPLE_SIZE);
+    const stored = await harvestBacktestSamples(h.cutoffs, h.days, SAMPLE_SIZE, {
+      now,
+      seed: DEFAULT_BACKTEST_SEED,
+    });
     logger.info(`${h.days}d backtest samples stored: ${stored}`);
   }
 
   logger.info('Rebuilding calibration models...');
-  const models = await rebuildAllCalibrationModels();
-  for (const s of getCalibrationStatus(models)) {
-    logger.info(
-      `Calibration ${s.horizon}d: samples=${s.sampleCount} bias=${s.bias} ` +
-        `marketMedian=${s.marketMedianReturn} builtAt=${s.builtAt}`
-    );
+  for (const asset of ['raw', 'psa10'] as const) {
+    const models = await rebuildAllCalibrationModels(asset, { now });
+    for (const s of getCalibrationStatus(models)) {
+      logger.info(
+        `Calibration ${asset} ${s.horizon}d: samples=${s.sampleCount} bias=${s.bias} ` +
+          `marketMedian=${s.marketMedianReturn} builtAt=${s.builtAt}`
+      );
+    }
   }
 
   logger.info('Calibration rebuild complete.');

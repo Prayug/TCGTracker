@@ -203,7 +203,7 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
                 )}
               >
                 {saved ? <Check className="h-4 w-4" /> : <BookPlus className="h-4 w-4" />}
-                {saved ? 'All pulls saved' : 'Save all pulls to collection'}
+                {saved ? 'All pulls saved' : 'Save all to simulated collection'}
               </button>
             </div>
           </div>

@@ -1,3 +1,4 @@
+import { cost } from '@tcgtracker/shared';
 import { CardCondition } from '../../types/pokemon';
 import { CategoryDetails, GradingResult, normalizeScore } from '../../types/grading';
 import {
@@ -8,7 +9,7 @@ import {
   isUnidentifiedCard,
   rankedCategories,
 } from './gradingPresentation';
-import { estimatePsaGradingFee, PSA_REGULAR_FLOOR } from './psaFees';
+import { PSA_REGULAR_FLOOR } from './psaFees';
 
 export type MarketplaceCondition = Exclude<CardCondition, 'raw'>;
 
@@ -43,19 +44,72 @@ export type ImpactRow = {
 
 export type PsaRange = { low: number; high: number };
 
+/** A chance the user put on one PSA grade, in percent. Never produced by this module. */
 export type PsaMass = { grade: number; pct: number };
 
+/** One grade outcome, priced through the shared cost engine. */
+export type GradeScenario = {
+  grade: number;
+  label: string;
+  /** Sold-guide slab price. null: none on file. */
+  price: number | null;
+  /** Slab sale after selling costs and every grading cost. */
+  netFromHere: number | null;
+  /** What grading adds or loses against selling the raw copy now, after all costs. */
+  vsRaw: number | null;
+  /** Whether the photo estimate's PSA range includes this grade. */
+  inRange: boolean;
+};
+
+/**
+ * How the grades inside the estimated range compare with selling raw.
+ * Scenario results only: no odds are attached to any grade.
+ */
+export type ScenarioVerdict =
+  | 'all-ahead'
+  | 'mixed'
+  | 'downside-unknown'
+  | 'upside-unknown'
+  | 'all-behind'
+  | 'unknown';
+
+/** Two-outcome break-even: the chance of `hitGrade` needed if the only other result is `missGrade`. */
+export type GemHurdle = {
+  hitGrade: number;
+  missGrade: number;
+  status: 'threshold' | 'always' | 'impossible';
+  /** Percent, for a threshold. A bar to clear, not an estimate for this copy. */
+  chancePct: number | null;
+};
+
 export type GradeEconomics = {
+  /** Service fee plus the insurance estimate at the declared value. An editable estimate. */
   fee: number;
   feeTier: string;
+  /** Everything grading costs for this card: fee, shipping both ways, insurance. */
+  gradingCost: number | null;
+  /** Where the fee and cost assumptions come from, with their date. */
+  feeSource: string;
   raw: number | null;
+  /** What selling the raw copy nets today after selling costs. */
+  rawNet: number | null;
   psa8: number | null;
   psa9: number | null;
   psa10: number | null;
   spread9to10: number | null;
   highStakes: boolean;
+  scenarios: GradeScenario[];
+  verdict: ScenarioVerdict;
+  gemHurdle: GemHurdle | null;
+  /** Inputs that are still unknown, in plain words. */
+  missing: string[];
+  /** Probability-weighted slab price. Only from a scenario the user supplied. */
   expectedSlab: number | null;
+  /** Probability-weighted gain over selling raw. Only from a scenario the user supplied. */
   expectedUpside: number | null;
+  /** Why no expected figure is shown for the user's scenario, when it was refused. */
+  expectedRefusal: string | null;
+  /** The user's own scenario, echoed back. null when none was supplied. */
   distribution: PsaMass[] | null;
 };
 
@@ -317,96 +371,208 @@ function hypotheticalGradeWithoutKnockouts(
   return Math.min(...remaining);
 }
 
-function ownerDistribution(grade: number, knockout: boolean): PsaMass[] {
-  if (knockout || grade < 7) return [];
-  const g = normalizeScore(grade);
-  if (g >= 9.5) {
-    return [
-      { grade: 9, pct: 38 },
-      { grade: 10, pct: 48 },
-      { grade: 8, pct: 14 },
-    ];
-  }
-  if (g >= 9) {
-    return [
-      { grade: 8, pct: 22 },
-      { grade: 9, pct: 52 },
-      { grade: 10, pct: 18 },
-      { grade: 7, pct: 8 },
-    ];
-  }
-  if (g >= 8) {
-    return [
-      { grade: 7, pct: 18 },
-      { grade: 8, pct: 54 },
-      { grade: 9, pct: 22 },
-      { grade: 10, pct: 6 },
-    ];
-  }
-  return [
-    { grade: 6, pct: 20 },
-    { grade: 7, pct: 55 },
-    { grade: 8, pct: 25 },
-  ];
+const PRICED_GRADES = [10, 9, 8] as const;
+
+const dollars = cost.fromCentsOrNull;
+const centsOrNull = (value: number | null | undefined): number | null =>
+  value != null && value > 0 ? cost.toCents(value) : null;
+
+function gradesInRange(range: PsaRange): number[] {
+  const out: number[] = [];
+  for (let g = Math.ceil(range.low); g <= Math.floor(range.high); g += 1) out.push(g);
+  return out;
 }
 
-function expectedFromMass(
-  mass: PsaMass[],
-  psa: GradeMarket['psa'],
-  raw: number | null
-): number | null {
-  let acc = 0;
-  let weight = 0;
-  for (const row of mass) {
-    const key = row.grade as 8 | 9 | 10;
-    const price = key === 8 || key === 9 || key === 10 ? psa[key] : null;
-    if (price != null && price > 0) {
-      acc += price * (row.pct / 100);
-      weight += row.pct / 100;
-    }
-  }
-  if (weight < 0.4) return null;
-  if (raw != null && acc / weight < raw * 0.5) {
-    // incomplete curve; don't invent a slab value below junk-raw
-  }
-  return acc / weight;
+function scenarioVerdict(
+  scenarios: GradeScenario[],
+  range: PsaRange | null,
+  knockout: boolean
+): ScenarioVerdict {
+  if (!range || knockout) return 'unknown';
+  const wanted = gradesInRange(range);
+  const priced = scenarios.filter((s) => s.inRange && s.vsRaw != null);
+  if (priced.length === 0) return 'unknown';
+  const pricedGrades = new Set(priced.map((s) => s.grade));
+  const unpriced = wanted.filter((g) => !pricedGrades.has(g));
+  const ahead = priced.filter((s) => (s.vsRaw as number) > 0);
+  if (ahead.length === priced.length)
+    return unpriced.length === 0 ? 'all-ahead' : 'downside-unknown';
+  if (ahead.length > 0) return 'mixed';
+  // Nothing priced beats raw. An unpriced grade above the priced ones could.
+  const top = Math.max(...pricedGrades);
+  return unpriced.some((g) => g > top) ? 'upside-unknown' : 'all-behind';
 }
 
 function buildEconomics(
-  result: GradingResult,
   knockout: boolean,
   psaRange: PsaRange | null,
-  market: GradeMarket | null | undefined
+  market: GradeMarket | null | undefined,
+  userScenario: PsaMass[] | null
 ): GradeEconomics | null {
   const psa8 = market?.psa[8] ?? null;
   const psa9 = market?.psa[9] ?? null;
   const psa10 = market?.psa[10] ?? null;
   const raw = market?.raw ?? null;
-  const declared = psa10 || psa9 || psa8 || raw || 100;
-  const { fee, tier } = estimatePsaGradingFee(declared);
   const spread9to10 = psa9 != null && psa10 != null && psa10 > 0 && psa9 > 0 ? psa10 - psa9 : null;
   const highStakes =
     (spread9to10 != null && spread9to10 >= 400) ||
     (psa10 != null && raw != null && psa10 - raw >= 500);
 
-  const mass =
-    psaRange && psaRange.low >= 8 && !knockout ? ownerDistribution(result.grade, knockout) : null;
-  const expectedSlab = mass && market ? expectedFromMass(mass, market.psa, raw) : null;
-  const expectedUpside = expectedSlab != null && raw != null ? expectedSlab - raw - fee : null;
+  // The copy is in hand and what it cost is not known here, so the question
+  // is grade it or sell it raw now. That comparison needs no purchase price.
+  const scenarioGrades = userScenario?.map((m) => m.grade) ?? [];
+  const grades = [...new Set<number>([...PRICED_GRADES, ...scenarioGrades])].sort((a, b) => b - a);
+  const chanceOf = (grade: number): number | null => {
+    if (!userScenario) return null;
+    const pct = userScenario.filter((m) => m.grade === grade).reduce((sum, m) => sum + m.pct, 0);
+    return cost.rateFromPercent(Math.min(100, Math.max(0, pct)));
+  };
+  const quote = cost.quoteGradeDecision({
+    position: 'owned',
+    grader: 'psa',
+    paidPriceCents: null,
+    rawPriceCents: centsOrNull(raw),
+    outcomes: grades.map((grade) => ({
+      key: String(grade),
+      label: `PSA ${grade}`,
+      salePriceCents: centsOrNull(market?.psa[grade as 8 | 9 | 10]),
+      probabilityPpm: chanceOf(grade),
+    })),
+  });
+  const { result, input } = quote;
+
+  const flat = cost.gradingCostFor(input.grading, null);
+  const lowestTier = cost.PSA_FEE_SCHEDULE_ESTIMATE.tiers[0];
+  const fee =
+    flat.serviceFeeCents != null
+      ? cost.fromCents(flat.serviceFeeCents + (flat.insuranceCents ?? 0))
+      : PSA_REGULAR_FLOOR;
+
+  const scenarios: GradeScenario[] = result.outcomes.map((o) => {
+    const grade = Number(o.key);
+    return {
+      grade,
+      label: o.label,
+      price: dollars(o.salePriceCents),
+      netFromHere: dollars(o.netFromHereCents),
+      vsRaw: dollars(o.gradingAdvantageCents),
+      inRange: psaRange != null && grade >= psaRange.low && grade <= psaRange.high,
+    };
+  });
+
+  let gemHurdle: GemHurdle | null = null;
+  const hit = scenarios.find((s) => s.inRange && s.vsRaw != null);
+  const miss = hit ? scenarios.find((s) => s.grade === hit.grade - 1 && s.inRange) : undefined;
+  if (hit && miss && !knockout) {
+    const solved = cost.minGemProbabilityForDecision(
+      result,
+      String(hit.grade),
+      String(miss.grade),
+      'sell-raw'
+    );
+    if (solved) {
+      gemHurdle = {
+        hitGrade: hit.grade,
+        missGrade: miss.grade,
+        status: solved.status,
+        chancePct: solved.status === 'threshold' ? solved.probabilityPpm / 10_000 : null,
+      };
+    }
+  }
+
+  let expectedSlab: number | null = null;
+  let expectedUpside: number | null = null;
+  let expectedRefusal: string | null = null;
+  if (userScenario) {
+    const upside = cost.expectedOutcomeValue(result, 'grading-advantage');
+    if (upside.status === 'ok') {
+      expectedUpside = cost.fromCents(upside.expectedCents);
+      const slab = cost.expectedValue(
+        result.outcomes.map((o) => ({
+          key: o.key,
+          probabilityPpm: o.probabilityPpm,
+          valueCents: o.salePriceCents,
+          floorCents: 0,
+        }))
+      );
+      expectedSlab = slab.status === 'ok' ? cost.fromCents(slab.expectedCents) : null;
+    } else {
+      expectedRefusal = upside.message;
+    }
+  }
+
+  const labelFor = (m: cost.MissingCost): string => {
+    const outcome = m.outcomeKey && result.outcomes.find((o) => o.key === m.outcomeKey);
+    return m.code === 'slab-price' && outcome ? `a price for ${outcome.label}` : m.label;
+  };
 
   return {
     fee,
-    feeTier: tier,
+    feeTier: flat.tierName ?? lowestTier.name,
+    gradingCost: dollars(flat.totalCents),
+    feeSource: `${cost.PSA_FEE_SCHEDULE_ESTIMATE.label}. ${cost.describeProvenance(cost.PSA_FEE_SCHEDULE_ESTIMATE.provenance)}`,
     raw,
+    rawNet: dollars(result.sellRaw?.sale.netCents),
     psa8,
     psa9,
     psa10,
     spread9to10,
     highStakes,
+    scenarios,
+    verdict: scenarioVerdict(scenarios, psaRange, knockout),
+    gemHurdle,
+    // What was paid is never known on this screen and is not needed for it.
+    missing: [...new Set(result.missing.filter((m) => m.code !== 'paid-price').map(labelFor))],
     expectedSlab,
     expectedUpside,
-    distribution: mass && mass.length > 0 ? mass : null,
+    expectedRefusal,
+    distribution: userScenario && userScenario.length > 0 ? userScenario : null,
   };
+}
+
+function scenarioBody(economics: GradeEconomics): string {
+  const inRange = economics.scenarios.filter((s) => s.inRange);
+  const priced = inRange.filter((s) => s.vsRaw != null);
+  const ahead = priced.filter((s) => (s.vsRaw as number) > 0);
+  const behind = priced.filter((s) => (s.vsRaw as number) <= 0);
+  const amount = (s: GradeScenario) => formatUsd(Math.abs(s.vsRaw as number));
+  const costs =
+    economics.gradingCost != null
+      ? `about ${formatUsd(economics.gradingCost)} of grading costs and selling fees`
+      : 'grading costs and selling fees';
+
+  switch (economics.verdict) {
+    case 'all-ahead': {
+      const lowest = priced[priced.length - 1];
+      return `Every grade in the estimated range nets more than selling raw now, after ${costs}. The lowest, ${lowest.label}, is about ${amount(lowest)} ahead.`;
+    }
+    case 'mixed': {
+      const best = ahead[0];
+      const worst = behind[behind.length - 1];
+      const hurdle = economics.gemHurdle;
+      const bar =
+        hurdle && hurdle.status === 'threshold' && hurdle.chancePct != null
+          ? ` If PSA ${hurdle.hitGrade} and PSA ${hurdle.missGrade} are the only results, it takes at least a ${formatChance(hurdle.chancePct)} chance of the ${hurdle.hitGrade} to come out even. That is a bar to clear, not our estimate for this copy.`
+          : '';
+      return `A ${best.label} nets about ${amount(best)} more than selling raw now; a ${worst.label} nets about ${amount(worst)} less.${bar}`;
+    }
+    case 'downside-unknown': {
+      const best = ahead[0];
+      return `A ${best.label} nets about ${amount(best)} more than selling raw now, but there is no price for the lower grades in the estimated range, so the downside is unknown.`;
+    }
+    case 'upside-unknown': {
+      const worst = behind[behind.length - 1];
+      return `A ${worst.label} nets about ${amount(worst)} less than selling raw now, and there is no price for the higher grade in the estimated range. Check its comps before deciding.`;
+    }
+    case 'all-behind':
+      return `No grade in the estimated range nets more than selling raw now, after ${costs}.`;
+    default:
+      return '';
+  }
+}
+
+function formatChance(pct: number): string {
+  return `${pct >= 10 ? Math.ceil(pct) : Math.ceil(pct * 10) / 10}%`;
 }
 
 function recommend(input: {
@@ -426,7 +592,7 @@ function recommend(input: {
     return {
       recommendation: listLike ? 'list' : 'keep-raw',
       title: `Do not submit · ${title}`,
-      body: `PSA ${economics?.feeTier ?? 'Regular'} is about ${formatUsd(fee)}. This copy cannot reach the grades where a slab usually pays.`,
+      body: `Our PSA ${economics?.feeTier ?? 'Regular'} estimate is about ${formatUsd(fee)}. This copy cannot reach the grades where a slab usually pays.`,
     };
   }
 
@@ -446,27 +612,20 @@ function recommend(input: {
     };
   }
 
-  const upside = economics?.expectedUpside;
-  if (upside != null && upside >= 80) {
-    return {
-      recommendation: 'submit',
-      title: 'Worth submitting',
-      body: `Expected slab value after the ${formatUsd(fee)} ${economics?.feeTier} fee looks positive versus selling raw now.`,
-    };
-  }
-  if (upside != null && upside >= 0) {
-    return {
-      recommendation: 'consider',
-      title: 'Worth considering',
-      body: 'The spread is modest after fees. Confirm surface in the photos before you spend the wait.',
-    };
-  }
-  if (upside != null) {
-    return {
-      recommendation: 'keep-raw',
-      title: 'Keep this raw',
-      body: `After a ${formatUsd(fee)} fee, expected graded value does not beat selling this copy raw.`,
-    };
+  if (economics) {
+    const body = scenarioBody(economics);
+    switch (economics.verdict) {
+      case 'all-ahead':
+        return { recommendation: 'submit', title: 'Worth submitting', body };
+      case 'mixed':
+      case 'downside-unknown':
+      case 'upside-unknown':
+        return { recommendation: 'consider', title: 'Worth considering', body };
+      case 'all-behind':
+        return { recommendation: 'keep-raw', title: 'Keep this raw', body };
+      default:
+        break;
+    }
   }
 
   if (psaRange && psaRange.low >= 9 && economics?.psa10) {
@@ -527,6 +686,11 @@ export function buildGradeDecision(
     identified?: boolean;
     market?: GradeMarket | null;
     disputes?: DefectDispute[];
+    /**
+     * The user's own chances by PSA grade, in percent. Without it the decision
+     * shows scenario results only; this module has no odds of its own.
+     */
+    scenario?: PsaMass[] | null;
   }
 ): GradeDecision {
   const disputes = options?.disputes ?? [];
@@ -560,7 +724,7 @@ export function buildGradeDecision(
     };
   }
   const band = confidenceBand(result.confidence, result.retakeRecommended || surfaceUnknown);
-  const economics = buildEconomics(result, knockout, psaRange, options?.market);
+  const economics = buildEconomics(knockout, psaRange, options?.market, options?.scenario ?? null);
   const rec = recommend({
     identified,
     knockout,
@@ -623,11 +787,7 @@ export function buildGradeDecision(
     sellerCopy: '',
     economics,
     showDistribution: Boolean(
-      economics?.highStakes &&
-        economics.distribution &&
-        gate.allowed &&
-        psaRange &&
-        psaRange.low >= 8
+      economics?.highStakes && gate.allowed && psaRange && psaRange.low >= 8
     ),
     surfaceUnknown,
     modelPsaRangeLabel: psaRange ? formatPsaRange(psaRange) : null,

@@ -1,4 +1,7 @@
+import { pricing } from '@tcgtracker/shared';
 import { getDb } from '../db/database';
+import { orderFinishes } from '../pricing/observationStore';
+import { getCardQuote } from '../pricing/quoteService';
 import { logger } from '../utils/logger';
 import { SOURCE_PRIORITY, sourceRank } from './topMoversQuality';
 
@@ -167,28 +170,94 @@ export async function getLatestCanonicalPrice(
   return row ?? null;
 }
 
-/** Latest canonical price by Pokemon cardId (prefers any mapped UID). */
+const all = <T>(sql: string, params: unknown[] = []): Promise<T[]> =>
+  new Promise((resolve, reject) => {
+    getDb().all(sql, params, (err, rows) => (err ? reject(err) : resolve((rows ?? []) as T[])));
+  });
+
+const finishKeyOf = (variantKey: string | null | undefined): string => {
+  const parsed = pricing.parseVariantKey(variantKey || 'normal');
+  return `${parsed.edition}|${parsed.finish}`;
+};
+
+export interface LatestCardPriceOptions {
+  /** Finish to price, as a variant key ("reverseHolofoil"). Omit for the card's default finish. */
+  variantKey?: string | null;
+  /** Current instant. Defaults to the system clock, read once here. */
+  now?: Date;
+}
+
+/**
+ * Latest raw market price for one finish of a Pokémon card.
+ *
+ * A card has one price per finish, so the finish is part of the question: the
+ * one asked for, else the card's default finish. It is never "whichever finish
+ * costs most today". The figure is the resolved market mark (see
+ * `backend/src/pricing`), dated to the day it was really read; cards the
+ * resolver cannot price fall back to the materialized canonical series for the
+ * same finish.
+ */
 export async function getLatestCanonicalPriceByCardId(
-  cardId: string
+  cardId: string,
+  options: LatestCardPriceOptions = {}
 ): Promise<{ price: number; uniqueIdentifier: string; date: string; source: string } | null> {
+  const now = options.now ?? new Date();
+  const variantKey =
+    options.variantKey && options.variantKey.trim() !== '' ? options.variantKey.trim() : null;
+
+  const resolved = await getCardQuote(
+    { game: 'pokemon', cardId, finish: variantKey, purpose: 'market_mark' },
+    { now: () => now }
+  ).catch((error: Error) => {
+    logger.warn('Quote lookup failed; using the canonical series', {
+      cardId,
+      error: error.message,
+    });
+    return null;
+  });
+  if (resolved && resolved.quote.amount && resolved.quote.basis && resolved.quote.freshness) {
+    const { quote } = resolved;
+    const selected = quote.feedRange.find(
+      (entry) => entry.observationId === quote.selectedObservationId
+    );
+    return {
+      price: pricing.moneyToNumber(resolved.quote.amount),
+      uniqueIdentifier: selected ? selected.sourceKey : '',
+      date: resolved.quote.freshness.observedDay,
+      source: resolved.quote.basis.feed,
+    };
+  }
+
   await ensureCanonicalPriceTable();
-  const row = await get<{
+  const rows = await all<{
     price: number;
     uniqueIdentifier: string;
     date: string;
     source: string;
+    variantKey: string | null;
   }>(
-    `SELECT c.price, c.uniqueIdentifier, c.date, c.source
-     FROM canonical_price_history c
-     INNER JOIN card_mappings cm ON cm.uniqueIdentifier = c.uniqueIdentifier
+    `SELECT c.price, c.uniqueIdentifier, c.date, c.source, cm.variantKey
+     FROM card_mappings cm
+     INNER JOIN canonical_price_history c ON c.uniqueIdentifier = cm.uniqueIdentifier
      WHERE cm.cardId = ?
-     ORDER BY c.date DESC,
-              c.price DESC,
-              CASE c.source ${SOURCE_PRIORITY.map((s, i) => `WHEN '${s}' THEN ${i}`).join(' ')} ELSE ${SOURCE_PRIORITY.length} END
-     LIMIT 1`,
+       AND c.date = (SELECT MAX(date) FROM canonical_price_history
+                     WHERE uniqueIdentifier = cm.uniqueIdentifier)
+     ORDER BY cm.uniqueIdentifier ASC`,
     [cardId]
   );
-  return row ?? null;
+  if (rows.length === 0) return null;
+  const wanted = finishKeyOf(
+    variantKey ?? orderFinishes(rows.map((row) => row.variantKey || 'normal'))[0].variantKey
+  );
+  const row = rows.find((candidate) => finishKeyOf(candidate.variantKey) === wanted);
+  return row
+    ? {
+        price: row.price,
+        uniqueIdentifier: row.uniqueIdentifier,
+        date: row.date,
+        source: row.source,
+      }
+    : null;
 }
 
 export { sourceRank };

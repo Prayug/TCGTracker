@@ -100,9 +100,9 @@ export const PackRevealModal: React.FC<PackRevealModalProps> = ({
         >
           {saved ? <Check className="h-4 w-4" /> : <BookPlus className="h-4 w-4" />}
           {saved
-            ? 'Saved to collection'
+            ? 'Saved to simulated collection'
             : allFlipped
-              ? 'Save to collection'
+              ? 'Save to simulated collection'
               : 'Flip cards to save…'}
         </button>
       </div>

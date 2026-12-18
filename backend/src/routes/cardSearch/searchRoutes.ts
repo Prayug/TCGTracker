@@ -82,7 +82,7 @@ function liveJaCatalogRow(card: any) {
   };
 }
 
-async function mergeLiveJaCatalogRows(
+export async function mergeLiveJaCatalogRows(
   sanitizedQuery: string,
   limit: number,
   catalogRows: any[]
@@ -202,7 +202,7 @@ async function livePayload(result: LiveSearchResult, limit: number) {
   };
 }
 
-type Settled<T> =
+export type Settled<T> =
   | { status: 'fulfilled'; value: T }
   | { status: 'rejected'; reason: unknown }
   | { status: 'pending' };
@@ -214,7 +214,7 @@ function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
   );
 }
 
-function settleWithin<T>(promise: Promise<T>, ms: number): Promise<Settled<T>> {
+export function settleWithin<T>(promise: Promise<T>, ms: number): Promise<Settled<T>> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<Settled<T>>((resolve) => {
     timer = setTimeout(() => resolve({ status: 'pending' }), ms);

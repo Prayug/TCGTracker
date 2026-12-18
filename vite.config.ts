@@ -14,6 +14,9 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
+  // Two dev servers from one checkout must not share a dependency cache: one
+  // re-optimising under the other serves duplicate React copies.
+  cacheDir: env.VITE_CACHE_DIR || 'node_modules/.vite',
   plugins: [react()],
   resolve: {
     alias: {

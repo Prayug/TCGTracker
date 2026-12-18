@@ -31,6 +31,7 @@ class Detection:
     coverage: float = 0.0
     location: dict[str, float] | None = None
     side: str | None = None
+    merged_from: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -233,6 +234,56 @@ def merge_detections(
             )
         )
     return merged
+
+
+def aggregate_flaws(detections: list[Detection]) -> list[Detection]:
+    """
+    Collapse detections that describe one physical flaw into one record.
+
+    The corner detector and the edge detector both fire on whitening at a
+    corner; counting both would penalise the same wear twice. Detections of
+    the same kind on the same side whose boxes genuinely overlap become one
+    record: the most severe (then most confident) member represents the group
+    and `merged_from` says how many reports it absorbed. Detections without a
+    box only merge with other box-less detections of the same kind and category.
+    """
+    live = [d for d in detections if d.severity != "none"]
+    live.sort(key=lambda d: (-SEVERITY_RANK.get(d.severity, 0), -d.confidence))
+    out: list[Detection] = []
+    used = [False] * len(live)
+    for i, seed in enumerate(live):
+        if used[i]:
+            continue
+        used[i] = True
+        group = [seed]
+        grew = True
+        while grew:
+            grew = False
+            for j, other in enumerate(live):
+                if used[j] or other.kind != seed.kind or other.side != seed.side:
+                    continue
+                if seed.location is None or other.location is None:
+                    same = seed.location is None and other.location is None and other.category == seed.category
+                else:
+                    same = any(m.location is not None and iou(m.location, other.location) >= 0.05 for m in group)
+                if same:
+                    used[j] = True
+                    group.append(other)
+                    grew = True
+        out.append(
+            Detection(
+                label=seed.label,
+                kind=seed.kind,
+                category=seed.category,
+                severity=seed.severity,
+                confidence=max(d.confidence for d in group),
+                coverage=max(d.coverage for d in group),
+                location=seed.location,
+                side=seed.side,
+                merged_from=sum(d.merged_from for d in group),
+            )
+        )
+    return out
 
 
 def _region_phrase(box: dict[str, float]) -> str:

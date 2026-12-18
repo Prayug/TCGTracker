@@ -14,7 +14,7 @@ import {
   Share2,
   Vault,
 } from 'lucide-react';
-import { GradingResult } from '../../../types/grading';
+import { GradingResult, NOT_A_CERTIFICATION } from '../../../types/grading';
 import { formatCurrency } from '../../../utils/cardDisplay';
 import {
   buildGradeDecision,
@@ -35,7 +35,8 @@ import {
   wearTextClass,
 } from '../gradingPresentation';
 import { addToSubmissionQueue, isInSubmissionQueue } from '../submissionQueue';
-import { submitGradingFeedback } from '../../../services/gradingService';
+import type { ReviewInput } from '../../../services/gradingService';
+import { OwnCall } from './OwnCall';
 import { GradingReport } from './GradingReport';
 import { InspectCanvas } from './InspectCanvas';
 import { InspectionStepper } from './InspectionSteps';
@@ -49,6 +50,8 @@ interface GradingResultViewProps {
   onIdentifyCard?: (result: GradingResult) => void;
   onRetake?: () => void;
   onQueueChange?: () => void;
+  /** The collector's own call or a dispute. Saved beside the estimate, which is not changed. */
+  onReview?: (input: ReviewInput) => void;
 }
 
 const ease = [0.16, 1, 0.3, 1] as const;
@@ -84,6 +87,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
   onIdentifyCard,
   onRetake,
   onQueueChange,
+  onReview,
 }) => {
   const rows = useMemo(() => rankedCategories(result), [result]);
   const unidentified = isUnidentifiedCard(result.cardName);
@@ -96,7 +100,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
   const [showWearMarks, setShowWearMarks] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [disputes, setDisputes] = useState<DefectDispute[]>([]);
+  const [disputes, setDisputes] = useState<DefectDispute[]>(() => storedDisputes(result));
   const [reasonFor, setReasonFor] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [inQueue, setInQueue] = useState(false);
@@ -108,7 +112,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
     setSelectedDefect(limiting?.defects[0] ?? null);
     setSide('front');
     setShowWearMarks(false);
-    setDisputes([]);
+    setDisputes(storedDisputes(result));
     setReasonFor(null);
     setAdvancedOpen(false);
     setInQueue(isInSubmissionQueue(result.id));
@@ -203,15 +207,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
   const applyLooksRight = (defect: string) => {
     setDisputes((prev) => disputeDefect(prev, defect, 'looks-right'));
     setReasonFor(null);
-    void submitGradingFeedback({
-      gradingId: result.id,
-      cardId: result.cardId,
-      cardName: result.cardName,
-      finishType: result.finishType,
-      predictedDefect: defect,
-      predictedCategory: category,
-      verdict: 'looks-right',
-    });
+    onReview?.({ kind: 'confirm', axis: category, label: defect });
   };
 
   const applyNotDamage = (defect: string, reason?: DisputeReason) => {
@@ -221,16 +217,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
     }
     setDisputes((prev) => disputeDefect(prev, defect, 'not-damage', reason));
     setReasonFor(null);
-    void submitGradingFeedback({
-      gradingId: result.id,
-      cardId: result.cardId,
-      cardName: result.cardName,
-      finishType: result.finishType,
-      predictedDefect: defect,
-      predictedCategory: category,
-      verdict: 'not-damage',
-      reason,
-    });
+    onReview?.({ kind: 'dispute', axis: category, label: defect, reason });
   };
 
   return (
@@ -285,13 +272,25 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
                   ? ` · ${decision.refuseReason}`
                   : ''}
             </p>
+            <p className="mt-1 text-meta text-ink-muted">{NOT_A_CERTIFICATION}</p>
+            {result.review?.overrides.overall ? (
+              <p className="mt-1 text-[13px] text-ink-secondary">
+                Your own call:{' '}
+                <span className="font-mono tabular-nums text-ink-primary">
+                  {formatScore(result.review.overrides.overall.value)}
+                </span>
+              </p>
+            ) : null}
           </div>
 
           {unidentified && (
-            <div className="rounded-xl border border-accent/25 bg-accent/10 p-3">
-              <p className="text-sm font-medium text-ink-primary">Name this card to unlock comps</p>
+            <div className="border-l-2 border-border-strong py-1 pl-3">
+              <p className="text-sm font-medium text-ink-primary">
+                Confirm which print this is to see prices
+              </p>
               <p className="mt-1 text-sm text-ink-secondary">
-                Marketplace condition does not need a name. A PSA submission decision does.
+                Condition notes do not need it. A price or a submission decision does, and it has to
+                be the exact print.
               </p>
             </div>
           )}
@@ -590,7 +589,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
                             {row.withheld
                               ? row.scoreLow != null && row.scoreHigh != null
                                 ? `${row.scoreLow}–${row.scoreHigh}`
-                                : 'Unknown'
+                                : 'Not measured'
                               : formatScore(row.score)}
                           </span>
                         </button>
@@ -609,12 +608,29 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
             )}
           </div>
 
+          {onReview && <OwnCall report={result} onReview={onReview} />}
+
           {result.limitations && <p className="text-sm text-ink-muted">{result.limitations}</p>}
         </aside>
       </div>
     </motion.div>
   );
 };
+
+/** Disputes saved with the report, in the shape the decision logic takes. */
+function storedDisputes(result: GradingResult): DefectDispute[] {
+  return (result.review?.disputes ?? []).flatMap((entry) =>
+    entry.label
+      ? [
+          {
+            defect: entry.label,
+            verdict: 'not-damage' as const,
+            reason: (entry.reason as DisputeReason | null) ?? undefined,
+          },
+        ]
+      : []
+  );
+}
 
 function multiFrameCaption(result: GradingResult): string | null {
   const mf = result.multiFrame;

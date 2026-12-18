@@ -11,6 +11,7 @@ import {
 import { maybeRecoverStalePrices } from '../services/dataFetcher';
 import { getOnePiecePriceHistory } from '../services/onePiecePriceHistoryService';
 import { getRawTopMovers } from '../services/rawTopMovers';
+import { describeHistory } from '../pricing/historyAnnotations';
 
 // Type definitions for database query results
 interface PriceHistoryRow {
@@ -236,11 +237,18 @@ router.get('/history', async (req: Request, res: Response) => {
         });
       }
 
-      return res.json({
+      const described = await describeHistory(
         priceHistory,
+        { cardId: exactCard.cardId, variantKey: exactCard.variantKey || safeVariant },
+        { now: () => new Date() }
+      );
+      return res.json({
+        priceHistory: described.priceHistory,
         productId: exactCard.productId,
         uniqueIdentifier: exactCard.uniqueIdentifier,
         variant: exactCard.variantKey || safeVariant,
+        quote: described.quote?.quote ?? null,
+        receipt: described.quote?.receipt ?? null,
       });
     }
 
@@ -271,11 +279,18 @@ router.get('/history', async (req: Request, res: Response) => {
           strictMatching: true,
         });
       }
-      return res.json({
+      const described = await describeHistory(
         priceHistory,
+        { cardId: card.cardId, variantKey: card.variantKey || safeVariant },
+        { now: () => new Date() }
+      );
+      return res.json({
+        priceHistory: described.priceHistory,
         productId: card.productId,
         uniqueIdentifier: card.uniqueIdentifier,
         variant: card.variantKey || safeVariant,
+        quote: described.quote?.quote ?? null,
+        receipt: described.quote?.receipt ?? null,
       });
     }
 
@@ -419,10 +434,22 @@ router.get('/onepiece/:catalogId', async (req: Request, res: Response): Promise<
 router.get('/money-flow', async (req: Request, res: Response) => {
   const requestedDays = parseInt(req.query.days as string, 10) || 7;
   const days = requestedDays === 90 ? 90 : requestedDays === 30 ? 30 : 7;
+  const game = typeof req.query.game === 'string' && req.query.game ? req.query.game : 'pokemon';
   try {
     const { getMoneyFlow } = await import('../services/moneyFlowService');
-    const payload = await getMoneyFlow(days);
-    res.setHeader('Cache-Control', `public, max-age=${Math.floor(TOP_MOVERS_TTL_MS / 1000)}`);
+    const payload = await getMoneyFlow(days, { game });
+    if (payload.market.status === 'computing') {
+      // Nothing complete to serve yet: say so, and let the client come back.
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Retry-After', '3');
+      res.status(202).json(payload);
+      return;
+    }
+    // Always revalidate (the body carries its data version); a cached copy may stand in on errors.
+    res.setHeader(
+      'Cache-Control',
+      `public, max-age=0, must-revalidate, stale-if-error=${Math.floor(TOP_MOVERS_TTL_MS / 1000)}`
+    );
     res.json(payload);
   } catch (error) {
     logger.error('Money flow query failed', { error: (error as Error).message });
@@ -434,11 +461,30 @@ router.get('/money-flow', async (req: Request, res: Response) => {
 router.get('/top-movers', async (req: Request, res: Response) => {
   const requestedDays = parseInt(req.query.days as string, 10) || 7;
   const requestedLimit = parseInt(req.query.limit as string, 10) || 20;
-  const days = clampNumber(requestedDays, 1, 365);
+  const requestedFloor = Number.parseFloat(req.query.minPrice as string);
   const limit = Math.min(Math.max(requestedLimit, 1), 50);
   try {
-    const payload = await getRawTopMovers(days, limit);
-    res.setHeader('Cache-Control', `public, max-age=${Math.floor(TOP_MOVERS_TTL_MS / 1000)}`);
+    const { normalizeMoverWindow, unsupportedMoversResponse } =
+      await import('../services/moverSummaryService');
+    const { parseMoverGame } = await import('../services/moverFeeds');
+    const days = normalizeMoverWindow(clampNumber(requestedDays, 1, 365));
+    const game = parseMoverGame(req.query.game);
+    const payload = game
+      ? await getRawTopMovers(days, limit, {
+          game,
+          minPrice: Number.isFinite(requestedFloor) && requestedFloor > 0 ? requestedFloor : null,
+        })
+      : unsupportedMoversResponse(String(req.query.game), 'raw', days, new Date());
+    if (payload.market.status === 'computing') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Retry-After', '3');
+      res.status(202).json(payload);
+      return;
+    }
+    res.setHeader(
+      'Cache-Control',
+      `public, max-age=0, must-revalidate, stale-if-error=${Math.floor(TOP_MOVERS_TTL_MS / 1000)}`
+    );
     res.json(payload);
   } catch (error) {
     logger.error('Top movers query failed', { error: (error as Error).message });
@@ -450,12 +496,31 @@ router.get('/top-movers', async (req: Request, res: Response) => {
 router.get('/top-slab-movers', async (req: Request, res: Response) => {
   const requestedDays = parseInt(req.query.days as string, 10) || 7;
   const requestedLimit = parseInt(req.query.limit as string, 10) || 20;
-  const days = clampNumber(requestedDays, 1, 365);
+  const requestedFloor = Number.parseFloat(req.query.minPrice as string);
   const limit = Math.min(Math.max(requestedLimit, 1), 50);
   try {
     const { getSlabTopMovers } = await import('../services/slabTopMovers');
-    const payload = await getSlabTopMovers(days, limit);
-    res.setHeader('Cache-Control', `public, max-age=${Math.floor(10 * 60)}`);
+    const { normalizeMoverWindow, unsupportedMoversResponse } =
+      await import('../services/moverSummaryService');
+    const { parseMoverGame } = await import('../services/moverFeeds');
+    const days = normalizeMoverWindow(clampNumber(requestedDays, 1, 365));
+    const game = parseMoverGame(req.query.game);
+    const payload = game
+      ? await getSlabTopMovers(days, limit, {
+          game,
+          minPrice: Number.isFinite(requestedFloor) && requestedFloor > 0 ? requestedFloor : null,
+        })
+      : unsupportedMoversResponse(String(req.query.game), 'psa10', days, new Date());
+    if (payload.market.status === 'computing') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Retry-After', '3');
+      res.status(202).json(payload);
+      return;
+    }
+    res.setHeader(
+      'Cache-Control',
+      `public, max-age=0, must-revalidate, stale-if-error=${Math.floor(TOP_MOVERS_TTL_MS / 1000)}`
+    );
     res.json(payload);
   } catch (error) {
     logger.error('Slab top movers query failed', { error: (error as Error).message });

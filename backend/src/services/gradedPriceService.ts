@@ -69,6 +69,11 @@ export interface GradedPrice {
   marketMarkReason?: string | null;
   /** PriceCharting's own guide for the grade, before any last-sale correction. */
   guidePrice?: number | null;
+  /**
+   * What `price` is: the sold guide, or the last single sale standing in for a
+   * guide that ran far above it. A sale is never to be labelled a guide.
+   */
+  priceBasis?: 'graded_guide' | 'last_sale';
   staleSold?: boolean;
   lastSoldAgeDays?: number | null;
   listedPremiumPct?: number | null;
@@ -123,7 +128,8 @@ interface CachedPriceRow {
   sourceUrl: string | null;
 }
 
-export const enrichGradedPrice = (p: GradedPrice): GradedPrice => {
+/** `now` dates the last sale's age; it defaults to the system clock, read once here. */
+export const enrichGradedPrice = (p: GradedPrice, now: Date = new Date()): GradedPrice => {
   if (p.price == null || !Number.isFinite(p.price) || p.price <= 0) return p;
   const guide = p.guidePrice != null && p.guidePrice > 0 ? p.guidePrice : p.price;
   const blended = blendSlabMarketMark({
@@ -133,6 +139,7 @@ export const enrichGradedPrice = (p: GradedPrice): GradedPrice => {
     listedLow: p.listedLow,
     listedAvg: p.listedAvg,
     listedCount: p.listedCount,
+    now,
   });
   const guideReplaced = blended.reason === 'guide_above_last_sale';
   return {
@@ -140,6 +147,7 @@ export const enrichGradedPrice = (p: GradedPrice): GradedPrice => {
     // The headline slab price follows the last real sale when PriceCharting's
     // guide runs far above it; the guide stays available as guidePrice.
     price: guideReplaced ? blended.mark : p.price,
+    priceBasis: guideReplaced ? 'last_sale' : 'graded_guide',
     guidePrice: guide,
     marketMark: blended.mark,
     marketMarkReason: blended.reason,

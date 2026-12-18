@@ -5,11 +5,17 @@ export interface PricePoint {
   volume?: number;
 }
 
+/**
+ * Market dates are calendar days with no timezone. All day arithmetic here is
+ * done in UTC so a result never depends on where the server runs.
+ */
 function formatDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return d.toISOString().slice(0, 10);
+}
+
+/** The calendar day `days` before the day a quote is filed under. */
+function daysBefore(date: string, days: number): Date {
+  return new Date(Date.parse(`${date.slice(0, 10)}T00:00:00Z`) - days * 86_400_000);
 }
 
 export interface MovingAverages {
@@ -57,7 +63,7 @@ export function getPriceAtDate(points: PricePoint[], targetDate: Date): number |
   const sorted = [...points].sort(
     (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
   );
-  const match = sorted.find((p) => p.date <= target);
+  const match = sorted.find((p) => p.date.slice(0, 10) <= target);
   if (match) return match.marketPrice ?? match.price;
   return null;
 }
@@ -100,9 +106,7 @@ export function computePriceChanges(points: PricePoint[]): PriceChanges {
     if (!now) return null;
     const currentPrice = now.marketPrice ?? now.price;
     if (!currentPrice || currentPrice <= 0) return null;
-    const targetDate = new Date(now.date);
-    targetDate.setDate(targetDate.getDate() - days);
-    const target = getPriceAtDate(sorted, targetDate);
+    const target = getPriceAtDate(sorted, daysBefore(now.date, days));
     if (!target || target <= 0) return null;
     return ((currentPrice - target) / target) * 100;
   };
@@ -303,9 +307,7 @@ export function computeMarketBenchmark(
 
     const currentPrice = prices[prices.length - 1];
     const currentDate = sorted[sorted.length - 1].date;
-    const targetDate = new Date(currentDate);
-    targetDate.setDate(targetDate.getDate() - days);
-    const pastPrice = getPriceAtDate(sorted, targetDate);
+    const pastPrice = getPriceAtDate(sorted, daysBefore(currentDate, days));
 
     if (pastPrice && pastPrice > 0 && currentPrice > 0) {
       returns.push((currentPrice - pastPrice) / pastPrice);

@@ -1,0 +1,37 @@
+{
+  "note": "Provenance of the ONNX files in this folder. A model may change a score only when heldOutEvaluation is filled in by ml/eval_report.py from real, labelled, held-out cards, and modelVersion matches the file.",
+  "models": {
+    "corners": {
+      "modelVersion": "sha256:21b40f463d86",
+      "architecture": "MobileNetV3-small, single regression output on a 1 to 10 scale",
+      "training": "synthetic-bootstrap",
+      "trainingDetail": "ml/bootstrap_train.py with generated card-like images (ml/datasets/prepare_crops.py synthesize_bootstrap). No photographed card and no graded label was used.",
+      "labels": "Generated severity mapped to a grade, copied to all four corner crops of the same image.",
+      "heldOutEvaluation": null
+    },
+    "edges": {
+      "modelVersion": "sha256:508d713c82ad",
+      "architecture": "MobileNetV3-small, single regression output on a 1 to 10 scale",
+      "training": "synthetic-bootstrap",
+      "trainingDetail": "Same synthetic bootstrap as corners.",
+      "labels": "Generated severity mapped to a grade, copied to all four edge crops of the same image.",
+      "heldOutEvaluation": null
+    },
+    "surface": {
+      "modelVersion": "sha256:a34982214314",
+      "architecture": "MobileNetV3-small, single regression output on a 1 to 10 scale",
+      "training": "synthetic-bootstrap",
+      "trainingDetail": "Same synthetic bootstrap as corners, on the whole generated card face.",
+      "labels": "Generated severity mapped to a grade.",
+      "heldOutEvaluation": null
+    },
+    "segmentation": {
+      "modelVersion": "sha256:79f7f0b64d06",
+      "architecture": "Small encoder-decoder at 256 x 256, card versus background",
+      "training": "synthetic-bootstrap",
+      "trainingDetail": "ml/train_segmentation.py with generated rectangles on random backgrounds.",
+      "reason": "Not used. Card outlines come from classical edge fitting, which localises corners more tightly on the synthetic geometry checks.",
+      "heldOutEvaluation": null
+    }
+  }
+}

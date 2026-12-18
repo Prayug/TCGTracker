@@ -62,7 +62,7 @@ export function InspectionStepper({
                   <span className="truncate text-[12.5px] font-medium">{LABEL[key]}</span>
                 </span>
                 <span className="mt-1 block font-mono text-[12px] tabular-nums text-ink-secondary">
-                  {!r || r.withheld ? 'Not scored' : r.score.toFixed(1)}
+                  {!r || r.score == null ? 'Not measured' : r.score.toFixed(1)}
                 </span>
                 {r?.limiting ? (
                   <span

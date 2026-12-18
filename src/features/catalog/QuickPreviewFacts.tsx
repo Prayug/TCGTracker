@@ -1,7 +1,7 @@
 import { ArrowRight, Plus } from 'lucide-react';
-import { type AnyCard, getCardDeltaPct, isPokemonCard } from '../../utils/cardPrice';
+import type { AnyCard } from '../../utils/cardPrice';
 import { Delta, Price } from '../../components/exchange/Price';
-import { knownPrice } from './catalogFilters';
+import { cardMove, knownPrice } from './catalogFilters';
 
 /** The facts beside a catalog quick preview: price, its basis, weekly move, and next steps. */
 export function QuickPreviewFacts({
@@ -14,8 +14,8 @@ export function QuickPreviewFacts({
   onAdd: () => void;
 }) {
   const price = knownPrice(card);
-  const d7 = isPokemonCard(card) ? getCardDeltaPct(card, '7d') : null;
-  const d30 = isPokemonCard(card) ? getCardDeltaPct(card, '30d') : null;
+  const d7 = cardMove(card, '7d');
+  const d30 = cardMove(card, '30d');
   return (
     <div>
       <div className="rounded-xl bg-surface-hover p-4">

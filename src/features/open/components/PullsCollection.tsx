@@ -86,8 +86,8 @@ export const PullsCollection: React.FC<PullsCollectionProps> = ({ refreshKey = 0
         <div>
           <p className="text-sm font-semibold text-ink-primary">No saved pulls yet</p>
           <p className="mt-1 max-w-sm text-xs text-ink-muted">
-            Open a pack or booster box, then save your pulls — they'll be kept in your browser and
-            grouped by set here.
+            Open a pack or booster box, then save the pulls you like. They are kept in this browser,
+            grouped by set, and never added to your vault.
           </p>
         </div>
       </div>
@@ -154,8 +154,8 @@ export const PullsCollection: React.FC<PullsCollectionProps> = ({ refreshKey = 0
         isOpen={confirmClear}
         onConfirm={clearAll}
         onCancel={() => setConfirmClear(false)}
-        title="Clear saved collection?"
-        message={`Remove all ${pulls.length} saved pulls from this browser. This cannot be undone.`}
+        title="Clear simulated collection?"
+        message={`Remove all ${pulls.length} simulated pulls from this browser. Your vault is not touched. This cannot be undone.`}
         confirmLabel="Clear collection"
       />
     </div>

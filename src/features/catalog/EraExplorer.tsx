@@ -57,7 +57,7 @@ export function EraExplorer() {
           </h2>
           <p className="text-meta text-ink-muted">Every set in the catalog, by release year.</p>
         </div>
-        <div className="segmented" role="group" aria-label="Era">
+        <div className="segmented" role="group" aria-label="Era" aria-busy={!sets}>
           {ERAS.map((e) => (
             <button
               key={e.id}
@@ -66,9 +66,20 @@ export function EraExplorer() {
               onClick={() => setEra(e.id)}
             >
               {e.id}
-              <span className="ml-1.5 font-mono text-[11px] text-ink-muted">
-                {byEra.get(e.id)?.length ?? 0}
-              </span>
+              {sets ? (
+                <span className="ml-1.5 font-mono text-[11px] text-ink-muted">
+                  <span aria-hidden>{byEra.get(e.id)?.length ?? 0}</span>
+                  <span className="sr-only">{byEra.get(e.id)?.length ?? 0} sets</span>
+                </span>
+              ) : (
+                // The set list is still loading: a count of 0 here would be a claim, not a fact.
+                <span
+                  data-testid="era-count-pending"
+                  className="skeleton ml-1.5 inline-block h-3 w-5 rounded-sm align-middle"
+                >
+                  <span className="sr-only">counting sets</span>
+                </span>
+              )}
             </button>
           ))}
         </div>

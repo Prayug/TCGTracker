@@ -25,11 +25,28 @@ const MIN_EBAY_INTERVAL_MS = 1000;
 const DEFAULT_RETRY_AFTER_MS = 60_000;
 const RATE_LIMIT_BUFFER_MS = 15_000;
 const QUOTA_COOLDOWN_MS = 60 * 60 * 1000;
-const MAX_RETRY_AFTER_MS = 60 * 60 * 1000;
+/** eBay's daily call quota resets once a day, so a Retry-After can be that long. */
+const MAX_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
+/** A wait this long or longer is a quota window, not a burst throttle. */
+const QUOTA_WINDOW_MS = 10 * 60 * 1000;
+
+/** Why eBay asked us to wait: its call quota ran out, or we called too fast. */
+export type EbayCooldownReason = 'quota' | 'throttle';
+
+export interface EbayCooldownInfo {
+  /** Time left before eBay may be called again. 0 when no wait was asked for. */
+  remainingMs: number;
+  /** Epoch ms the wait ends, or null. */
+  until: number | null;
+  reason: EbayCooldownReason | null;
+}
 
 let cachedToken: { value: string; expiresAt: number } | null = null;
 let ebayChain: Promise<void> = Promise.resolve();
 let ebayCooldownUntil = 0;
+/** The wait eBay asked for with a 429. Unlike ebayCooldownUntil it never holds call spacing. */
+let rateLimitedUntil = 0;
+let rateLimitReason: EbayCooldownReason | null = null;
 let cooldownLoaded = false;
 let consecutive429 = 0;
 
@@ -49,15 +66,20 @@ const parseRetryAfterMs = (response: Response): number => {
   return DEFAULT_RETRY_AFTER_MS;
 };
 
+const isQuotaDetail = (detail: string): boolean =>
+  /request limit has been reached/i.test(detail) || /"errorId"\s*:\s*2001/.test(detail);
+
 function cooldownMsFrom429(response: Response, detail: string): number {
   const header = response.headers.get('retry-after');
-  const quota =
-    /request limit has been reached/i.test(detail) || /"errorId"\s*:\s*2001/.test(detail);
-  if (quota && !header) return QUOTA_COOLDOWN_MS;
+  if (isQuotaDetail(detail) && !header) return QUOTA_COOLDOWN_MS;
   return Math.min(
     Math.max(parseRetryAfterMs(response) + RATE_LIMIT_BUFFER_MS, 15_000),
     MAX_RETRY_AFTER_MS
   );
+}
+
+function cooldownReasonFor(detail: string, retryMs: number): EbayCooldownReason {
+  return isQuotaDetail(detail) || retryMs >= QUOTA_WINDOW_MS ? 'quota' : 'throttle';
 }
 
 async function ensureCooldownLoaded(): Promise<void> {
@@ -75,14 +97,19 @@ async function ensureCooldownLoaded(): Promise<void> {
     );
     if (row && Number.isFinite(row.cooldown_until) && row.cooldown_until > Date.now()) {
       ebayCooldownUntil = row.cooldown_until;
+      rateLimitedUntil = row.cooldown_until;
+      // The stored row has no reason; a long wait left over from before a restart is a quota.
+      rateLimitReason = row.cooldown_until - Date.now() >= QUOTA_WINDOW_MS ? 'quota' : 'throttle';
     }
   } catch (error) {
     logger.warn('Failed to load eBay cooldown', { error: (error as Error).message });
   }
 }
 
-async function persistCooldown(until: number): Promise<void> {
+async function persistCooldown(until: number, reason: EbayCooldownReason): Promise<void> {
   ebayCooldownUntil = until;
+  rateLimitedUntil = until;
+  rateLimitReason = reason;
   try {
     await dbRun(
       `INSERT INTO ebay_api_cooldown (id, cooldown_until) VALUES (1, ?)
@@ -97,6 +124,28 @@ async function persistCooldown(until: number): Promise<void> {
 export async function getEbayCooldownRemainingMs(): Promise<number> {
   await ensureCooldownLoaded();
   return Math.max(0, ebayCooldownUntil - Date.now());
+}
+
+/**
+ * The wait eBay itself asked for, and why. The one-second spacing between our
+ * own calls is not a cooldown and is never reported here.
+ */
+export async function getEbayCooldownInfo(): Promise<EbayCooldownInfo> {
+  await ensureCooldownLoaded();
+  const remainingMs = Math.max(0, rateLimitedUntil - Date.now());
+  if (remainingMs === 0) return { remainingMs: 0, until: null, reason: null };
+  return { remainingMs, until: rateLimitedUntil, reason: rateLimitReason ?? 'throttle' };
+}
+
+/** Test hook: forget the token, the queue and any cooldown. */
+export function __resetEbayBrowseClientForTests(): void {
+  cachedToken = null;
+  ebayChain = Promise.resolve();
+  ebayCooldownUntil = 0;
+  rateLimitedUntil = 0;
+  rateLimitReason = null;
+  cooldownLoaded = false;
+  consecutive429 = 0;
 }
 
 /**
@@ -224,7 +273,7 @@ export const summarizeListingPrices = (prices: number[]): Psa10ListingQuote | nu
   };
 };
 
-interface BrowseItemSummary {
+export interface BrowseItemSummary {
   itemId?: string;
   title?: string;
   itemWebUrl?: string;
@@ -269,7 +318,10 @@ export interface EbayListingSummary {
   url: string;
   imageUrl: string | null;
   listingPrice: number;
+  /** Shipping to the buyer. 0 when it is free, and also when eBay did not say: check shippingKnown. */
   shipping: number;
+  /** False when eBay gave no shipping cost (calculated at checkout, or not listed). */
+  shippingKnown?: boolean;
   currency: string;
   listingType: EbayListingType;
   buyingOptions: string[];
@@ -308,17 +360,21 @@ const classifyListingType = (buyingOptions: string[]): EbayListingType => {
   return 'bin';
 };
 
-const toListingSummary = (item: BrowseItemSummary): EbayListingSummary | null => {
+export const toListingSummary = (item: BrowseItemSummary): EbayListingSummary | null => {
   if (!item.itemId || !item.title) return null;
   const listingPrice = parseMoney(item.price?.value) ?? parseMoney(item.currentBidPrice?.value);
   if (listingPrice == null || listingPrice <= 0) return null;
-  const shipRaw = item.shippingOptions?.[0]?.shippingCost?.value;
-  const shippingCostType = (item.shippingOptions?.[0]?.shippingCostType || '').toUpperCase();
-  const parsedShip = shipRaw != null ? Number(shipRaw) : 0;
-  const shipping =
-    shippingCostType === 'FREE' || !Number.isFinite(parsedShip) || parsedShip < 0
-      ? 0
-      : Math.round(parsedShip * 100) / 100;
+  const currency = item.price?.currency || item.currentBidPrice?.currency || 'USD';
+  const shipOption = item.shippingOptions?.[0];
+  const shipRaw = shipOption?.shippingCost?.value;
+  const shippingCostType = (shipOption?.shippingCostType || '').toUpperCase();
+  const parsedShip = shipRaw != null && shipRaw !== '' ? Number(shipRaw) : NaN;
+  const shipCurrency = shipOption?.shippingCost?.currency || currency;
+  const free = shippingCostType === 'FREE';
+  // A cost in another currency cannot be added to the price, so it counts as not known.
+  const priced = Number.isFinite(parsedShip) && parsedShip >= 0 && shipCurrency === currency;
+  const shippingKnown = free || priced;
+  const shipping = free || !priced ? 0 : Math.round(parsedShip * 100) / 100;
   const buyingOptions = item.buyingOptions ?? [];
   const feedbackPct = item.seller?.feedbackPercentage
     ? Number(item.seller.feedbackPercentage)
@@ -340,7 +396,8 @@ const toListingSummary = (item: BrowseItemSummary): EbayListingSummary | null =>
     imageUrl: item.image?.imageUrl || item.thumbnailImages?.[0]?.imageUrl || null,
     listingPrice,
     shipping,
-    currency: item.price?.currency || item.currentBidPrice?.currency || 'USD',
+    shippingKnown,
+    currency,
     listingType: classifyListingType(buyingOptions),
     buyingOptions,
     endDate: item.itemEndDate || null,
@@ -445,7 +502,7 @@ export const searchEbayListings = async (
           consecutive429 += 1;
           const detail = await readResponseText(response, signal).catch(() => '');
           const retryMs = cooldownMsFrom429(response, detail);
-          await persistCooldown(Date.now() + retryMs);
+          await persistCooldown(Date.now() + retryMs, cooldownReasonFor(detail, retryMs));
           logger.warn('eBay Browse search rate limited', {
             query: options.query,
             retryMs,
@@ -614,7 +671,7 @@ export const fetchPsa10ListingQuote = async (
           consecutive429 += 1;
           const detail = await readResponseText(response, signal).catch(() => '');
           const retryMs = cooldownMsFrom429(response, detail);
-          await persistCooldown(Date.now() + retryMs);
+          await persistCooldown(Date.now() + retryMs, cooldownReasonFor(detail, retryMs));
           logger.warn('eBay Browse PSA 10 quote rate limited', { query, retryMs });
           return null;
         }

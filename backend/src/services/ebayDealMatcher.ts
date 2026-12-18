@@ -33,6 +33,8 @@ export interface CatalogCardRef {
   language?: string | null;
   imageSmall?: string | null;
   imageLarge?: string | null;
+  /** Highest numeric collector number tracked in this card's set, when known. */
+  setMaxNumber?: number | null;
 }
 
 export interface ListingMatchResult {
@@ -177,7 +179,7 @@ export function pickBestListingMatch(
   if (
     second &&
     best.confidence - second.confidence < 0.08 &&
-    best.card.cardId !== second.card.cardId
+    best.card.uniqueIdentifier !== second.card.uniqueIdentifier
   ) {
     return {
       ...best,

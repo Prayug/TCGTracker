@@ -442,12 +442,30 @@ const HISTORY_SOURCE_PRIORITY: Record<string, number> = {
   tcgcsv: 3,
 };
 
+/** Day-level preference between feeds; lower wins. Unknown feeds rank last. */
+export function historySourceRank(source: string | null | undefined): number {
+  return HISTORY_SOURCE_PRIORITY[source || ''] ?? 9;
+}
+
 export type SourcedPricePoint = PricePoint & { source?: string };
 
 /**
  * One quote per calendar day, preferring live TCGdex over catalog/legacy dumps.
  */
 export function dedupePriceHistoryByDate(rows: SourcedPricePoint[]): PricePoint[] {
+  return dedupeSourcedPriceHistory(rows).map(({ date, price, marketPrice, volume }) => ({
+    date,
+    price,
+    marketPrice,
+    volume,
+  }));
+}
+
+/**
+ * Same day-level dedupe, keeping the feed each surviving quote came from so an
+ * evaluation can measure its outcome on the same price basis as its entry.
+ */
+export function dedupeSourcedPriceHistory(rows: SourcedPricePoint[]): SourcedPricePoint[] {
   const byDate = new Map<string, { point: PricePoint; rank: number; source: string }>();
 
   for (const row of rows) {
@@ -473,7 +491,7 @@ export function dedupePriceHistoryByDate(rows: SourcedPricePoint[]): PricePoint[
 
   return [...byDate.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([, entry]) => entry.point);
+    .map(([, entry]) => ({ ...entry.point, source: entry.source }));
 }
 
 export function countLiveQuotes(rows: SourcedPricePoint[]): number {
@@ -575,12 +593,15 @@ export function hasAdequateTrackingHistory(
 /**
  * Returns the number of days since a set was released, or -1 if unknown.
  */
-export function computeSetAgeDays(setReleaseDate: string | null | undefined): number {
+export function computeSetAgeDays(
+  setReleaseDate: string | null | undefined,
+  nowMs: number = Date.now()
+): number {
   if (!setReleaseDate) return -1;
   const normalized = setReleaseDate.replace(/\//g, '-');
   const releaseTime = new Date(`${normalized}T00:00:00Z`).getTime();
   if (isNaN(releaseTime)) return -1;
-  const ageDays = (Date.now() - releaseTime) / (1000 * 60 * 60 * 24);
+  const ageDays = (nowMs - releaseTime) / (1000 * 60 * 60 * 24);
   return ageDays < 0 ? -1 : Math.floor(ageDays);
 }
 
@@ -645,15 +666,22 @@ export function isCardInvestmentWorthy(
   return true;
 }
 
+/**
+ * `asOf` (YYYY-MM-DD) is the decision date the score is computed for. Live
+ * scoring leaves it out and uses the wall clock; a backtest must pass its
+ * cutoff, or quote recency and set age are measured against today.
+ */
 export function computeLiquidityScore(
   priceHistory: PricePoint[],
   currentPrice: number,
   volatility: VolatilityMetrics,
-  setReleaseDate?: string | null
+  setReleaseDate?: string | null,
+  asOf?: string
 ): number {
+  const nowMs = asOf ? new Date(`${asOf.slice(0, 10)}T00:00:00Z`).getTime() : Date.now();
   // Adaptive normalization: newer sets use a shorter window so they aren't penalized
   // for having fewer data points than mature sets.
-  const ageDays = setReleaseDate != null ? computeSetAgeDays(setReleaseDate) : -1;
+  const ageDays = setReleaseDate != null ? computeSetAgeDays(setReleaseDate, nowMs) : -1;
   const normalizer = ageDays >= 0 && ageDays < 30 ? 14 : ageDays >= 0 && ageDays < 90 ? 30 : 90;
   const dataPointScore = Math.min(100, (priceHistory.length / normalizer) * 100);
 
@@ -687,7 +715,7 @@ export function computeLiquidityScore(
   const lastDate = priceHistory[priceHistory.length - 1]?.date;
   let recencyScore = 50;
   if (lastDate) {
-    const daysSince = (Date.now() - new Date(lastDate).getTime()) / (1000 * 60 * 60 * 24);
+    const daysSince = (nowMs - new Date(lastDate).getTime()) / (1000 * 60 * 60 * 24);
     if (daysSince <= 3) recencyScore = 100;
     else if (daysSince <= 7) recencyScore = 85;
     else if (daysSince <= 14) recencyScore = 65;

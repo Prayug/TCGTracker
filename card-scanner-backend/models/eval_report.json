@@ -1,19 +1,26 @@
 {
+  "status": "not measured",
+  "reason": "No manifest at ml/data/manifest.json. Build one with ml.datasets.prepare_crops from labelled, photographed cards.",
+  "specimens": 0,
+  "manifest": null,
   "axes": {
     "corners": {
-      "n": 200,
-      "mae": 0.006,
-      "within1": 1.0
+      "classical": "not measured",
+      "onnx": "not measured",
+      "fusion": "not measured"
     },
     "edges": {
-      "n": 200,
-      "mae": 0.009,
-      "within1": 1.0
+      "classical": "not measured",
+      "onnx": "not measured",
+      "fusion": "not measured"
     },
     "surface": {
-      "n": 200,
-      "mae": 0.022,
-      "within1": 1.0
+      "classical": "not measured",
+      "onnx": "not measured",
+      "fusion": "not measured"
     }
+  },
+  "overall": {
+    "classical": "not measured"
   }
 }

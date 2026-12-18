@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# Local environment for the end-to-end suite.
+#
+#   scripts/e2e-env.sh sample [--force]   build .isolated/sample/tcg-sample.db from the snapshot
+#   scripts/e2e-env.sh api                start a fresh isolated API on the sample database
+#   scripts/e2e-env.sh build              production build of the frontend into .isolated/e2e-dist
+#   scripts/e2e-env.sh web                serve that build with /api forwarded to the API
+#   scripts/e2e-env.sh seed               add the fixture collectors to the running instance's database
+#   scripts/e2e-env.sh env                print the resolved settings
+#
+# Playwright starts "api" and "web" itself (see playwright.config.ts); run them
+# by hand in two terminals to click through the same environment.
+#
+# Everything lives under .isolated/. Ports default to 4240 (API) and 4241 (web)
+# and can be moved with E2E_API_PORT / E2E_WEB_PORT. The live backend's port and
+# database are refused here and again by the server's own preflight.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+NAME="${E2E_RUN_NAME:-e2e}"
+API_PORT="${E2E_API_PORT:-4240}"
+WEB_PORT="${E2E_WEB_PORT:-4241}"
+SAMPLE="${E2E_SAMPLE_DB:-$ROOT/.isolated/sample/tcg-sample.db}"
+SNAPSHOT="${E2E_SNAPSHOT_DB:-$ROOT/.isolated/snapshot/tcg-prices.db}"
+DIST="${E2E_DIST:-$ROOT/.isolated/e2e-dist}"
+RUN="$ROOT/.isolated/run/$NAME"
+
+die() {
+  echo "e2e-env: $*" >&2
+  exit 1
+}
+
+for port in "$API_PORT" "$WEB_PORT"; do
+  [ "$port" != "3001" ] || die "port 3001 belongs to the live backend"
+done
+case "$SAMPLE" in
+  */.isolated/*) ;;
+  *) die "the sample database must live under .isolated/ (got $SAMPLE)" ;;
+esac
+case "$RUN" in
+  "$ROOT"/.isolated/run/?*) ;;
+  *) die "unexpected run directory $RUN" ;;
+esac
+
+build_shared() {
+  # The API loads the compiled shared package; a stale build is a silent mismatch.
+  npm run build --prefix "$ROOT/packages/shared" >/dev/null
+}
+
+build_sample() {
+  [ -f "$SNAPSHOT" ] || die "no snapshot at $SNAPSHOT; the sample database is built from it"
+  (cd "$ROOT/backend" && npx ts-node --transpile-only src/scripts/buildSampleDb.ts \
+    --source "$SNAPSHOT" --out "$SAMPLE")
+}
+
+dist_is_stale() {
+  [ -f "$DIST/index.html" ] || return 0
+  local newer
+  newer="$(find "$ROOT/src" "$ROOT/packages/shared/src" "$ROOT/public" "$ROOT/index.html" \
+    "$ROOT/vite.config.ts" "$ROOT/tailwind.config.js" -newer "$DIST/index.html" -type f \
+    -print -quit 2>/dev/null || true)"
+  [ -n "$newer" ]
+}
+
+build_frontend() {
+  # vite only: `npm run build` would also run tsc -b and write shared build caches.
+  (cd "$ROOT" && npx vite build --outDir "$DIST" --emptyOutDir)
+}
+
+case "${1:-}" in
+  sample)
+    if [ "${2:-}" = "--force" ] || [ ! -f "$SAMPLE" ]; then
+      build_sample
+    else
+      echo "sample database already built: $SAMPLE (use --force to rebuild)"
+    fi
+    ;;
+
+  api)
+    [ -f "$SAMPLE" ] || build_sample
+    build_shared
+    # Every run starts from a clean copy: no accounts, no mail.
+    mkdir -p "$RUN"
+    rm -f "$RUN/tcg.db" "$RUN/tcg.db-wal" "$RUN/tcg.db-shm"
+    rm -rf "$RUN/storage"
+    export APP_URL="${E2E_BASE_URL:-http://127.0.0.1:$WEB_PORT}"
+    exec "$ROOT/scripts/isolated-api.sh" "$NAME" "$API_PORT" "$SAMPLE"
+    ;;
+
+  build)
+    build_frontend
+    ;;
+
+  web)
+    if [ "${E2E_SKIP_BUILD:-0}" = "1" ]; then
+      [ -f "$DIST/index.html" ] || die "E2E_SKIP_BUILD=1 but there is no build at $DIST"
+      echo "e2e-env: reusing the existing build at $DIST (E2E_SKIP_BUILD=1)" >&2
+    elif dist_is_stale; then
+      build_frontend
+    fi
+    exec node "$ROOT/e2e/support/static-server.mjs" \
+      --dir "$DIST" --port "$WEB_PORT" --api "http://127.0.0.1:$API_PORT"
+    ;;
+
+  seed)
+    [ -f "$RUN/tcg.db" ] || die "no database at $RUN/tcg.db; start the API first"
+    build_shared
+    cd "$ROOT/backend"
+    exec env TCG_ISOLATED=1 DATABASE_PATH="$RUN/tcg.db" TCG_ISOLATED_STORAGE="$RUN/storage" \
+      LOG_LEVEL="${LOG_LEVEL:-warn}" npx ts-node --transpile-only src/scripts/seedFixtures.ts
+    ;;
+
+  env)
+    cat <<EOF
+api      http://127.0.0.1:$API_PORT
+web      http://127.0.0.1:$WEB_PORT
+sample   $SAMPLE
+database $RUN/tcg.db
+mail     $RUN/storage/mail
+build    $DIST
+EOF
+    ;;
+
+  *)
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac

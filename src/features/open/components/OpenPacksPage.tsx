@@ -1,9 +1,20 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, Box, ChevronDown, Layers, Package, Zap } from 'lucide-react';
+import { BookOpen, Box, ChevronDown, Layers, Package, RotateCcw, X, Zap } from 'lucide-react';
 import { PageHeader, PageShell } from '../../../components/layout/PageShell';
+import { ErrorState, LoadingRows } from '../../../components/exchange/States';
+import { useGame } from '../../../contexts/GameContext';
+import { PackModeNav } from '../../packs/components/PackModeNav';
 import { OddsRow, OpenedPack, PullCard, BoxSession, BulkOpenSession } from '../types';
-import { onePiecePackService, sortPullsBestFirst } from '../services/onePiecePackService';
+import {
+  getDefaultSetCode,
+  onePiecePackService,
+  OnePiecePackService,
+  OpeningKind,
+  SetOpening,
+  SetSimError,
+  sortPullsBestFirst,
+} from '../services/onePiecePackService';
 import { BOXES_PER_CASE, OnePieceSetOddsConfig } from '../data/setConfigs';
 import { PackRevealModal } from './PackRevealModal';
 import { BoxSessionModal } from './BoxSessionModal';
@@ -13,13 +24,105 @@ import { PullCardView } from './PullCardView';
 import { formatCurrency } from '../../../utils/cardDisplay';
 import { fanCardsForPack } from '../services/packOdds';
 
-export const OpenPacksPage: React.FC = () => {
-  const [sets, setSets] = useState<OnePieceSetOddsConfig[]>([]);
+const SELECTED_SET_KEY = 'op_sim_selected_set';
+/** After this long a rip says it is slow, so waiting is a choice. */
+const SLOW_AFTER_MS = 2500;
+
+type SetService = Pick<
+  OnePiecePackService,
+  'getOpenableSets' | 'getOdds' | 'createOpening' | 'resolveOpening' | 'savePulls'
+>;
+
+interface OpenPacksPageProps {
+  /** Test seam; the app uses the shared instance. */
+  service?: SetService;
+}
+
+type SetsState =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'ready'; sets: OnePieceSetOddsConfig[] };
+
+type OddsState =
+  | { status: 'idle' | 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'ready'; rows: OddsRow[] };
+
+type RipState =
+  | { status: 'idle' }
+  | { status: 'loading'; opening: SetOpening; slow: boolean }
+  | { status: 'failed'; opening: SetOpening; error: SetSimError };
+
+function describeOpening(opening: SetOpening): string {
+  if (opening.kind === 'pack') return `a ${opening.code} pack`;
+  if (opening.kind === 'box') return `a ${opening.code} booster box`;
+  return opening.boxCount === BOXES_PER_CASE
+    ? `a ${opening.code} case`
+    : `${opening.boxCount} ${opening.code} ${opening.boxCount === 1 ? 'box' : 'boxes'}`;
+}
+
+function asSimError(error: unknown): SetSimError {
+  return error instanceof SetSimError
+    ? error
+    : new SetSimError('network', 'The simulator could not load its cards.');
+}
+
+function readSelectedSet(): string | null {
+  try {
+    return localStorage.getItem(SELECTED_SET_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The One Piece set simulator only exists for One Piece. With Pokémon selected
+ * the page says so and offers the switch, instead of running a One Piece
+ * simulator under a Pokémon header.
+ */
+export const OpenPacksPage: React.FC<OpenPacksPageProps> = ({ service }) => {
+  const { isOnePiece, setGame } = useGame();
+  if (isOnePiece) return <SetSimulator service={service ?? onePiecePackService} />;
+  return (
+    <PageShell>
+      <PageHeader
+        title="One Piece set simulator"
+        meta="Simulated"
+        description="Opens One Piece boosters, boxes and cases at community-estimated rates. It has no Pokémon sets."
+      />
+      <PackModeNav />
+      <section
+        aria-labelledby="set-sim-gate"
+        className="max-w-[64ch] space-y-3 border-l-2 border-rule-strong py-1 pl-4"
+      >
+        <h2 id="set-sim-gate" className="text-h2">
+          You have Pokémon selected
+        </h2>
+        <p className="text-[13.5px] text-ink-secondary">
+          This simulator only opens One Piece sets, so it stays closed while Pokémon is the active
+          game. Switch games to use it, or open Pokémon play-money packs instead.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="btn-primary" onClick={() => setGame('onepiece')}>
+            Switch to One Piece
+          </button>
+          <Link to="/packs" className="btn-secondary">
+            Pokémon play-money packs
+          </Link>
+        </div>
+      </section>
+    </PageShell>
+  );
+};
+
+const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
+  const [setsState, setSetsState] = useState<SetsState>({ status: 'loading' });
+  const [setsReload, setSetsReload] = useState(0);
   const [selectedCode, setSelectedCode] = useState<string>('');
-  const [isLoadingSets, setIsLoadingSets] = useState(true);
-  const [isOpening, setIsOpening] = useState(false);
-  const [odds, setOdds] = useState<OddsRow[]>([]);
-  const [oddsLoading, setOddsLoading] = useState(false);
+  const [oddsState, setOddsState] = useState<OddsState>({ status: 'idle' });
+  const [oddsReload, setOddsReload] = useState(0);
+  const [rip, setRip] = useState<RipState>({ status: 'idle' });
+  const ripAbort = useRef<AbortController | null>(null);
 
   const [sessionPacks, setSessionPacks] = useState<OpenedPack[]>([]);
   const [boxSession, setBoxSession] = useState<BoxSession | null>(null);
@@ -28,32 +131,37 @@ export const OpenPacksPage: React.FC = () => {
   const [boxModalOpen, setBoxModalOpen] = useState(false);
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [pullsRefresh, setPullsRefresh] = useState(0);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [selectedPack, setSelectedPack] = useState<OpenedPack | null>(null);
   const [bulkCount, setBulkCount] = useState(5);
   const [lastBulkCount, setLastBulkCount] = useState(5);
 
+  const sets = setsState.status === 'ready' ? setsState.sets : [];
+  const isOpening = rip.status === 'loading';
+
   useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        const available = await onePiecePackService.getOpenableSets();
-        if (!mounted) return;
-        setSets(available);
-        const saved = localStorage.getItem('op_sim_selected_set');
-        const initial = available.some((s) => s.code === saved)
-          ? saved!
-          : (available.find((s) => s.code === 'OP-05')?.code ?? available[0]?.code ?? '');
-        setSelectedCode(initial);
-      } catch (error) {
-        console.error('Failed to load One Piece sets:', error);
-      } finally {
-        if (mounted) setIsLoadingSets(false);
+    const controller = new AbortController();
+    setSetsState({ status: 'loading' });
+    service.getOpenableSets({ signal: controller.signal }).then(
+      (available) => {
+        if (controller.signal.aborted) return;
+        setSetsState({ status: 'ready', sets: available });
+        const saved = readSelectedSet();
+        const fallback = getDefaultSetCode();
+        setSelectedCode(
+          available.find((s) => s.code === saved)?.code ??
+            available.find((s) => s.code === fallback)?.code ??
+            available[0]?.code ??
+            ''
+        );
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        setSetsState({ status: 'error', message: asSimError(error).message });
       }
-    })();
-    return () => {
-      mounted = false;
-    };
-  }, []);
+    );
+    return () => controller.abort();
+  }, [service, setsReload]);
 
   const selectedSet = useMemo(
     () => sets.find((s) => s.code === selectedCode) ?? null,
@@ -62,67 +170,86 @@ export const OpenPacksPage: React.FC = () => {
 
   useEffect(() => {
     if (!selectedCode) return;
-    localStorage.setItem('op_sim_selected_set', selectedCode);
-    setOddsLoading(true);
-    onePiecePackService
-      .getOdds(selectedCode)
-      .then(({ rows }) => setOdds(rows))
-      .catch(() => setOdds([]))
-      .finally(() => setOddsLoading(false));
-  }, [selectedCode]);
-
-  const handleOpenPack = async () => {
-    if (!selectedCode || isOpening) return;
-    setIsOpening(true);
     try {
-      const pack = await onePiecePackService.openSinglePack(selectedCode);
-      setSelectedPack(pack);
-      setSessionPacks((prev) => [pack, ...prev]);
-      setPackModalOpen(true);
-    } catch (error) {
-      console.error('Failed to open pack:', error);
-    } finally {
-      setIsOpening(false);
+      localStorage.setItem(SELECTED_SET_KEY, selectedCode);
+    } catch {
+      /* the choice is just not remembered */
     }
+    const controller = new AbortController();
+    setOddsState({ status: 'loading' });
+    service.getOdds(selectedCode, { signal: controller.signal }).then(
+      ({ rows }) => {
+        if (!controller.signal.aborted) setOddsState({ status: 'ready', rows });
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        setOddsState({ status: 'error', message: asSimError(error).message });
+      }
+    );
+    return () => controller.abort();
+  }, [service, selectedCode, oddsReload]);
+
+  // Leaving the page drops whatever rip is still waiting.
+  useEffect(() => () => ripAbort.current?.abort(), []);
+
+  const runOpening = useCallback(
+    async (opening: SetOpening) => {
+      ripAbort.current?.abort();
+      const controller = new AbortController();
+      ripAbort.current = controller;
+      setRip({ status: 'loading', opening, slow: false });
+      const slowTimer = setTimeout(() => {
+        if (!controller.signal.aborted) setRip({ status: 'loading', opening, slow: true });
+      }, SLOW_AFTER_MS);
+      try {
+        const result = await service.resolveOpening(opening, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (result.kind === 'pack') {
+          setSelectedPack(result.pack);
+          setSessionPacks((prev) => [result.pack, ...prev]);
+          setPackModalOpen(true);
+        } else if (result.kind === 'box') {
+          setBoxSession(result.session);
+          setSessionPacks((prev) => [...result.session.packs, ...prev]);
+          setBoxModalOpen(true);
+        } else {
+          setBulkSession(result.session);
+          setSessionPacks((prev) => [...result.session.boxes.flatMap((b) => b.packs), ...prev]);
+          setBulkModalOpen(true);
+        }
+        setRip({ status: 'idle' });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setRip({ status: 'failed', opening, error: asSimError(error) });
+      } finally {
+        clearTimeout(slowTimer);
+      }
+    },
+    [service]
+  );
+
+  const startOpening = (kind: OpeningKind, boxCount = 1) => {
+    if (!selectedCode || isOpening) return;
+    if (kind === 'bulk') setLastBulkCount(boxCount);
+    void runOpening(service.createOpening(kind, selectedCode, boxCount));
   };
 
-  const handleOpenBox = async () => {
-    if (!selectedCode || isOpening) return;
-    setIsOpening(true);
-    try {
-      const session = await onePiecePackService.openBoosterBox(selectedCode);
-      setBoxSession(session);
-      setSessionPacks((prev) => [...session.packs, ...prev]);
-      setBoxModalOpen(true);
-    } catch (error) {
-      console.error('Failed to open booster box:', error);
-    } finally {
-      setIsOpening(false);
-    }
+  const cancelOpening = () => {
+    ripAbort.current?.abort();
+    ripAbort.current = null;
+    setRip({ status: 'idle' });
   };
 
-  const handleBulkOpen = async (count: number) => {
-    if (!selectedCode || isOpening) return;
-    setIsOpening(true);
-    setLastBulkCount(count);
-    try {
-      const session = await onePiecePackService.openBulkBoxes(selectedCode, count);
-      setBulkSession(session);
-      setSessionPacks((prev) => [...session.boxes.flatMap((b) => b.packs), ...prev]);
-      setBulkModalOpen(true);
-    } catch (error) {
-      console.error('Failed to bulk-open boxes:', error);
-    } finally {
-      setIsOpening(false);
-    }
-  };
-
-  const handleSave = useCallback((cards: PullCard[], code: string, setName: string): boolean => {
-    if (cards.length === 0) return false;
-    onePiecePackService.savePulls(cards, code, setName);
-    setPullsRefresh((n) => n + 1);
-    return true;
-  }, []);
+  const handleSave = useCallback(
+    (cards: PullCard[], code: string, setName: string): boolean => {
+      if (cards.length === 0) return false;
+      const saved = service.savePulls(cards, code, setName);
+      setSaveFailed(!saved);
+      if (saved) setPullsRefresh((n) => n + 1);
+      return saved;
+    },
+    [service]
+  );
 
   const sessionCards = useMemo(
     () => sortPullsBestFirst(sessionPacks.flatMap((p) => fanCardsForPack(p))),
@@ -152,176 +279,258 @@ export const OpenPacksPage: React.FC = () => {
   return (
     <PageShell>
       <PageHeader
-        title="One Piece booster simulator"
+        title="One Piece set simulator"
         meta="Simulated"
-        description="Pick a set and open a pack, box or case using community-estimated rates for that set. Save pulls to your collection."
+        description="Pick a set and open a pack, box or case at community-estimated rates for that set. Pulls you keep go to a simulated collection, separate from your vault."
       />
 
-      <p className="text-[13px] text-ink-muted">
-        Looking for play-money packs with value brackets?{' '}
-        <Link to="/packs" className="text-accent hover:underline">
-          Go to the pack shop
-        </Link>
-      </p>
+      <PackModeNav />
 
-      {/* Set selector */}
-      <div className="flex flex-wrap items-center gap-3">
-        <label htmlFor="op-set-select" className="text-[13px] font-medium">
-          Set
-        </label>
-        <div className="relative min-w-[15rem]">
-          <select
-            id="op-set-select"
-            value={selectedCode}
-            onChange={(e) => setSelectedCode(e.target.value)}
-            disabled={isLoadingSets || sets.length === 0}
-            className="input h-10 w-full cursor-pointer appearance-none pr-10"
-          >
-            {sets.length === 0 && <option value="">Loading sets…</option>}
-            {sets.map((s) => (
-              <option key={s.code} value={s.code}>
-                {s.code} — {s.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-        </div>
-        {oddsLoading && <span className="text-xs text-ink-muted">Loading pull rates…</span>}
-      </div>
+      {setsState.status === 'loading' ? <LoadingRows rows={3} label="Loading sets" /> : null}
 
-      {/* What to open */}
-      <section aria-labelledby="open-title" className="space-y-4 border-y border-rule py-5">
-        <div>
-          <h2 id="open-title" className="text-h2">
-            {selectedSet ? `${selectedSet.code} · ${selectedSet.name}` : 'Pick a set to begin'}
-          </h2>
-          <p className="text-[13px] text-ink-muted">
-            One pack holds 12 cards; a booster box is {selectedSet?.boxPacks ?? 24} packs. Every
-            pull is simulated from the rates below.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleOpenPack}
-            disabled={isOpening || !selectedSet}
-            className="btn-primary"
-          >
-            <Package className="h-4 w-4" aria-hidden />
-            Open a pack
-          </button>
-          <button
-            type="button"
-            onClick={handleOpenBox}
-            disabled={isOpening || !selectedSet}
-            className="btn-secondary"
-          >
-            <Box className="h-4 w-4" aria-hidden />
-            Open a booster box
-          </button>
-          <button
-            type="button"
-            onClick={() => handleBulkOpen(BOXES_PER_CASE)}
-            disabled={isOpening || !selectedSet}
-            className="btn-secondary"
-          >
-            <Layers className="h-4 w-4" aria-hidden />
-            Open a case ({BOXES_PER_CASE} boxes)
-          </button>
-          <span className="inline-flex items-center gap-1.5">
-            <label htmlFor="bulk-box-count" className="sr-only">
-              Boxes to open at once
+      {setsState.status === 'error' ? (
+        <ErrorState title="The set list didn’t load" onRetry={() => setSetsReload((n) => n + 1)}>
+          {setsState.message}
+        </ErrorState>
+      ) : null}
+
+      {setsState.status === 'ready' && sets.length === 0 ? (
+        <ErrorState
+          title="No One Piece sets are available"
+          onRetry={() => setSetsReload((n) => n + 1)}
+        >
+          The catalog returned no sets this simulator can open.
+        </ErrorState>
+      ) : null}
+
+      {sets.length > 0 ? (
+        <>
+          {/* Set selector */}
+          <div className="flex flex-wrap items-center gap-3">
+            <label htmlFor="op-set-select" className="text-[13px] font-medium">
+              Set
             </label>
-            <select
-              id="bulk-box-count"
-              value={bulkCount}
-              onChange={(e) => setBulkCount(Number(e.target.value))}
-              disabled={isOpening || !selectedSet}
-              className="input h-10 w-auto"
-            >
-              {[1, 3, 5, 10, 12, 24].map((n) => (
-                <option key={n} value={n}>
-                  {n} {n === 1 ? 'box' : 'boxes'}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => handleBulkOpen(bulkCount)}
-              disabled={isOpening || !selectedSet}
-              className="btn-ghost"
-            >
-              <Zap className="h-4 w-4" aria-hidden />
-              Open all at once
-            </button>
-          </span>
-        </div>
-        <p className="text-[12px] text-ink-muted">
-          Cases and bulk opens skip the pack-by-pack reveal and go straight to the hits.
-        </p>
-      </section>
+            <div className="relative min-w-[15rem]">
+              <select
+                id="op-set-select"
+                value={selectedCode}
+                onChange={(e) => setSelectedCode(e.target.value)}
+                disabled={isOpening}
+                className="input h-10 w-full cursor-pointer appearance-none pr-10"
+              >
+                {sets.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.code} — {s.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
+                aria-hidden
+              />
+            </div>
+          </div>
 
-      {/* Odds disclosure */}
-      <details className="group/odds border-b border-rule">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-3 [&::-webkit-details-marker]:hidden">
-          <span className="text-[14px] font-medium">
-            All pull rates
-            {selectedSet && (
-              <span className="ml-2 text-xs font-medium text-ink-muted">
-                {selectedSet.code} — {selectedSet.name}
-              </span>
-            )}
-          </span>
-          <ChevronDown className="h-4 w-4 shrink-0 text-ink-muted transition-transform group-open/odds:rotate-180" />
-        </summary>
-        <div className="border-t border-border-subtle px-5 py-4">
-          <div className="overflow-x-auto" role="table" aria-label="Pull rates">
-            <div className="grid min-w-[36rem] grid-cols-[1fr_8rem_10rem_10rem] gap-2 px-2 pb-2 text-[12px] font-bold text-ink-muted">
-              <span role="columnheader">Rarity</span>
-              <span role="columnheader" className="text-right">
-                Per pack
-              </span>
-              <span role="columnheader" className="text-right">
-                Per box
-              </span>
-              <span role="columnheader" className="text-right">
-                Per case (12 boxes)
+          {/* What to open */}
+          <section aria-labelledby="open-title" className="space-y-4 border-y border-rule py-5">
+            <div>
+              <h2 id="open-title" className="text-h2">
+                {selectedSet ? `${selectedSet.code} · ${selectedSet.name}` : 'Pick a set to begin'}
+              </h2>
+              <p className="max-w-[72ch] text-[13px] text-ink-muted">
+                One pack holds 12 cards; a booster box is {selectedSet?.boxPacks ?? 24} packs. Rates
+                are community estimates from large case openings. Bandai publishes none, so treat
+                them as a best guess, not official odds.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => startOpening('pack')}
+                disabled={isOpening || !selectedSet}
+                className="btn-primary"
+              >
+                <Package className="h-4 w-4" aria-hidden />
+                Open a pack
+              </button>
+              <button
+                type="button"
+                onClick={() => startOpening('box')}
+                disabled={isOpening || !selectedSet}
+                className="btn-secondary"
+              >
+                <Box className="h-4 w-4" aria-hidden />
+                Open a booster box
+              </button>
+              <button
+                type="button"
+                onClick={() => startOpening('bulk', BOXES_PER_CASE)}
+                disabled={isOpening || !selectedSet}
+                className="btn-secondary"
+              >
+                <Layers className="h-4 w-4" aria-hidden />
+                Open a case ({BOXES_PER_CASE} boxes)
+              </button>
+              <span className="inline-flex items-center gap-1.5">
+                <label htmlFor="bulk-box-count" className="sr-only">
+                  Boxes to open at once
+                </label>
+                <select
+                  id="bulk-box-count"
+                  value={bulkCount}
+                  onChange={(e) => setBulkCount(Number(e.target.value))}
+                  disabled={isOpening || !selectedSet}
+                  className="input h-10 w-auto"
+                >
+                  {[1, 3, 5, 10, 12, 24].map((n) => (
+                    <option key={n} value={n}>
+                      {n} {n === 1 ? 'box' : 'boxes'}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => startOpening('bulk', bulkCount)}
+                  disabled={isOpening || !selectedSet}
+                  className="btn-ghost"
+                >
+                  <Zap className="h-4 w-4" aria-hidden />
+                  Open all at once
+                </button>
               </span>
             </div>
-            {odds.map((row) => (
-              <div
-                key={row.label}
-                role="row"
-                className="grid min-w-[36rem] grid-cols-[1fr_8rem_10rem_10rem] items-center gap-2 rounded-lg px-2 py-2 odd:bg-surface-hover/40"
-              >
-                <span role="cell" className="text-sm font-medium text-ink-primary">
-                  {row.label}
-                  {row.note && (
-                    <span className="ml-2 text-[10px] font-normal text-ink-muted">
-                      ({row.note})
-                    </span>
-                  )}
+
+            {rip.status === 'loading' ? (
+              <div className="flex flex-wrap items-center gap-3" role="status" aria-live="polite">
+                <span
+                  className="h-4 w-4 animate-spin rounded-full border-2 border-border-default border-t-accent motion-reduce:animate-none"
+                  aria-hidden
+                />
+                <span className="text-[13.5px] text-ink-secondary">
+                  Opening {describeOpening(rip.opening)}…
+                  {rip.slow ? ' The card list is taking longer than usual.' : ''}
                 </span>
-                <span role="cell" className="text-right text-sm tabular-nums text-ink-secondary">
-                  {row.perPack === null ? '—' : `${row.perPack.toFixed(2)}%`}
-                </span>
-                <span role="cell" className="text-right text-sm tabular-nums text-ink-secondary">
-                  {row.perBox ?? '—'}
-                </span>
-                <span role="cell" className="text-right text-sm tabular-nums text-ink-secondary">
-                  {row.perCase ?? '—'}
-                </span>
+                <button type="button" className="btn-ghost h-8" onClick={cancelOpening}>
+                  <X className="h-4 w-4" aria-hidden />
+                  Cancel
+                </button>
               </div>
-            ))}
-          </div>
-          <p className="mt-4 max-w-[72ch] text-[12.5px] leading-relaxed text-ink-muted">
-            Simulated odds based on community pull-rate estimates compiled from large sample
-            openings. Bandai publishes no official rates. Every roll uses exactly these
-            probabilities; booster boxes are case-mapped so box-level averages hold. This fan-made
-            simulator is not affiliated with or endorsed by Bandai, Shueisha or Toei Animation.
-          </p>
-        </div>
-      </details>
+            ) : null}
+
+            {rip.status === 'failed' ? (
+              <div role="alert" className="max-w-[64ch] space-y-2 border-l-2 border-loss py-1 pl-3">
+                <p className="text-[14px] font-medium text-ink-primary">
+                  Couldn’t open {describeOpening(rip.opening)}
+                </p>
+                <p className="text-[13px] text-ink-secondary">
+                  {rip.error.message}
+                  {rip.error.retryable
+                    ? ' Trying again opens the same packs; nothing is rolled a second time.'
+                    : ''}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {rip.error.retryable ? (
+                    <button
+                      type="button"
+                      className="btn-primary h-9"
+                      onClick={() => void runOpening(rip.opening)}
+                    >
+                      <RotateCcw className="h-4 w-4" aria-hidden />
+                      Try again
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn-ghost h-9" onClick={cancelOpening}>
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            <p className="text-[12px] text-ink-muted">
+              Cases and bulk opens skip the pack-by-pack reveal and go straight to the hits.
+            </p>
+          </section>
+
+          {/* Odds disclosure */}
+          <details className="group/odds border-b border-rule">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-3 [&::-webkit-details-marker]:hidden">
+              <span className="text-[14px] font-medium">
+                All pull rates
+                {selectedSet && (
+                  <span className="ml-2 text-xs font-medium text-ink-muted">
+                    {selectedSet.code} — {selectedSet.name} · community estimates
+                  </span>
+                )}
+              </span>
+              <ChevronDown
+                className="h-4 w-4 shrink-0 text-ink-muted transition-transform group-open/odds:rotate-180 motion-reduce:transition-none"
+                aria-hidden
+              />
+            </summary>
+            <div className="border-t border-border-subtle py-4">
+              {oddsState.status === 'loading' || oddsState.status === 'idle' ? (
+                <LoadingRows rows={4} label="Loading pull rates" />
+              ) : null}
+              {oddsState.status === 'error' ? (
+                <ErrorState
+                  title="The pull rates didn’t load"
+                  onRetry={() => setOddsReload((n) => n + 1)}
+                >
+                  {oddsState.message} Rates depend on which cards the set has, so none are shown
+                  until its card list loads.
+                </ErrorState>
+              ) : null}
+              {oddsState.status === 'ready' ? (
+                <div className="overflow-x-auto">
+                  <table className="ledger ledger-tight min-w-[36rem]">
+                    <caption className="sr-only">
+                      Pull rates{selectedSet ? ` for ${selectedSet.code}` : ''}
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Rarity</th>
+                        <th scope="col" className="num">
+                          Per pack
+                        </th>
+                        <th scope="col" className="num">
+                          Per box
+                        </th>
+                        <th scope="col" className="num">
+                          Per case (12 boxes)
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {oddsState.rows.map((row) => (
+                        <tr key={row.label}>
+                          <th scope="row" className="text-left font-normal">
+                            <span className="font-medium text-ink-primary">{row.label}</span>
+                            {row.note ? (
+                              <span className="block text-[12px] text-ink-muted">{row.note}</span>
+                            ) : null}
+                          </th>
+                          <td className="num">
+                            {row.perPack === null ? '—' : `${row.perPack.toFixed(2)}%`}
+                          </td>
+                          <td className="num">{row.perBox ?? '—'}</td>
+                          <td className="num">{row.perCase ?? '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+              <p className="mt-4 max-w-[72ch] text-[12.5px] leading-relaxed text-ink-muted">
+                Simulated odds based on community pull-rate estimates compiled from large sample
+                openings. Bandai publishes no official rates. Every roll uses exactly these
+                probabilities; booster boxes are case-mapped so box-level averages hold. This
+                fan-made simulator is not affiliated with or endorsed by Bandai, Shueisha or Toei
+                Animation.
+              </p>
+            </div>
+          </details>
+        </>
+      ) : null}
 
       {/* Session pulls */}
       {sessionPacks.length > 0 && (
@@ -353,14 +562,13 @@ export const OpenPacksPage: React.FC = () => {
                     byCode.set(p.code, entry);
                   });
                   byCode.forEach(({ cards, setName }, code) => {
-                    if (cards.length > 0) onePiecePackService.savePulls(cards, code, setName);
+                    handleSave(cards, code, setName);
                   });
-                  setPullsRefresh((n) => n + 1);
                 }}
                 className="btn-secondary h-9"
               >
-                <BookOpen className="h-3.5 w-3.5" />
-                Save all session pulls
+                <BookOpen className="h-3.5 w-3.5" aria-hidden />
+                Save all to simulated collection
               </button>
             </div>
           </div>
@@ -377,15 +585,26 @@ export const OpenPacksPage: React.FC = () => {
         </section>
       )}
 
-      {/* Saved collection */}
+      {/* Simulated collection */}
       <section aria-labelledby="collection-title" className="space-y-4">
-        <div className="flex items-center gap-2">
-          <h3 id="collection-title" className="text-h2">
-            Saved collection
-          </h3>
-          <span className="rounded-md border border-border-subtle bg-surface-hover px-1.5 py-0.5 text-[11.5px] font-medium text-ink-muted">
-            This browser
-          </span>
+        <div>
+          <div className="flex items-center gap-2">
+            <h3 id="collection-title" className="text-h2">
+              Simulated collection
+            </h3>
+            <span className="rounded-md border border-border-subtle bg-surface-hover px-1.5 py-0.5 text-[11.5px] font-medium text-ink-muted">
+              This browser
+            </span>
+          </div>
+          <p className="mt-1 max-w-[72ch] text-[12.5px] text-ink-muted">
+            Pulls you keep from simulated packs. They are stored apart from your vault and never
+            count as owned cards, vault value or profit and loss.
+          </p>
+          {saveFailed ? (
+            <p role="alert" className="mt-1 text-[12.5px] text-loss">
+              This browser refused the save, so those pulls were not kept.
+            </p>
+          ) : null}
         </div>
         <PullsCollection refreshKey={pullsRefresh} />
       </section>
@@ -399,8 +618,8 @@ export const OpenPacksPage: React.FC = () => {
         </h2>
         <p>
           Pick a supported set, open one virtual pack or a 24-pack booster box, reveal the cards,
-          then save pulls to your collection. Booster boxes are case-mapped so box-level hits stay
-          realistic.
+          then save pulls to your simulated collection. Booster boxes are case-mapped so box-level
+          hits stay realistic.
         </p>
         <p>
           English packs are 7C + 3UC + 1R + 1 hit (EB: 10C). Chase treatments are split out of base
@@ -420,7 +639,7 @@ export const OpenPacksPage: React.FC = () => {
         onSave={handleSave}
         onOpenAnother={() => {
           setPackModalOpen(false);
-          handleOpenPack();
+          startOpening('pack');
         }}
       />
       <BoxSessionModal
@@ -436,7 +655,7 @@ export const OpenPacksPage: React.FC = () => {
         onSave={handleSave}
         onRipAgain={() => {
           setBulkModalOpen(false);
-          void handleBulkOpen(lastBulkCount);
+          startOpening('bulk', lastBulkCount);
         }}
       />
     </PageShell>

@@ -282,7 +282,8 @@ export function buildMoneyFlowFromTagged(
   days: number,
   taggedInput: TaggedMover[],
   date: string | null = null,
-  filteredOutCount = 0
+  filteredOutCount = 0,
+  generatedAt: string = new Date().toISOString()
 ): MoneyFlowResponse {
   const tagged = dedupeMoneyFlowUniverse(taggedInput);
   const totalGainers = tagged.filter((m) => m.changePercent > 0).length;
@@ -360,7 +361,7 @@ export function buildMoneyFlowFromTagged(
   return {
     days,
     date,
-    generatedAt: new Date().toISOString(),
+    generatedAt,
     headline: buildHeadline(
       days,
       date,

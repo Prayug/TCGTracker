@@ -14,6 +14,7 @@ import dealsRouter from './routes/deals';
 import gradingRouter from './routes/grading';
 import captureSessionsRouter from './routes/captureSessions';
 import tradesRouter from './routes/trades';
+import quotesRouter from './routes/quotes';
 import { getDb } from './db/database';
 import { isIsolatedEnv } from './isolated/isolation';
 import {
@@ -337,6 +338,7 @@ export function registerRoutes(app: express.Express, services: AppServices): voi
   app.use('/api/ebay/marketplace-account-deletion', ebayNotificationsRouter);
   app.use('/api/grading', gradingRouter);
   app.use('/api/trades', tradesRouter);
+  app.use('/api/quotes', quotesRouter);
   app.use('/api/capture-sessions', captureSessionLimiter, captureSessionsRouter);
 
   registerAdminRoutes(app);

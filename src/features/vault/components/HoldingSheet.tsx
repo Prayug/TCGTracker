@@ -109,7 +109,9 @@ export function HoldingSheet({
     try {
       const lots = await fetchLots(true);
       const matches = lots.filter((l) => l.card_id === card.id);
+      // Two purchases of one card are two lots: sell the one this holding is.
       const match =
+        lots.find((l) => l.lot_id === holding.id) ??
         matches.find((l) => (l.condition || 'raw') === (holding.condition || 'raw')) ??
         matches[0] ??
         null;
@@ -149,8 +151,9 @@ export function HoldingSheet({
     }
   };
 
+  // With no recorded cost there is no result to state: unknown, not a $0 basis.
   const salePnl =
-    lot && parseCostInput(salePrice) != null
+    lot && lot.cost_basis != null && parseCostInput(salePrice) != null
       ? ((parseCostInput(salePrice) as number) - lot.cost_basis) * lot.quantity
       : null;
 
@@ -377,9 +380,17 @@ export function HoldingSheet({
                   <p className="text-[13px] text-loss">The server did not return your lots.</p>
                 ) : lot ? (
                   <p className="text-[13px] text-ink-secondary">
-                    Closes the open lot of <span className="font-mono">{lot.quantity}</span> at a
-                    cost of <span className="font-mono">{formatCurrency(lot.cost_basis)}</span> per
-                    card.
+                    Closes the open lot of <span className="font-mono">{lot.quantity}</span>
+                    {lot.cost_basis != null ? (
+                      <>
+                        {' '}
+                        at a cost of{' '}
+                        <span className="font-mono">{formatCurrency(lot.cost_basis)}</span> per
+                        card.
+                      </>
+                    ) : (
+                      '. No confirmed cost is recorded for it, so the sale will show no profit or loss.'
+                    )}
                   </p>
                 ) : null}
                 <label className="block max-w-xs" htmlFor={`${id}-sale`}>

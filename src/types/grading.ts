@@ -13,9 +13,115 @@ export interface CenteringMm {
   topBottom: string;
 }
 
+export type AxisName = 'centering' | 'corners' | 'edges' | 'surface';
+export const AXIS_NAMES: AxisName[] = ['centering', 'corners', 'edges', 'surface'];
+
+/**
+ * `measured` carries a score. `withheld` means the photos could not support a
+ * score: it is `null` with a reason, never 0 and never a perfect score.
+ */
+export type AxisStatus = 'measured' | 'withheld';
+
+export interface AxisUncertainty {
+  low: number;
+  high: number;
+  /** Where the bound came from: border-fit, heuristic-band or calibration. */
+  basis: string | null;
+}
+
+export interface AxisSideOutcome {
+  score: number | null;
+  status: AxisStatus;
+  reason: string | null;
+  uncertainty: AxisUncertainty | null;
+  measurement?: Record<string, unknown>;
+}
+
+export interface AxisOutcome extends AxisSideOutcome {
+  sources: string[];
+  sides: { front: AxisSideOutcome | null; back: AxisSideOutcome | null };
+}
+
+export interface OverallOutcome {
+  estimate: number | null;
+  status: AxisStatus;
+  reason: string | null;
+  low: number | null;
+  high: number | null;
+  axesUsed: AxisName[];
+  axesWithheld: Array<{ axis: AxisName; reason: string }>;
+  sidesUsed: string[];
+  method: string | null;
+  certification: string;
+}
+
+export const NOT_A_CERTIFICATION =
+  'This is an estimate from photos. It is not a grade from a grading company.';
+
+export type Region = { x: number; y: number; width: number; height: number };
+
+/** One instruction the collector can act on, with where it applies on the photo. */
+export interface CaptureCorrection {
+  code: string;
+  side: 'front' | 'back';
+  message: string;
+  region: Region | null;
+  regionSpace: 'original' | 'rectified' | null;
+}
+
+/** One finding, with the crop that shows it. */
+export interface GradingClaim {
+  id: string;
+  kind: string;
+  category: AxisName | string;
+  side: 'front' | 'back';
+  severity: string;
+  confidence: number | null;
+  label: string;
+  region: Region | null;
+  regionSpace: 'original' | 'rectified' | null;
+  crop: string | null;
+  mergedFrom: number | null;
+  affectsScore: boolean;
+}
+
+export type ReviewAxis = 'overall' | AxisName;
+export type ReviewKind = 'override' | 'dispute' | 'confirm' | 'identity';
+
+export interface ReviewEntry {
+  id: string;
+  kind: ReviewKind;
+  axis: ReviewAxis | null;
+  value: number | null;
+  claimId: string | null;
+  label: string | null;
+  reason: string | null;
+  note: string | null;
+  cardId: string | null;
+  cardName: string | null;
+  createdAt: string;
+}
+
+/** The collector's own input, kept beside the model output and never replacing it. */
+export interface ReviewSummary {
+  entries: ReviewEntry[];
+  overrides: Partial<Record<ReviewAxis, { value: number; note: string | null; createdAt: string }>>;
+  disputes: ReviewEntry[];
+  identity: { cardId: string; cardName: string; confirmedAt: string } | null;
+}
+
+export const EMPTY_REVIEW: ReviewSummary = {
+  entries: [],
+  overrides: {},
+  disputes: [],
+  identity: null,
+};
+
 export interface CenteringDetails {
   /** PSA-style 1.0–10.0 half-point score. Null when this category was not scored. */
   score: number | null;
+  status?: AxisStatus;
+  reason?: string | null;
   details: string;
   deviations: {
     leftRight: number;
@@ -66,6 +172,8 @@ export interface QualityCheck {
 export interface CategoryDetails {
   /** PSA-style 1.0–10.0 half-point score. Null when this category was not scored. */
   score: number | null;
+  status?: AxisStatus;
+  reason?: string | null;
   details: string;
   defects: string[];
   crops?: CropImage[];
@@ -95,25 +203,42 @@ export interface SideGrading {
   surface: CategoryDetails;
 }
 
-export interface GradingResult {
+/**
+ * A photo estimate as the API returns it. Everything here except `review` is
+ * what the model said; `review` is the collector's own input beside it.
+ */
+export interface GradingReport {
   id: string;
+  /** Present for estimates stored on the server; also a guest's key to their own report. */
+  operationId?: string | null;
   cardId: string;
   cardName: string;
+  /** True once the collector has confirmed which print this is. */
+  cardConfirmed?: boolean;
   game: 'pokemon' | 'onepiece';
+  axes: Record<AxisName, AxisOutcome>;
+  overall: OverallOutcome;
   centering: CenteringDetails;
   corners: CategoryDetails;
   edges: CategoryDetails;
   surface: CategoryDetails;
-  /** grade * 100 (e.g. 9.5 → 950) */
-  totalScore: number;
-  /** PSA-style 1.0–10.0 */
-  grade: number;
-  gradeLabel: string;
+  /** grade * 100 (e.g. 9.5 → 950). Null when no overall estimate was given. */
+  totalScore: number | null;
+  /** PSA-style 1.0–10.0. Null when the model withheld an overall estimate. */
+  grade: number | null;
+  gradeLabel: string | null;
   imageUrl: string;
   backImageUrl?: string;
   timestamp: string;
-  estimatedGradedValue?: number;
+  /** Always null from the API: a value is attached only after the print is confirmed. */
+  estimatedGradedValue?: number | null;
   suggestedCondition?: string;
+  review?: ReviewSummary;
+  claims?: GradingClaim[];
+  reflections?: Array<{ side: 'front' | 'back'; region: Region; note?: string }>;
+  /** What two straight-on photos cannot rule out, in plain words. */
+  cannotRuleOut?: Array<{ kind: string; reason: string }>;
+  rectified?: { front?: string | null; back?: string | null };
   defectRegions?: DefectRegion[];
   /** Full front/back data from Python backend */
   front?: SideGrading;
@@ -176,8 +301,49 @@ export interface GradingResult {
   frameCount?: number;
 }
 
+/** A report that carries an overall estimate. Code that does grade math takes this. */
+export interface GradingResult extends GradingReport {
+  totalScore: number;
+  grade: number;
+  gradeLabel: string;
+}
+
+/** Narrow a report to one with an overall number. A withheld estimate never passes. */
+export function hasOverallEstimate(report: GradingReport): report is GradingResult {
+  return (
+    report.overall?.status !== 'withheld' &&
+    typeof report.grade === 'number' &&
+    Number.isFinite(report.grade) &&
+    report.grade > 0
+  );
+}
+
+/** One row of the history list: enough to recognise an estimate, without its photos. */
+export interface GradingHistoryEntry {
+  id: string;
+  cardId: string;
+  cardName: string;
+  cardConfirmed: boolean;
+  game: 'pokemon' | 'onepiece';
+  grade: number | null;
+  gradeStatus: AxisStatus;
+  gradeLabel: string | null;
+  gradeLow: number | null;
+  gradeHigh: number | null;
+  axes: Record<AxisName, { score: number | null; status: AxisStatus }>;
+  thumb: string | null;
+  hasBack: boolean;
+  yourGrade: number | null;
+  timestamp: string;
+  /** Where the full report lives. */
+  source: 'account' | 'device';
+}
+
 export interface GradingStats {
   total: number;
+  /** How many have an overall estimate, and how many were withheld. */
+  estimated?: number;
+  withheld?: number;
   avgGrade: number | null;
   avgTotalScore: number | null;
   bestScore: number | null;
@@ -214,35 +380,6 @@ export function gradeToVaultCondition(grade: number): import('./pokemon').CardCo
   if (grade >= 5) return 'moderately-played';
   if (grade >= 3) return 'heavily-played';
   return 'damaged';
-}
-
-export function gradeBadgeColor(grade: number): string {
-  if (grade >= 10) return 'bg-amber-400/15 text-amber-200 border-amber-400/40';
-  if (grade >= 9) return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
-  if (grade >= 8) return 'bg-sky-500/15 text-sky-300 border-sky-500/40';
-  if (grade >= 6) return 'bg-amber-500/15 text-amber-300 border-amber-500/40';
-  if (grade >= 4) return 'bg-orange-500/15 text-orange-300 border-orange-500/40';
-  return 'bg-red-500/15 text-red-300 border-red-500/40';
-}
-
-/** Hex color of the 5-step wear band (gem / excellent / good / moderate / heavy / severe). */
-export function gradeHex(grade: number): string {
-  if (grade >= 10) return '#fbbf24';
-  if (grade >= 9) return '#34d399';
-  if (grade >= 8) return '#7dd3fc';
-  if (grade >= 6) return '#fbbf24';
-  if (grade >= 4) return '#fb923c';
-  return '#f87171';
-}
-
-/** Tailwind text-color class for the wear band. */
-export function gradeTextClass(grade: number): string {
-  if (grade >= 10) return 'text-amber-300';
-  if (grade >= 9) return 'text-emerald-300';
-  if (grade >= 8) return 'text-sky-300';
-  if (grade >= 6) return 'text-amber-300';
-  if (grade >= 4) return 'text-orange-300';
-  return 'text-red-300';
 }
 
 /**

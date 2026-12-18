@@ -4,7 +4,8 @@ Bootstrap the full ML pipeline:
   1) Optionally download HF PSA samples
   2) Synthesize + prepare crops
   3) Train corners/edges/surface (+ segmentation)
-  4) Export ONNX + calibration + eval report
+  4) Export ONNX, write the calibration marker and the held-out eval report
+     ("not measured" unless real labelled held-out cards exist)
 
 Run from card-scanner-backend:
   .venv/bin/python -m ml.bootstrap_train --epochs 6 --synthesize 500
@@ -52,13 +53,14 @@ def main():
     from ml.train_axis import train_axis
     from ml.train_segmentation import train as train_seg
     from ml.export_onnx import export_axis, export_segmentation, export_calibration
-    from ml.eval_report import eval_onnx
+    from ml.eval_report import evaluate, not_measured_report
+    from ml.manifest import load as load_manifest
 
     maes = {}
     for axis in ("corners", "edges", "surface"):
         ckpt = models_dir / f"{axis}.pt"
         info = train_axis(axis, crops, ckpt, epochs=args.epochs, batch_size=32)
-        maes[axis] = info.get("best_mae")
+        maes[axis] = info.get("best_val_mae")
         export_axis(ckpt, models_dir / f"{axis}.onnx")
 
     seg_ckpt = models_dir / "segmentation.pt"
@@ -66,8 +68,15 @@ def main():
     export_segmentation(seg_ckpt, models_dir / "segmentation.onnx")
     export_calibration(models_dir, maes)
 
-    report = eval_onnx(models_dir, crops)
-    summary = {"maes": maes, "eval": report, "models_dir": str(models_dir)}
+    # Accuracy comes only from the held-out manifest. With synthetic data alone
+    # this writes "not measured" and the models stay experimental.
+    manifest_path = crops / "manifest.json"
+    if manifest_path.exists():
+        report = evaluate(load_manifest(manifest_path), data_raw)
+    else:
+        report = not_measured_report("Trained on synthetic images only. No held-out labelled cards.")
+    (models_dir / "eval_report.json").write_text(json.dumps(report, indent=2) + "\n")
+    summary = {"trainingValidationMae": maes, "eval": report, "models_dir": str(models_dir)}
     (models_dir / "bootstrap_summary.json").write_text(json.dumps(summary, indent=2))
     print("Bootstrap complete.")
     print(json.dumps(summary, indent=2))

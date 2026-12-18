@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Heart, Plus } from 'lucide-react';
 import type { PokemonCard } from '../../types/pokemon';
-import { type AnyCard, getCardDeltaPct, isPokemonCard } from '../../utils/cardPrice';
+import type { AnyCard } from '../../utils/cardPrice';
 import { cardWishlistService } from '../../services/cardWishlistService';
 import { CardArt } from '../../components/exchange/CardArt';
 import { HolographicCard } from '../../components/collectible/HolographicCard';
 import { finishOf } from '../../components/collectible/finish';
 import { Delta, Price } from '../../components/exchange/Price';
-import { knownPrice } from './catalogFilters';
+import { cardMove, knownPrice } from './catalogFilters';
 import { cn } from '@/lib/utils';
 
 type Game = 'pokemon' | 'onepiece';
@@ -30,9 +30,9 @@ function useWishlisted(card: AnyCard, game: Game) {
   return [on, () => setOn(cardWishlistService.toggle(card as PokemonCard, game))] as const;
 }
 
-function weekMove(card: AnyCard): number | null {
-  return isPokemonCard(card) ? getCardDeltaPct(card, '7d') : null;
-}
+/** Action buttons grow to a 44px target on touch screens, where there is no hover to aim with. */
+const ACTION =
+  'grid h-8 w-8 place-items-center rounded-md hover:bg-surface-hover [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11';
 
 function subtitle(card: AnyCard): string {
   return [card.set?.name, card.number ? `No. ${card.number}` : null].filter(Boolean).join(' · ');
@@ -54,9 +54,9 @@ export function CatalogTile({
 }: { card: AnyCard; game: Game; layoutId: string; dense?: boolean } & CatalogItemActions) {
   const [wished, toggleWish] = useWishlisted(card, game);
   const price = knownPrice(card);
-  const move = weekMove(card);
+  const move = cardMove(card, '7d');
   return (
-    <article className="group relative min-w-0">
+    <article className="group relative min-w-0" data-card-id={card.id}>
       <HolographicCard
         card={card as PokemonCard}
         layoutId={layoutId}
@@ -93,10 +93,7 @@ export function CatalogTile({
               onClick={toggleWish}
               aria-pressed={wished}
               aria-label={wished ? `Remove ${card.name} from wishlist` : `Wishlist ${card.name}`}
-              className={cn(
-                'grid h-8 w-8 place-items-center rounded-md hover:bg-surface-hover',
-                wished ? 'text-loss' : 'text-ink-secondary'
-              )}
+              className={cn(ACTION, wished ? 'text-loss' : 'text-ink-secondary')}
             >
               <Heart className="h-4 w-4" fill={wished ? 'currentColor' : 'none'} aria-hidden />
             </button>
@@ -104,7 +101,7 @@ export function CatalogTile({
               type="button"
               onClick={() => onAdd(card)}
               aria-label={`Add ${card.name} to collection`}
-              className="grid h-8 w-8 place-items-center rounded-md text-ink-secondary hover:bg-surface-hover hover:text-ink-primary"
+              className={cn(ACTION, 'text-ink-secondary hover:text-ink-primary')}
             >
               <Plus className="h-4 w-4" aria-hidden />
             </button>
@@ -152,10 +149,10 @@ function TableRow({
   onAdd,
 }: { card: AnyCard; game: Game } & CatalogItemActions) {
   const [wished, toggleWish] = useWishlisted(card, game);
-  const d7 = weekMove(card);
-  const d30 = isPokemonCard(card) ? getCardDeltaPct(card, '30d') : null;
+  const d7 = cardMove(card, '7d');
+  const d30 = cardMove(card, '30d');
   return (
-    <tr className="group">
+    <tr className="group" data-card-id={card.id}>
       <td className="w-12 pr-0">
         <span className="block w-9">
           <CardArt card={card} flat />
@@ -196,10 +193,7 @@ function TableRow({
             onClick={toggleWish}
             aria-pressed={wished}
             aria-label={wished ? `Remove ${card.name} from wishlist` : `Wishlist ${card.name}`}
-            className={cn(
-              'grid h-8 w-8 place-items-center rounded-md hover:bg-surface-hover',
-              wished ? 'text-loss' : 'text-ink-muted'
-            )}
+            className={cn(ACTION, wished ? 'text-loss' : 'text-ink-muted')}
           >
             <Heart className="h-4 w-4" fill={wished ? 'currentColor' : 'none'} aria-hidden />
           </button>
@@ -207,7 +201,7 @@ function TableRow({
             type="button"
             onClick={() => onAdd(card)}
             aria-label={`Add ${card.name} to collection`}
-            className="grid h-8 w-8 place-items-center rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
+            className={cn(ACTION, 'text-ink-muted hover:text-ink-primary')}
           >
             <Plus className="h-4 w-4" aria-hidden />
           </button>
@@ -223,13 +217,12 @@ export function CatalogTable({
   game,
   ...actions
 }: { cards: AnyCard[]; game: Game } & CatalogItemActions) {
-  const movement = game === 'pokemon';
   return (
     <div className="overflow-x-auto">
       <table className="ledger ledger-tight w-full">
         <caption className="sr-only">
-          Catalog results. Market is the TCGplayer Near Mint market estimate; changes compare the
-          Cardmarket trend with its own 7- and 30-day averages.
+          Catalog results. Market is the TCGplayer Near Mint market estimate; changes compare it
+          with the same source 7 and 30 days earlier.
         </caption>
         <thead>
           <tr>
@@ -250,10 +243,10 @@ export function CatalogTable({
               Market
             </th>
             <th scope="col" className="num hidden sm:table-cell">
-              {movement ? 'vs 7d avg' : '7d'}
+              7 days
             </th>
             <th scope="col" className="num hidden lg:table-cell">
-              {movement ? 'vs 30d avg' : '30d'}
+              30 days
             </th>
             <th scope="col">
               <span className="sr-only">Actions</span>

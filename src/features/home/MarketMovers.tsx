@@ -1,60 +1,54 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { PriceHistoryApi, type TopMoverEntry } from '../../services/priceHistoryApi';
-import { moverKey, moverSubtitle, moverToCard } from '../../utils/topMovers';
+import type { TopMoverEntry } from '../../services/moversApi';
+import { useMarketMovers } from '../../hooks/useMarketMovers';
+import {
+  describeMovers,
+  formatMarketDay,
+  moverKey,
+  moverSpan,
+  moverSubtitle,
+  moverToCard,
+} from '../../utils/topMovers';
 import { useCardModal } from '../../contexts/CardModalContext';
 import { useGame } from '../../contexts/GameContext';
 import { CardArt } from '../../components/exchange/CardArt';
 import { InteractiveCardFan } from '../../components/collectible/InteractiveCardFan';
+import { MoverNotice } from '../../components/movers/MoverNotice';
 import { useIsMobileViewport } from '../../hooks/useMotionPreferences';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Delta, Price, Unavailable } from '../../components/exchange/Price';
+import { Delta, Price } from '../../components/exchange/Price';
 import { cn } from '@/lib/utils';
 
 const PERIODS = [
-  { days: 1, label: '24h' },
-  { days: 7, label: '7d' },
-  { days: 30, label: '30d' },
+  { days: 1, label: '24h', noun: 'day' },
+  { days: 7, label: '7d', noun: 'week' },
+  { days: 30, label: '30d', noun: 'month' },
+  { days: 90, label: '90d', noun: 'quarter' },
 ] as const;
 
 const MIN_PRICE = 2;
+const LIMIT = 50;
 
 /**
- * Market snapshot: one lead mover with its art, then ruled gainer/loser
- * columns. Small-dollar noise (< $2) is excluded and the threshold is stated.
+ * Market snapshot: a hand of the period's movers with their art, then every
+ * mover of the chosen side. The header states the game, the price basis, the
+ * two dates compared and the floor; anything late, partial or failed is said
+ * above the lists rather than shown as an empty market.
  */
 export function MarketMovers() {
-  const { isOnePiece } = useGame();
+  const { game, isOnePiece } = useGame();
   const { openCard } = useCardModal();
   const [days, setDays] = useState<number>(7);
-  const [data, setData] = useState<{
-    gainers: TopMoverEntry[];
-    losers: TopMoverEntry[];
-    date: string | null;
-  } | null>(() => {
-    const c = PriceHistoryApi.peekTopMovers(7, 50);
-    return c ? { gainers: c.gainers, losers: c.losers, date: c.date } : null;
-  });
-  const [loading, setLoading] = useState(!data);
+  const movers = useMarketMovers({ game, basis: 'raw', days, limit: LIMIT, minPrice: MIN_PRICE });
+  const data = movers.result?.data ?? null;
   const [fanSide, setFanSide] = useState<'up' | 'down'>('up');
   const [selected, setSelected] = useState<string | null>(null);
 
+  // A card picked under one game or period means nothing under the next.
   useEffect(() => {
-    let alive = true;
-    const cached = PriceHistoryApi.peekTopMovers(days, 50);
-    if (cached) setData({ gainers: cached.gainers, losers: cached.losers, date: cached.date });
-    else setLoading(true);
-    PriceHistoryApi.getTopMovers(days, 50)
-      .then((res) => {
-        if (!alive) return;
-        setData({ gainers: res.gainers ?? [], losers: res.losers ?? [], date: res.date });
-        setLoading(false);
-      })
-      .catch(() => alive && setLoading(false));
-    return () => {
-      alive = false;
-    };
-  }, [days]);
+    setSelected(null);
+  }, [movers.key]);
 
   const { gainers, losers, lead } = useMemo(() => {
     const clean = (list: TopMoverEntry[]) => {
@@ -82,21 +76,43 @@ export function MarketMovers() {
     return { gainers: g.slice(0, 12), losers: l.slice(0, 12), lead: leadEntry ?? null };
   }, [data]);
 
-  const period = PERIODS.find((p) => p.days === days)?.label ?? `${days}d`;
+  const gameLabel = isOnePiece ? 'One Piece' : 'Pokémon';
+  const now = Date.now();
+  const view = describeMovers(movers, {
+    gameLabel,
+    shownCount: gainers.length + losers.length,
+    now,
+  });
+  const period = PERIODS.find((p) => p.days === days) ?? PERIODS[1];
+  const basisLabel =
+    data?.basis?.label ?? (isOnePiece ? 'Raw market price' : 'Raw Near Mint market price');
+  const hasRows = gainers.length > 0 || losers.length > 0;
+  const sourceLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    for (const snapshot of data?.market?.snapshots ?? []) labels[snapshot.source] = snapshot.label;
+    return labels;
+  }, [data]);
+  // "This week" is only true while the prices are current.
+  const handTitle =
+    view.kind === 'healthy' || view.kind === 'partial' || !view.asOfDate
+      ? `The hand this ${period.noun} dealt`
+      : `The hand dealt in the ${period.noun} to ${formatMarketDay(view.asOfDate, now)}`;
 
   return (
-    <section aria-labelledby="movers-h">
+    <section aria-labelledby="movers-h" data-mover-state={view.kind}>
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule-strong pb-2">
-        <div>
+        <div className="min-w-0">
           <h2 id="movers-h" className="text-[22px] font-medium leading-tight">
             Market movers
           </h2>
           <p className="text-meta text-ink-muted">
-            {isOnePiece ? 'One Piece' : 'Pokémon'} raw Near Mint market prices · cards over $
-            {MIN_PRICE}
-            {data?.date
-              ? ` · as of ${new Date(data.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
-              : ''}
+            {gameLabel} · {basisLabel} · cards over ${MIN_PRICE}
+            {view.span
+              ? ` · ${view.span}`
+              : view.asOfDate
+                ? ` · as of ${formatMarketDay(view.asOfDate, now)}`
+                : ''}
+            {movers.revalidating && data ? ' · checking for newer prices' : ''}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -121,19 +137,25 @@ export function MarketMovers() {
         </div>
       </div>
 
-      {loading && !data ? (
-        <div className="mt-5 grid gap-6 lg:grid-cols-[14rem_1fr_1fr]">
+      {view.kind === 'loading' ? (
+        <div
+          className="mt-5 grid gap-6 lg:grid-cols-[14rem_1fr_1fr]"
+          role="status"
+          aria-label="Loading market movers"
+        >
           <div className="skeleton aspect-[63/88] w-full rounded-lg" />
           <div className="skeleton h-64 rounded" />
           <div className="skeleton h-64 rounded" />
         </div>
-      ) : gainers.length === 0 && losers.length === 0 ? (
-        <Unavailable className="mt-4" title="No market movement data right now">
-          The price service did not return movers for this period. Try another period or check back
-          after the next daily snapshot.
-        </Unavailable>
+      ) : !hasRows ? (
+        <MoverNotice view={view} onRetry={movers.retry} className="mt-4">
+          {view.floorNote ? (
+            <p className="mt-0.5 text-meta text-ink-muted">{view.floorNote}</p>
+          ) : null}
+        </MoverNotice>
       ) : (
         <div className="mt-5 space-y-6">
+          <MoverNotice view={view} onRetry={movers.retry} explore={view.tone === 'problem'} />
           {lead ? (
             <MoverFanPanel
               entries={fanSide === 'up' ? gainers : losers}
@@ -144,14 +166,17 @@ export function MarketMovers() {
               }}
               selected={selected}
               onSelect={setSelected}
-              period={period}
+              title={handTitle}
+              basisLabel={basisLabel}
+              sourceLabels={sourceLabels}
+              now={now}
               onOpen={(e) => openCard(moverToCard(e))}
             />
           ) : null}
           <MoverGallery
             entries={fanSide === 'up' ? gainers : losers}
             side={fanSide}
-            period={period}
+            period={period.label}
             selected={selected}
             onSelect={(k) => {
               setSelected(k);
@@ -160,6 +185,7 @@ export function MarketMovers() {
                 ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }}
           />
+          {view.floorNote ? <p className="text-meta text-ink-muted">{view.floorNote}</p> : null}
         </div>
       )}
     </section>
@@ -278,7 +304,10 @@ function MoverFanPanel({
   entries,
   side,
   onSide,
-  period,
+  title,
+  basisLabel,
+  sourceLabels,
+  now,
   onOpen,
   selected,
   onSelect,
@@ -288,7 +317,10 @@ function MoverFanPanel({
   onSide: (s: 'up' | 'down') => void;
   selected: string | null;
   onSelect: (key: string | null) => void;
-  period: string;
+  title: string;
+  basisLabel: string;
+  sourceLabels: Record<string, string>;
+  now: number;
   onOpen: (e: TopMoverEntry) => void;
 }) {
   const mobile = useIsMobileViewport(640);
@@ -311,9 +343,7 @@ function MoverFanPanel({
   return (
     <div className="col-span-full border-b border-rule pb-6">
       <div className="relative z-20 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[20px] font-semibold">
-          The hand this {period === '24h' ? 'day' : period === '7d' ? 'week' : 'month'} dealt
-        </p>
+        <p className="text-[20px] font-semibold">{title}</p>
         <div className="segmented" role="group" aria-label="Show">
           <button type="button" aria-pressed={side === 'up'} onClick={() => onSide('up')}>
             Rising
@@ -383,8 +413,17 @@ function MoverFanPanel({
                   ))}
                 </div>
                 <p className="mt-3 text-[12px] text-ink-muted">
-                  Raw Near Mint market price, {period} change. Drag across the hand or use the arrow
-                  keys.
+                  {[
+                    basisLabel,
+                    moverSpan(current.baselineDate, current.asOfDate, current.elapsedDays, now),
+                    current.source ? (sourceLabels[current.source] ?? current.source) : null,
+                    current.confirmedBy
+                      ? `sudden move also seen by ${sourceLabels[current.confirmedBy] ?? current.confirmedBy}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  . Drag across the hand or use the arrow keys.
                 </p>
                 <button type="button" onClick={() => onOpen(current)} className="btn-primary mt-5">
                   Open {current.productName}
