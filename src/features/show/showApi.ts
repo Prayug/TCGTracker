@@ -29,9 +29,17 @@ export class ShowApiError extends Error {
     this.body = body;
   }
 
-  /** Sending the same request again can succeed. A refusal (4xx) never will. */
+  /**
+   * Sending the same request again later can succeed: no connection, a busy or
+   * unreachable server, a timeout or a rate limit. Other refusals never will.
+   */
   get retryable(): boolean {
-    return this.status == null || this.status === 503 || this.status === 502 || this.status === 504;
+    return this.status == null || [408, 429, 502, 503, 504].includes(this.status);
+  }
+
+  /** The session ended. The request is fine and can go once the collector signs in again. */
+  get needsSignIn(): boolean {
+    return this.status === 401;
   }
 }
 

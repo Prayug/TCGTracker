@@ -353,6 +353,12 @@ export type WalkAwayCode =
   | 'stale-reference'
   | 'concentrated';
 
+/** "1 of 3 cards has no market price, so part of this pile ..." with the share stated honestly. */
+function unpricedMessage(unpriced: number, copies: number): string {
+  const share = unpriced >= copies ? 'all' : unpriced * 2 > copies ? 'most' : 'part';
+  return `${unpriced} of ${copies} card${copies === 1 ? '' : 's'} ${unpriced === 1 ? 'has' : 'have'} no market price, so ${share} of this pile rests on your own judgement.`;
+}
+
 export interface WalkAway {
   code: WalkAwayCode;
   /** `stop`: the price breaks a limit. `caution`: the price fits but the evidence is thin. */
@@ -437,7 +443,7 @@ export function mainReasonToWalkAway(input: WalkAwayInput): WalkAway | null {
       code: 'mostly-unpriced',
       severity: 'caution',
       gapCents: null,
-      message: `${analysis.unpricedCopies} of ${analysis.copies} cards have no market price, so most of this pile rests on your own judgement.`,
+      message: unpricedMessage(analysis.unpricedCopies, analysis.copies),
     };
   }
   const staleDriver = analysis.drivers.find(

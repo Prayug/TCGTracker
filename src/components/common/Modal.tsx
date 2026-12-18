@@ -6,6 +6,7 @@ import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useIsMobileViewport, usePrefersReducedMotion } from '../../hooks/useMotionPreferences';
 import { ModalCardScene } from '../three/ModalCardScene';
+import { returnFocusTarget } from './focusReturn';
 
 export type ModalVariant = 'inspect' | 'stage' | 'slab' | 'dive' | 'reveal' | 'confirm' | 'default';
 
@@ -127,16 +128,14 @@ export const Modal: React.FC<ModalProps> = ({
   }, [reducedMotion, variant, expressive, sheetOnMobile]);
 
   useEffect(() => {
-    if (isOpen) {
-      previousActiveElement.current = document.activeElement;
-      document.body.style.overflow = 'hidden';
-    }
-
+    if (!isOpen) return;
+    previousActiveElement.current = document.activeElement;
+    document.body.style.overflow = 'hidden';
+    // Only the open dialog hands focus back; a closed one has nothing to return.
     return () => {
       document.body.style.overflow = '';
-      if (previousActiveElement.current instanceof HTMLElement) {
-        previousActiveElement.current.focus();
-      }
+      const target = returnFocusTarget(previousActiveElement.current);
+      if (target) target.focus();
     };
   }, [isOpen]);
 
@@ -167,7 +166,14 @@ export const Modal: React.FC<ModalProps> = ({
   const modal = (
     <AnimatePresence>
       {isOpen && (
-        <FocusTrap focusTrapOptions={{ initialFocus: false, allowOutsideClick: true }}>
+        <FocusTrap
+          focusTrapOptions={{
+            initialFocus: false,
+            allowOutsideClick: true,
+            setReturnFocus: (opener: HTMLElement | SVGElement) =>
+              returnFocusTarget(opener) ?? false,
+          }}
+        >
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}

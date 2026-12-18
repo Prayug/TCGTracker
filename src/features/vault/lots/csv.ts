@@ -45,7 +45,8 @@ export function parseCsv(text: string): CsvParseResult {
       continue;
     }
     if (ch === '"') {
-      if (fieldStarted) return { ok: false, error: `Line ${line}: a quote inside an unquoted value.` };
+      if (fieldStarted)
+        return { ok: false, error: `Line ${line}: a quote inside an unquoted value.` };
       quoted = true;
       fieldStarted = true;
     } else if (ch === ',') {
@@ -169,10 +170,18 @@ function row(values: Partial<Record<PrivateColumn, string>>): string[] {
  */
 export function exportLotsCsv(lots: readonly VaultLot[]): string {
   const out: string[][] = [[...PRIVATE_COLUMNS]];
+  // Ordered by what the file itself carries, so a restored vault exports byte-identically.
   const ordered = lots
     .filter((l) => l.deletedAt === null)
     .slice()
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.lotId.localeCompare(b.lotId));
+    .sort(
+      (a, b) =>
+        a.game.localeCompare(b.game) ||
+        a.cardName.localeCompare(b.cardName) ||
+        a.cardId.localeCompare(b.cardId) ||
+        (a.acquiredAt ?? '').localeCompare(b.acquiredAt ?? '') ||
+        a.lotId.localeCompare(b.lotId)
+    );
   for (const lot of ordered) {
     const facts = lotCardFacts(lot);
     out.push(

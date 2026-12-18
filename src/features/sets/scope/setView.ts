@@ -80,6 +80,22 @@ export function buildOnePieceSlotViews(cards: OnePieceCard[]): SetSlotViews {
       variantKey: null,
     };
   });
+
+  // Parallels of one number the catalog names alike ("(Parallel)" three times)
+  // are told apart by their print code, so a list or export never shows the
+  // same line three times at three prices.
+  const sameTag = new Map<string, number>();
+  const tagKey = (v: SetSlotView) => `${v.slot.pocket}|${v.tag}`;
+  for (const v of views) if (v.tag) sameTag.set(tagKey(v), (sameTag.get(tagKey(v)) ?? 0) + 1);
+  for (const v of views) {
+    if (!v.tag || (sameTag.get(tagKey(v)) ?? 0) < 2) continue;
+    const card = cardById.get(v.slot.cardId)!;
+    const code = card.cardImageId || card.id;
+    const print = code.startsWith(card.number)
+      ? code.slice(card.number.length).replace(/^[_\-\s]+/, '')
+      : code;
+    if (print) v.tag = `${v.tag} ${print}`;
+  }
   return { views, basis: 'catalog' };
 }
 

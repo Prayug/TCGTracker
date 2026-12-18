@@ -4,6 +4,12 @@ import type { pricing } from '@tcgtracker/shared';
 import { cn } from '@/lib/utils';
 import { receiptFacts, receiptRestLine } from './receiptText';
 
+// The receipt text helpers live in ./receiptText; import them from there in new
+// code. These re-exports keep imports written against the earlier module working.
+// eslint-disable-next-line react-refresh/only-export-components
+export { receiptFacts, receiptRestLine } from './receiptText';
+export type { ReceiptFact } from './receiptText';
+
 type Receipt = pricing.QuoteReceipt;
 
 /** Two amounts and what `pricing.compareQuotes` or `compareFigures` found between them. */

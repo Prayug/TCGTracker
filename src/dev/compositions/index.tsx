@@ -2,13 +2,15 @@ import { Suspense, lazy, useMemo, type ComponentType } from 'react';
 import { useParams } from 'react-router-dom';
 
 /**
- * Dev-only harness for comparing page compositions side by side.
+ * Dev-only harness for page compositions.
  *
  *   /dev/compose/<variant>/home
  *   /dev/compose/<variant>/card/<cardId>
  *
  * Each variant lives in ./<variant>/Home.tsx and ./<variant>/Card.tsx with a
- * default export. This route is never registered in a production build.
+ * default export. Only direction C ("the contact sheet", ./c) remains: it is
+ * the reference design for Home and card research. The rejected directions A
+ * and B were removed. This route is never registered in a production build.
  */
 const modules = import.meta.glob<{ default: ComponentType<{ cardId?: string }> }>(
   './*/{Home,Card}.tsx'

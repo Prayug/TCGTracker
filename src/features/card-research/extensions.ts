@@ -60,7 +60,15 @@ export const RESERVED_ANCHORS: readonly string[] = [
   'details',
 ];
 
-export const RESEARCH_EXTENSIONS: ResearchExtension[] = [];
+export const RESEARCH_EXTENSIONS: ResearchExtension[] = [
+  {
+    id: 'market-replay',
+    title: 'Market replay',
+    anchor: 'replay',
+    placement: 'after-history',
+    load: () => import('../replay/ResearchReplaySection'),
+  },
+];
 
 const ANCHOR_RE = /^[a-z][a-z0-9-]*$/;
 

@@ -43,7 +43,8 @@ import type {
   VaultStatsResponse,
 } from '@tcgtracker/shared';
 import { allDbRows, getDbRow, runDb } from '../utils/dbAsync';
-import { getCardQuote } from '../pricing/quoteService';
+import { getCardQuote, settleQueries } from '../pricing/quoteService';
+import type { CardQuoteQuery, SettledQuery } from '../pricing/quoteService';
 import { getLatestCanonicalPriceByCardId } from './canonicalPriceService';
 
 /* ------------------------------------------------------------------------ */
@@ -481,18 +482,28 @@ export async function resolveVaultQuote(lot: VaultLot, now: Date): Promise<Vault
 
   if (exactCopy) {
     try {
-      const result = await getCardQuote(
-        {
-          game: lot.game,
-          cardId: lot.cardId,
-          finish: lot.variant,
-          purpose: 'market_mark',
-          condition,
-          grader: lot.grade?.company ?? null,
-          grade: lot.grade?.grade ?? null,
-        },
-        { now: () => now }
-      );
+      // A One Piece lot may carry an image id (OP05-119) instead of the
+      // catalog id; settle it to the one printing it names. An id shared by
+      // several printings cannot be priced as any one of them.
+      const query: CardQuoteQuery = {
+        game: lot.game,
+        cardId: lot.cardId,
+        finish: lot.variant,
+        purpose: 'market_mark',
+        condition,
+        grader: lot.grade?.company ?? null,
+        grade: lot.grade?.grade ?? null,
+      };
+      let settled: SettledQuery = { kind: 'query', query };
+      if (lot.game === 'onepiece') {
+        try {
+          [settled] = await settleQueries([query]);
+        } catch {
+          /* the id lookup failed: price the id as given */
+        }
+      }
+      if (settled.kind === 'ambiguous') return null;
+      const result = await getCardQuote(settled.query, { now: () => now });
       const amount = result?.quote.amount;
       const cents =
         amount && amount.currency === 'USD' ? dollarsToCents(pricing.moneyToNumber(amount)) : null;
@@ -694,6 +705,18 @@ export class PortfolioService {
       game: game ?? null,
       stats: await this.summarize(lots),
     };
+  }
+
+  /** Live lots of one game and the account version they were read at (portfolio history input). */
+  async readVaultLotsForHistory(
+    userId: number,
+    game: VaultGame
+  ): Promise<{ version: number; lots: VaultLot[] }> {
+    return this.locked(async () => {
+      const session = await this.openSession(userId);
+      const stored = await this.readLots(userId, { game, includeDeleted: false });
+      return { version: session.version, lots: stored.map((entry) => entry.lot) };
+    });
   }
 
   async getVaultRecovery(userId: number): Promise<VaultRecoveryResponse> {

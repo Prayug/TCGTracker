@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import {
   ADVICE_STANCE,
   ENTRY_STANCE,
+  FREEZE_SOURCE,
   UNCERTAINTY_LEVEL,
   WITHHELD_REASON,
   instantLabel,
@@ -63,7 +64,9 @@ function ProvenanceLine({ provenance, day }: { provenance: ViewProvenance; day: 
   return (
     <p className="text-meta text-ink-secondary">
       <span className="font-medium text-ink-primary">Recorded at the time.</span> Stored{' '}
-      {instantLabel(provenance.createdAt)} from {provenance.source} and never changed since.
+      {instantLabel(provenance.createdAt)} from{' '}
+      {FREEZE_SOURCE[provenance.source as journal.FreezeSource] ?? provenance.source} and never
+      changed since.
     </p>
   );
 }
@@ -157,8 +160,7 @@ export function AsOfPanel({
             </dl>
           ) : (
             <p className="text-[13px] text-ink-secondary">
-              No range.{' '}
-              {forecast.withheldReason ? WITHHELD_REASON[forecast.withheldReason] : null}
+              No range. {forecast.withheldReason ? WITHHELD_REASON[forecast.withheldReason] : null}
             </p>
           )}
           <p className="mt-2 text-meta text-ink-muted">
@@ -325,12 +327,12 @@ export function AsOfPanel({
       {view.gaps.length > 0 ? (
         <section className="mt-5" aria-label="What was never recorded">
           <h3 className="text-[15px] font-medium text-ink-primary">What was never recorded</h3>
-          <ul className="mt-2 space-y-2">
+          <ul className="mt-2 divide-y divide-dashed divide-rule-strong border-y border-dashed border-rule-strong">
             {view.gaps.map((gap) => (
               <li
                 key={gap.code}
                 data-gap={gap.code}
-                className="border border-dashed border-rule-strong px-3 py-2 text-[13px] text-ink-secondary"
+                className="py-2 text-[13px] text-ink-secondary"
               >
                 <span className="mr-1 font-medium text-ink-primary">Gap.</span>
                 {gap.message}

@@ -3,7 +3,7 @@
  * collector holds: its finish, its slab, its condition.
  */
 import type { VaultLot } from '@tcgtracker/shared';
-import { getCardQuote } from '../../pricing/quoteService';
+import { getCardQuote, settleQueries } from '../../pricing/quoteService';
 import { getLatestCanonicalPriceByCardId } from '../canonicalPriceService';
 import { resolveVaultQuote } from '../portfolioService';
 
@@ -12,10 +12,12 @@ jest.mock('../canonicalPriceService', () => ({
 }));
 jest.mock('../../pricing/quoteService', () => ({
   getCardQuote: jest.fn(),
+  settleQueries: jest.fn(),
 }));
 
 const canonical = getLatestCanonicalPriceByCardId as jest.Mock;
 const cardQuote = getCardQuote as jest.Mock;
+const settle = settleQueries as jest.Mock;
 const NOW = new Date('2026-12-18T09:00:00.000Z');
 
 function lot(overrides: Partial<VaultLot> = {}): VaultLot {
@@ -61,6 +63,42 @@ describe('resolveVaultQuote', () => {
   beforeEach(() => {
     canonical.mockReset().mockResolvedValue(null);
     cardQuote.mockReset().mockResolvedValue(null);
+    settle
+      .mockReset()
+      .mockImplementation(async (queries: unknown[]) =>
+        queries.map((query) => ({ kind: 'query', query }))
+      );
+  });
+
+  it('settles a One Piece image id to its printing before quoting it', async () => {
+    settle.mockImplementation(async (queries: Array<Record<string, unknown>>) =>
+      queries.map((query) => ({
+        kind: 'query',
+        query: { ...query, cardId: 'OP-05::OP05-119_p1::Monkey.D.Luffy (Parallel)' },
+        requestedId: query.cardId,
+      }))
+    );
+    cardQuote.mockResolvedValue(resolved(21999, 'tcgplayer', '2026-12-17'));
+    const luffy = lot({ game: 'onepiece', cardId: 'OP05-119_p1', cardName: 'Monkey.D.Luffy' });
+
+    await expect(resolveVaultQuote(luffy, NOW)).resolves.toEqual({
+      unitCents: 21999,
+      source: 'tcgplayer',
+      asOf: '2026-12-17',
+    });
+    expect(cardQuote.mock.calls[0][0]).toMatchObject({
+      game: 'onepiece',
+      cardId: 'OP-05::OP05-119_p1::Monkey.D.Luffy (Parallel)',
+    });
+  });
+
+  it('has no quote for an image id shared by several printings', async () => {
+    settle.mockResolvedValue([{ kind: 'ambiguous', requestedId: 'OP05-119', candidates: [] }]);
+    cardQuote.mockResolvedValue(resolved(5000, 'tcgplayer', '2026-12-17'));
+    const luffy = lot({ game: 'onepiece', cardId: 'OP05-119', cardName: 'Monkey.D.Luffy' });
+
+    await expect(resolveVaultQuote(luffy, NOW)).resolves.toBeNull();
+    expect(cardQuote).not.toHaveBeenCalled();
   });
 
   it('asks for the finish the lot holds, not the card default', async () => {

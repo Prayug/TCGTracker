@@ -1,7 +1,7 @@
 import React from 'react';
 import { BookPlus, Eye, LineChart, TrendingDown, TrendingUp } from 'lucide-react';
 import { PokemonCard as PokemonCardType } from '../../../types/pokemon';
-import { pokemonApi } from '../../../services/pokemonApi';
+import { getCardQuote } from '../../../utils/cardPrice';
 import {
   formatCurrency,
   formatPercent,
@@ -23,7 +23,8 @@ export const PokemonCard: React.FC<PokemonCardProps> = ({
   onAddToCollection,
   onViewPriceHistory,
 }) => {
-  const price = card.marketPrice ?? pokemonApi.extractCardPrice(card);
+  // Shared quote contract: the card's default finish, unknown stays unknown.
+  const price = getCardQuote(card).value;
   const deltaPct = getSevenDayDeltaPct(card);
   const imageUrl = card.images?.small || card.images?.large;
 
@@ -152,9 +153,9 @@ export const PokemonCard: React.FC<PokemonCardProps> = ({
             )}
             <span className="flex items-center gap-1.5">
               <span
-                className={`font-mono text-sm font-bold tabular-nums ${price > 0 ? 'text-ink-primary' : 'text-ink-muted'}`}
+                className={`font-mono text-sm font-bold tabular-nums ${price != null ? 'text-ink-primary' : 'text-ink-muted'}`}
               >
-                {price > 0 ? formatCurrency(price) : 'Unpriced'}
+                {price != null ? formatCurrency(price) : 'Unpriced'}
               </span>
               {deltaPct !== null && Math.abs(deltaPct) >= 0.05 && (
                 <span

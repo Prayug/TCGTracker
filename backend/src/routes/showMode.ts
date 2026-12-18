@@ -194,8 +194,10 @@ function handle(res: Response, error: unknown) {
       code: 'invalid_request' satisfies show.ShowApiErrorCode,
     });
   }
-  const message = error instanceof Error ? error.message : 'Unexpected error';
-  return fail(res, message, 500, { code: 'internal_error' satisfies show.ShowApiErrorCode });
+  const message = (error as { message?: unknown } | null)?.message;
+  return fail(res, typeof message === 'string' ? message : 'Unexpected error', 500, {
+    code: 'internal_error' satisfies show.ShowApiErrorCode,
+  });
 }
 
 export interface ShowModeRouterServices {

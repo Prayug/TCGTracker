@@ -1,7 +1,8 @@
 import { ArrowRight, Plus } from 'lucide-react';
 import type { AnyCard } from '../../utils/cardPrice';
 import { Delta, Price } from '../../components/exchange/Price';
-import { cardMove, knownPrice } from './catalogFilters';
+import { cardMove } from './catalogFilters';
+import { resultQuote } from './resultQuote';
 
 /** The facts beside a catalog quick preview: price, its basis, weekly move, and next steps. */
 export function QuickPreviewFacts({
@@ -13,7 +14,8 @@ export function QuickPreviewFacts({
   onDetails: () => void;
   onAdd: () => void;
 }) {
-  const price = knownPrice(card);
+  const quote = resultQuote(card);
+  const price = quote.price;
   const d7 = cardMove(card, '7d');
   const d30 = cardMove(card, '30d');
   return (
@@ -34,10 +36,15 @@ export function QuickPreviewFacts({
             30 days <Delta pct={d30} />
           </span>
         </p>
-        <p className="mt-2 text-[11.5px] text-ink-muted">
-          {price
-            ? 'TCGplayer market price for the listed finish.'
-            : 'The catalog has no market price for this print.'}
+        <p className="mt-2 text-[11.5px] text-ink-muted" data-receipt={quote.traceRef ?? undefined}>
+          {price == null
+            ? 'No market price is on file for this print.'
+            : quote.basis
+              ? `Market quote: ${quote.basis}.`
+              : 'Market quote for the default finish.'}
+          {quote.traceRef ? (
+            <span className="block font-mono text-ink-muted">Receipt {quote.traceRef}</span>
+          ) : null}
         </p>
       </div>
       <div className="mt-5 flex flex-wrap gap-3">

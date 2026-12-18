@@ -31,7 +31,9 @@ interface RawSetRow {
 }
 
 /** Language of a set from its catalog rows, or undefined when the catalog does not say. */
-export const setLanguageOf = (row: Pick<RawSetRow, 'total' | 'jaCount'>): SetLanguage | undefined => {
+export const setLanguageOf = (
+  row: Pick<RawSetRow, 'total' | 'jaCount'>
+): SetLanguage | undefined => {
   if (row.jaCount == null || !row.total) return undefined;
   if (row.jaCount === 0) return 'en';
   return row.jaCount >= row.total ? 'ja' : 'mixed';

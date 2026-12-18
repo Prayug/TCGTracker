@@ -3,7 +3,7 @@
  * traded, watched), each tied to the frozen record of what the app said. Every
  * query here is scoped by the account id it is given.
  */
-import { journal } from '@tcgtracker/shared';
+import { journal, pricing } from '@tcgtracker/shared';
 import { dbAll, dbGet, dbRun } from '../../db/promisified';
 import {
   freezeRecord,
@@ -102,6 +102,16 @@ export async function addEntry(
   if (typeof input.frozenRecordId === 'string' && input.frozenRecordId !== '') {
     record = await getFrozenRecord(input.frozenRecordId);
     if (!record) throw new JournalInputError('That frozen record does not exist.');
+    // A decision is judged against what the app said when it was made. Linking a
+    // record from an earlier day would let an entry be written once the outcome
+    // was already visible, so only a record frozen today can be named.
+    const nowIso = clock.now().toISOString();
+    const today = pricing.marketDayOfInstant(nowIso) ?? nowIso.slice(0, 10);
+    if (record.asOfDay < today) {
+      throw new JournalInputError(
+        'That frozen record is from an earlier day. Record the decision without it and the app freezes what it says today.'
+      );
+    }
   } else {
     const game = input.game ?? 'pokemon';
     if (game !== 'pokemon' && game !== 'onepiece') {
@@ -248,6 +258,8 @@ export interface JournalList {
   /** False: outcomes were not read and no entry carries a score. */
   scored: boolean;
   entries: Array<journal.JournalEntry | journal.ScoredJournalEntry>;
+  /** Every entry the account has. More than `entries.length`: only the newest were listed and sorted. */
+  total: number;
   failureTypes: journal.FailureType[];
   /** By frozen record id, for every listed entry whose record exists. */
   records: Record<string, JournalRecordSummary>;
@@ -270,13 +282,22 @@ export async function listEntries(
     [userId, MAX_LISTED_ENTRIES]
   );
   const entries = rows.map(fromRow);
+  const total =
+    rows.length < MAX_LISTED_ENTRIES
+      ? rows.length
+      : ((
+          await dbGet<{ total: number }>(
+            `SELECT COUNT(*) AS total FROM journal_entries WHERE user_id = ?`,
+            [userId]
+          )
+        )?.total ?? rows.length);
   const frozen = await getFrozenRecords(entries.map((entry) => entry.frozenRecordId));
   const records: Record<string, JournalRecordSummary> = {};
   frozen.forEach((record, id) => {
     records[id] = summarize(record);
   });
   if (!options.scores && sort === 'recent') {
-    return { sort, scored: false, entries, failureTypes: [], records };
+    return { sort, scored: false, entries, total, failureTypes: [], records };
   }
   const scored: journal.ScoredJournalEntry[] = [];
   for (const entry of entries) {
@@ -286,6 +307,7 @@ export async function listEntries(
     sort,
     scored: true,
     entries: journal.sortEntries(scored, sort),
+    total,
     failureTypes: journal.failureTypes(scored),
     records,
   };

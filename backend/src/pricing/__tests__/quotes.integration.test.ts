@@ -690,12 +690,11 @@ describe('/api/quotes', () => {
           r.kind === 'market_mark' && r.sourceKey === FOX_REVERSE
       ).reason
     ).toBe('quarantined_mapping');
-    // The raw rows are untouched.
-    const listed = await request(app)
-      .get('/api/quotes/quarantine')
-      .query({ status: 'quarantined' });
-    expect(listed.body.data).toHaveLength(1);
-    expect(listed.body.data[0]).toMatchObject({
+    // The raw rows are untouched. (Listing over HTTP is admin only; see
+    // quotesQuarantineAccess.test.ts.)
+    const listed = await listQuarantine('quarantined');
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({
       uniqueIdentifier: FOX_REVERSE,
       evidence: { sharedWith: FOX_HOLO },
     });

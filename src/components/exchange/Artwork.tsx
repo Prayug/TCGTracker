@@ -3,6 +3,12 @@ import { cardImageCandidates } from '../../utils/cardImage';
 import { cn } from '@/lib/utils';
 import { inkForHue, inkStyle, plateInk, sampleHue, seedHue, type PlateInk } from './artInk';
 
+// The ink helpers live in ./artInk; import them from there in new code. These
+// re-exports keep imports written against the earlier Artwork module working.
+// eslint-disable-next-line react-refresh/only-export-components
+export { contrastRatio, inkForHue, inkStyle, plateInk, sampleHue, seedHue } from './artInk';
+export type { PlateInk } from './artInk';
+
 export interface ArtworkSource {
   /** Catalog id. For Pokémon TCG ids it lets us find the exact card's art when a URL fails. */
   id?: string | null;

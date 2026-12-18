@@ -7,7 +7,8 @@ import { CardArt } from '../../components/exchange/CardArt';
 import { HolographicCard } from '../../components/collectible/HolographicCard';
 import { finishOf } from '../../components/collectible/finish';
 import { Delta, Price } from '../../components/exchange/Price';
-import { cardMove, knownPrice } from './catalogFilters';
+import { cardMove } from './catalogFilters';
+import { resultQuote, type ResultQuote } from './resultQuote';
 import { cn } from '@/lib/utils';
 
 type Game = 'pokemon' | 'onepiece';
@@ -34,6 +35,19 @@ function useWishlisted(card: AnyCard, game: Game) {
 const ACTION =
   'grid h-8 w-8 place-items-center rounded-md hover:bg-surface-hover [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11';
 
+/** The basis line under a result's price; the receipt reference rides along for the detail page to match. */
+function QuoteBasis({ quote, className }: { quote: ResultQuote; className?: string }) {
+  if (!quote.basis) return null;
+  return (
+    <span
+      className={cn('block truncate text-[11.5px] leading-tight text-ink-muted', className)}
+      title={quote.traceRef ? `${quote.basis}. Receipt ${quote.traceRef}` : quote.basis}
+    >
+      {quote.basis}
+    </span>
+  );
+}
+
 function subtitle(card: AnyCard): string {
   return [card.set?.name, card.number ? `No. ${card.number}` : null].filter(Boolean).join(' · ');
 }
@@ -53,7 +67,7 @@ export function CatalogTile({
   dense = false,
 }: { card: AnyCard; game: Game; layoutId: string; dense?: boolean } & CatalogItemActions) {
   const [wished, toggleWish] = useWishlisted(card, game);
-  const price = knownPrice(card);
+  const quote = resultQuote(card);
   const move = cardMove(card, '7d');
   return (
     <article className="group relative min-w-0" data-card-id={card.id}>
@@ -83,9 +97,12 @@ export function CatalogTile({
           </p>
         )}
         <div className="mt-1 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-baseline gap-2">
-            <Price value={price} size="sm" />
-            {move != null && !dense ? <Delta pct={move} /> : null}
+          <div className="min-w-0" data-receipt={quote.traceRef ?? undefined}>
+            <div className="flex min-w-0 items-baseline gap-2">
+              <Price value={quote.price} size="sm" />
+              {move != null && !dense ? <Delta pct={move} /> : null}
+            </div>
+            {dense ? null : <QuoteBasis quote={quote} />}
           </div>
           <div className="flex shrink-0 gap-0.5 transition-opacity duration-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
             <button
@@ -151,6 +168,7 @@ function TableRow({
   const [wished, toggleWish] = useWishlisted(card, game);
   const d7 = cardMove(card, '7d');
   const d30 = cardMove(card, '30d');
+  const quote = resultQuote(card);
   return (
     <tr className="group" data-card-id={card.id}>
       <td className="w-12 pr-0">
@@ -177,8 +195,9 @@ function TableRow({
       <td className="hidden max-w-[10rem] truncate text-ink-secondary xl:table-cell">
         {card.rarity || '—'}
       </td>
-      <td className="num">
-        <Price value={knownPrice(card)} size="sm" />
+      <td className="num" data-receipt={quote.traceRef ?? undefined}>
+        <Price value={quote.price} size="sm" />
+        <QuoteBasis quote={quote} className="max-w-[9rem] sm:max-w-none" />
       </td>
       <td className="num hidden sm:table-cell">
         <Delta pct={d7} />
@@ -221,8 +240,9 @@ export function CatalogTable({
     <div className="overflow-x-auto">
       <table className="ledger ledger-tight w-full">
         <caption className="sr-only">
-          Catalog results. Market is the TCGplayer Near Mint market estimate; changes compare it
-          with the same source 7 and 30 days earlier.
+          Catalog results. Market is the Near Mint market quote for the card&apos;s default finish,
+          with its finish and observation date under it; changes compare it with the same source 7
+          and 30 days earlier.
         </caption>
         <thead>
           <tr>

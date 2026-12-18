@@ -16,7 +16,7 @@
 import { dbAll } from '../../db/promisified';
 import { logger } from '../../utils/logger';
 import { findLastLiveTcgcsvDate, listTcgcsvDays } from '../tcgcsvPokemon';
-import { cleanDailySeries } from './cleanSeries';
+import { CleanPoint, cleanDailySeries } from './cleanSeries';
 import {
   BacktestSummary,
   BaseRate,
@@ -216,9 +216,11 @@ export interface SlabSeriesInput {
 
 /**
  * Weekly slab series from daily prints. Each value is the last cleaned print
- * on or before the week, with the date of that print alongside it. A series
- * that flip-flops between levels stays in the panel for the weeks before the
- * flip was confirmed and is marked ineligible from then on.
+ * on or before the week, with the date of the newest accepted print behind
+ * that value alongside it (older than the row while a spike is held back), so
+ * an old price is never passed off as fresh. A series that flip-flops between
+ * levels stays in the panel for the weeks before the flip was confirmed and
+ * is marked ineligible from then on.
  */
 export function buildSlabSeries(
   inputs: SlabSeriesInput[],
@@ -232,11 +234,11 @@ export function buildSlabSeries(
     const prices: (number | null)[] = [];
     const observedOn: (string | null)[] = [];
     let j = 0;
-    let last: { date: string; price: number } | null = null;
+    let last: CleanPoint | null = null;
     for (const d of dates) {
       while (j < cleaned.points.length && cleaned.points[j].date <= d) last = cleaned.points[j++];
       prices.push(last ? last.price : null);
-      observedOn.push(last ? last.date : null);
+      observedOn.push(last ? last.observedOn : null);
     }
     series.push({ id: cardId, prices, observedOn, ineligibleFrom: cleaned.lowConfidenceFrom });
   }

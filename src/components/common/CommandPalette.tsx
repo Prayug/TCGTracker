@@ -26,6 +26,8 @@ import { useAuth } from '../../hooks/useAuth';
 import { env } from '../../config/env';
 import { browseSearchPath } from '../../utils/routes';
 import { packNavCommands } from '../../features/packs/packNav';
+import { getCardQuote } from '../../utils/cardPrice';
+import { money } from '../exchange/rangeMath';
 
 const OPEN_EVENT = 'tcg:open-command-palette';
 
@@ -366,12 +368,13 @@ export const CommandPalette: React.FC = () => {
     };
 
     const cardItems: PaletteItem[] = cardResults.map((card) => {
-      const price = card.marketPrice ?? pokemonApi.extractCardPrice(card);
+      // Same reading as every other list: unknown stays unknown, never $0.
+      const { cents } = getCardQuote(card);
       return {
         id: `card-${card.id}`,
         label: card.name,
         sublabel: `${card.set.name}${card.rarity ? ` · ${card.rarity}` : ''}${
-          price > 0 ? ` · $${price.toFixed(2)}` : ''
+          cents != null ? ` · ${money(cents)}` : ''
         }`,
         icon: card.images?.small ? (
           <img src={card.images.small} alt="" className="h-8 w-6 rounded-sm object-cover" />

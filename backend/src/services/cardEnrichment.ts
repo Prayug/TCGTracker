@@ -16,7 +16,13 @@ interface EnrichedCard {
         grade7: number | null;
         total: number | null;
       };
-      prices: { grade10: number | null; grade9: number | null; grade8: number | null; raw: number };
+      /** `raw` is the record's displayed price (its policy mark); null when unknown, never 0. */
+      prices: {
+        grade10: number | null;
+        grade9: number | null;
+        grade8: number | null;
+        raw: number | null;
+      };
       popReport: { lowPop: boolean; grade10Percentage: number; totalSubmissions: number };
       returnRate: number;
       fetchedAt: string | null;
@@ -274,8 +280,9 @@ export function collapsePreferredDailyQuotes(rows: DailyQuoteRow[]): PriceHistor
 }
 
 /**
- * Latest display price per card. Each variant keeps its preferred source,
- * then the strongest of those variant quotes is the browse price.
+ * Highest latest quote per card across its variants, each variant on its
+ * preferred source. Not a display price: lists show the `/api/quotes` mark of
+ * the default finish (see `loadRecordMarks` in cardDatabase.ts).
  */
 export function pickPreferredSnapshotPrices(
   rows: Array<DailyQuoteRow & { cardId: string; uniqueIdentifier: string }>
@@ -370,63 +377,6 @@ async function fetchCardMappings(cardIds: string[]): Promise<Map<string, string>
     }
     for (const [cardId, entry] of best) {
       map.set(cardId, entry.uniqueIdentifier);
-    }
-  }
-
-  return map;
-}
-
-/**
- * Latest repaired snapshot price per cardId (across all variant mappings).
- */
-async function fetchLatestSnapshots(cardIds: string[]): Promise<Map<string, number>> {
-  const db = getDb();
-  const map = new Map<string, number>();
-  if (cardIds.length === 0) return map;
-
-  const BATCH_SIZE = 50;
-  for (let i = 0; i < cardIds.length; i += BATCH_SIZE) {
-    const batch = cardIds.slice(i, i + BATCH_SIZE);
-    const placeholders = batch.map(() => '?').join(',');
-
-    const rows: Array<{
-      cardId: string;
-      uniqueIdentifier: string;
-      source: string;
-      marketPrice: number | null;
-      lowPrice: number | null;
-      highPrice: number | null;
-      date: string;
-    }> = await new Promise((resolve, reject) => {
-      db.all(
-        `SELECT cm.cardId, cm.uniqueIdentifier, ph.source, ph.marketPrice, ph.lowPrice, ph.highPrice, ph.date
-         FROM price_history ph
-         JOIN card_mappings cm ON cm.uniqueIdentifier = ph.uniqueIdentifier
-         WHERE cm.cardId IN (${placeholders})
-           AND ph.source IN ('tcgcsv', 'tcgdex', 'catalog_fallback')
-           AND ph.marketPrice IS NOT NULL
-           AND ph.marketPrice > 0
-           AND (cm.cardId, ph.date) IN (
-             SELECT cm2.cardId, MAX(ph2.date)
-             FROM price_history ph2
-             JOIN card_mappings cm2 ON cm2.uniqueIdentifier = ph2.uniqueIdentifier
-             WHERE cm2.cardId IN (${placeholders})
-               AND ph2.source IN ('tcgcsv', 'tcgdex', 'catalog_fallback')
-               AND ph2.marketPrice IS NOT NULL
-               AND ph2.marketPrice > 0
-             GROUP BY cm2.cardId
-           )`,
-        [...batch, ...batch],
-        (err, rows: any[]) => {
-          if (err) return reject(err);
-          resolve(rows || []);
-        }
-      );
-    });
-
-    for (const [cardId, price] of pickPreferredSnapshotPrices(rows)) {
-      const existing = map.get(cardId) || 0;
-      if (price > existing) map.set(cardId, price);
     }
   }
 
@@ -546,7 +496,6 @@ export async function enrichCardsWithInvestmentData<T extends { id?: string; car
     // 3. Fetch price histories for cards that have mappings
     const uniqueIdentifiers = [...new Set(mappings.values())];
     const priceHistories = await fetchPriceHistories(uniqueIdentifiers);
-    const latestSnapshots = await fetchLatestSnapshots(cardIds);
 
     // The price a list shows is the default-finish market mark, exactly as
     // /api/quotes resolves it. Catalog records already carry it; every other
@@ -584,12 +533,14 @@ export async function enrichCardsWithInvestmentData<T extends { id?: string; car
       const prediction = predictions.get(cardId);
       const uniqueId = mappings.get(cardId);
       const priceHistory = uniqueId ? priceHistories.get(uniqueId) || [] : [];
-      const latestSnapshot =
-        latestSnapshots.get(cardId) ||
-        (priceHistory.length > 0 ? priceHistory[priceHistory.length - 1].price : 0);
+      const displayed = withDisplayPrice(card, cardId);
 
       // If no prediction and no price history, skip enrichment
-      if (!prediction && priceHistory.length === 0) return withDisplayPrice(card, cardId);
+      if (!prediction && priceHistory.length === 0) return displayed;
+      // The raw figure beside the slab prices is the record's own price: the
+      // policy mark when it carries one, and unknown (null) rather than 0.
+      const shown = (displayed as { marketPrice?: unknown }).marketPrice;
+      const rawPrice = typeof shown === 'number' && shown > 0 ? shown : null;
 
       // Build marketAnalysis from prediction + price data
       const prices = priceHistory.map((p) => p.price).filter((p) => p > 0);
@@ -637,7 +588,7 @@ export async function enrichCardsWithInvestmentData<T extends { id?: string; car
             grade10: graded?.grade10 ?? null,
             grade9: graded?.grade9 ?? null,
             grade8: graded?.grade8 ?? null,
-            raw: prediction?.current_price || latestSnapshot || 0,
+            raw: rawPrice,
           },
           popReport: {
             lowPop,
@@ -665,7 +616,7 @@ export async function enrichCardsWithInvestmentData<T extends { id?: string; car
         recommendation: mapSuggestedAction(prediction?.suggested_action || 'WATCH'),
       };
 
-      return { ...withDisplayPrice(card, cardId), investmentData };
+      return { ...displayed, investmentData };
     });
   } catch (error) {
     logger.error('Error enriching cards with investment data:', error);

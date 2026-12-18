@@ -46,7 +46,7 @@ export type OutboxSender = (op: OutboxOp) => Promise<unknown>;
 export interface FlushResult {
   sent: Array<{ entry: OutboxEntry; result: unknown }>;
   failed: OutboxFailure[];
-  /** Set when a lost connection or busy server stopped the queue. */
+  /** Set when a lost connection, a busy server or an ended sign-in stopped the queue. */
   blocked: ShowApiError | null;
 }
 
@@ -182,7 +182,9 @@ export class ShowOutbox {
         this.save();
         out.sent.push({ entry, result });
       } catch (error) {
-        if (error instanceof ShowApiError && error.retryable) {
+        // A signed-out session is not a refusal: a purchase set aside here would
+        // never be recorded, so it waits for the collector to sign in again.
+        if (error instanceof ShowApiError && (error.retryable || error.needsSignIn)) {
           entry.lastError = error.message;
           this.save();
           out.blocked = error;

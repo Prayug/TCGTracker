@@ -21,8 +21,13 @@ import { GradeWorthinessList } from '../../market/components/GradeWorthinessList
 import { HoldingsTable } from './HoldingsTable';
 import { HoldingSheet } from './HoldingSheet';
 import { VaultActivity, VaultSets } from './VaultModes';
-import { CollectionShowcase } from './CollectionShowcase';
+import { VaultShelf } from '../shelf/VaultShelf';
+import { FirstUse } from '../shelf/FirstUse';
+import { PortfolioHistoryPanel } from '../history/PortfolioHistoryPanel';
 import { PortfolioVisualization } from './PortfolioVisualization';
+import { LotLedger } from '../lots/LotLedger';
+import { VaultSyncPanel } from '../sync/VaultSyncPanel';
+import { VaultLocalError, vaultClient } from '../sync';
 import { motion } from 'motion/react';
 import {
   CONDITION_LABEL,
@@ -35,9 +40,10 @@ import {
 } from '../ledger';
 import { cn } from '@/lib/utils';
 
-type Mode = 'showcase' | 'portfolio' | 'holdings' | 'sets' | 'activity';
+type Mode = 'showcase' | 'ledger' | 'portfolio' | 'holdings' | 'sets' | 'activity';
 const MODES: { id: Mode; label: string }[] = [
   { id: 'showcase', label: 'Showcase' },
+  { id: 'ledger', label: 'Ledger' },
   { id: 'portfolio', label: 'Portfolio' },
   { id: 'holdings', label: 'Holdings' },
   { id: 'sets', label: 'By set' },
@@ -182,8 +188,13 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
           vaultService.importVault(String(reader.result), game);
           refresh();
           showToast('Collection imported', 'success');
-        } catch {
-          showToast('That file is not a TCGTracker collection export', 'error');
+        } catch (err) {
+          showToast(
+            err instanceof VaultLocalError
+              ? `${err.message} Nothing was imported.`
+              : 'That file is not a TCGTracker collection export',
+            'error'
+          );
         }
       };
       reader.readAsText(file);
@@ -192,13 +203,24 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
   };
 
   const bulkDelete = () => {
-    selected.forEach((id) => vaultService.removeFromVault(id, game));
-    showToast(`Removed ${selected.size} holding${selected.size === 1 ? '' : 's'}`, 'info');
-    setSelected(new Set());
     setConfirmBulk(false);
+    try {
+      // One transaction: every selected holding goes, or none does.
+      vaultClient.applyTransaction({
+        ops: [...selected].map((lotId) => ({ type: 'lot.delete' as const, lotId, game })),
+        kind: 'delete',
+        label: `Removed ${selected.size} holdings`,
+      });
+      showToast(`Removed ${selected.size} holding${selected.size === 1 ? '' : 's'}`, 'info');
+      setSelected(new Set());
+    } catch (err) {
+      showToast(err instanceof VaultLocalError ? err.message : 'Nothing was removed.', 'error');
+    }
   };
 
   const gameLabel = game === 'onepiece' ? 'One Piece' : 'Pokémon';
+  // Read on every render: useVault re-renders this page on each vault change.
+  const syncAttention = vaultClient.getStatus().phase === 'attention';
 
   if (cards.length === 0) {
     return (
@@ -244,6 +266,9 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
             ))}
           </ol>
         </div>
+        <FirstUse game={game} />
+        {mode === 'ledger' ? <LotLedger game={game} /> : null}
+        <VaultSyncPanel />
       </div>
     );
   }
@@ -307,8 +332,11 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
         }
       />
 
+      {/* A merge waiting or a conflict needs the collector before anything else. */}
+      {syncAttention ? <VaultSyncPanel /> : null}
+
       {/* Outside the ledger, the headline figures stay on one quiet line. */}
-      {mode !== 'holdings' ? (
+      {mode !== 'holdings' && mode !== 'ledger' && mode !== 'showcase' ? (
         <p
           aria-label="Collection summary"
           className="-mt-4 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-[13px] text-ink-secondary"
@@ -448,7 +476,9 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
         ))}
       </div>
 
-      {mode === 'holdings' || mode === 'showcase' ? (
+      {mode === 'showcase' ? <VaultShelf game={game} /> : null}
+
+      {mode === 'holdings' ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[12rem] flex-1">
@@ -571,7 +601,7 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
                 ? 'Every holding has a recorded cost.'
                 : 'Try a different search or clear the filters.'}
             </Unavailable>
-          ) : mode === 'holdings' ? (
+          ) : (
             <HoldingsTable
               rows={rows}
               game={game}
@@ -597,8 +627,6 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
               }
               onOpen={(vc: VaultCard) => setOpenId(vc.id)}
             />
-          ) : (
-            <CollectionShowcase rows={rows} onEdit={(vc) => setOpenId(vc.id)} />
           )}
 
           {mode === 'holdings' && game === 'pokemon' && !filtersActive ? (
@@ -621,6 +649,7 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
       ) : null}
       {mode === 'portfolio' ? (
         <>
+          <PortfolioHistoryPanel game={game} signedIn={isAuthenticated} />
           <PortfolioVisualization
             cards={cards}
             game={game}
@@ -631,6 +660,8 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
         </>
       ) : null}
       {mode === 'activity' ? <VaultActivity items={activity} /> : null}
+      {mode === 'ledger' ? <LotLedger game={game} /> : null}
+      {syncAttention ? null : <VaultSyncPanel className="pt-6" />}
 
       <HoldingSheet
         holding={openHolding}
@@ -657,10 +688,17 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
       <ConfirmDialog
         isOpen={confirmClear}
         onConfirm={() => {
-          vaultService.clearVault(game);
           setConfirmClear(false);
-          setSelected(new Set());
-          showToast('Collection cleared', 'info');
+          try {
+            vaultService.clearVault(game);
+            setSelected(new Set());
+            showToast('Collection cleared', 'info');
+          } catch (err) {
+            showToast(
+              err instanceof VaultLocalError ? err.message : 'Nothing was cleared.',
+              'error'
+            );
+          }
         }}
         onCancel={() => setConfirmClear(false)}
         title="Clear the whole collection?"

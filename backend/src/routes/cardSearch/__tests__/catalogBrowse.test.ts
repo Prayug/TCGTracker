@@ -25,6 +25,13 @@ jest.mock('../../../services/providers/tcgdexJaCatalogProvider', () => ({
     searchCardsByName: (...args: unknown[]) => searchCardsByName(...args),
   },
 }));
+// This suite checks ordering, bands and paging over the browser's own cached
+// figures, so the /api/quotes mark loader is stubbed: by default it knows none
+// of these cards. catalogBrowseQuote.test.ts runs the real resolver.
+jest.mock('../../../services/cardDatabase', () => ({
+  ...jest.requireActual('../../../services/cardDatabase'),
+  loadRecordMarks: jest.fn(),
+}));
 
 import catalogRoutes, {
   type BrowseEntry,
@@ -39,7 +46,30 @@ import catalogRoutes, {
   parseBrowseRequest,
   rarityTier,
 } from '../catalogRoutes';
-import { getCatalogCardsForQuery } from '../../../services/cardDatabase';
+import {
+  type RecordMark,
+  getCatalogCardsForQuery,
+  loadRecordMarks,
+} from '../../../services/cardDatabase';
+import { notifyMarketDataChanged } from '../../../services/moverSummaryService';
+
+const recordMarks = loadRecordMarks as jest.MockedFunction<typeof loadRecordMarks>;
+
+beforeEach(() => {
+  recordMarks.mockReset();
+  recordMarks.mockResolvedValue(new Map());
+});
+
+const mark = (over: Partial<RecordMark>): RecordMark => ({
+  price: null,
+  variantKey: 'normal',
+  kind: 'market_mark',
+  feed: 'tcgdex',
+  freshness: 'fresh',
+  observedDay: LATEST,
+  traceRef: 'qt-test',
+  ...over,
+});
 
 const run = (sql: string, params: unknown[] = []) =>
   new Promise<void>((resolve, reject) => {
@@ -430,8 +460,87 @@ describe('prices and movement', () => {
     // price. The reverse holofoil is dearer (8) and does not decide.
     expect(twin.marketPrice).toBe(3);
     expect((twin as { preferredVariant?: string }).preferredVariant).toBe('normal');
+    // With no mark the page claims no /api/quotes reference.
+    expect((twin as { marketQuote?: unknown }).marketQuote).toBeUndefined();
     const band = await browser().browse(req({ query: 'glimmerpaw', filters: { price: '10-50' } }));
     expect(ids(band)).toEqual(['li-1']);
+  });
+
+  it('shows the /api/quotes mark and its trace reference when the price store answers', async () => {
+    recordMarks.mockResolvedValueOnce(
+      new Map([
+        ['va-1', mark({ price: 3.33, variantKey: 'normal', traceRef: 'qt-va-1' })],
+        // The resolver found no usable mark for this one.
+        ['li-1', mark({ price: null, variantKey: 'holofoil', traceRef: 'qt-li-1' })],
+      ])
+    );
+    const result = await browser().browse(req({ query: 'glimmerpaw', sort: 'name-asc' }));
+    const [listing, twin] = result.data as {
+      id: string;
+      marketPrice?: number;
+      preferredVariant?: string;
+      marketQuote?: RecordMark;
+    }[];
+    // Only the page's cards are asked for, at the browser's own clock.
+    expect(recordMarks).toHaveBeenCalledTimes(1);
+    expect(recordMarks.mock.calls[0][0]).toEqual(['li-1', 'va-1']);
+    expect(recordMarks.mock.calls[0][1]?.now().getTime()).toBe(NOW);
+    // The mark, not the cached 3.00, with the reference the detail page shows.
+    expect(twin).toMatchObject({
+      id: 'va-1',
+      marketPrice: 3.33,
+      preferredVariant: 'normal',
+      marketQuote: { traceRef: 'qt-va-1', price: 3.33 },
+    });
+    // Unknown stays unknown: not the listing's 42.50, and never 0.
+    expect(listing.id).toBe('li-1');
+    expect(listing.marketPrice).toBeUndefined();
+    expect(listing.marketQuote).toMatchObject({ price: null, traceRef: 'qt-li-1' });
+  });
+
+  it('reuses a resolved page mark until an import reports changed prices', async () => {
+    recordMarks.mockResolvedValue(
+      new Map([['va-1', mark({ price: 3.33, variantKey: 'normal', traceRef: 'qt-va-1' })]])
+    );
+    const b = browser();
+    await b.browse(req({ query: 'glimmerpaw', sort: 'name-asc' }));
+    const again = await b.browse(req({ query: 'glimmerpaw', sort: 'name-asc' }));
+    expect(recordMarks).toHaveBeenCalledTimes(1);
+    expect((again.data as { marketQuote?: RecordMark }[])[1].marketQuote?.traceRef).toBe('qt-va-1');
+
+    notifyMarketDataChanged();
+    recordMarks.mockResolvedValue(
+      new Map([['va-1', mark({ price: 3.5, variantKey: 'normal', traceRef: 'qt-va-1b' })]])
+    );
+    const fresh = await b.browse(req({ query: 'glimmerpaw', sort: 'name-asc' }));
+    expect(recordMarks).toHaveBeenCalledTimes(2);
+    expect((fresh.data as { marketPrice?: number }[])[1].marketPrice).toBe(3.5);
+  });
+
+  it('orders a card with no price history by the default-finish figure it shows', async () => {
+    // The listing's reverse holo is dearer, but the record shows its normal finish.
+    await insertCard({
+      id: 'li-2',
+      name: 'Glimmerpaw Listing',
+      listing: { normal: { market: 2 }, reverseHolofoil: { market: 60 } },
+    });
+    try {
+      const band = await browser().browse(
+        req({ query: 'glimmerpaw listing', filters: { price: 'under-10' } })
+      );
+      expect(ids(band)).toEqual(['li-2']);
+      expect((band.data[0] as { marketPrice?: number }).marketPrice).toBe(2);
+    } finally {
+      await run(`DELETE FROM catalog_cards WHERE cardId = 'li-2'`);
+    }
+  });
+
+  it('falls back to the default-finish figure when the price store cannot be read', async () => {
+    recordMarks.mockRejectedValueOnce(new Error('SQLITE_BUSY'));
+    const result = await browser().browse(req({ query: 'glimmerpaw', sort: 'name-asc' }));
+    const twin = (result.data as { id: string; marketPrice?: number; marketQuote?: unknown }[])[1];
+    expect(twin).toMatchObject({ id: 'va-1', marketPrice: 3 });
+    expect(twin.marketQuote).toBeUndefined();
   });
 
   it('prices only the page when the order does not depend on price', async () => {
@@ -514,12 +623,24 @@ describe('prices and movement', () => {
 describe('search universe', () => {
   it('matches the same cards as the legacy search for the queries it could answer', async () => {
     const b = browser();
-    for (const query of ['voltkit', 'emberfox', 'fixture two', 'voltkit 128', 'fx2-900']) {
+    for (const query of ['voltkit', 'emberfox', 'fixture two', 'fx2-900']) {
       const legacy = (await getCatalogCardsForQuery(query, undefined, 1000, 'en')).map(
         (row) => row.cardId as string
       );
       const browsed = ids(await b.browse(req({ query, sort: 'name-asc', limit: 600 })));
       expect([...browsed].sort()).toEqual([...new Set(legacy)].sort());
+    }
+  });
+
+  it('reads a trailing number as the printed number: that print leads, namesakes follow', async () => {
+    // The legacy search answered "voltkit 128" with the one card whose name holds both
+    // words. The catalog search reads 128 as the card number, so that print leads every
+    // sort and the other Voltkits stay listed below it for a mistyped number.
+    const b = browser();
+    for (const sort of ['price-high', 'name-desc'] as const) {
+      const result = await b.browse(req({ query: 'voltkit 128', sort, limit: 600 }));
+      expect(ids(result)[0]).toBe('fx1-128');
+      expect(result.universe).toBe(130);
     }
   });
 

@@ -10,6 +10,7 @@ import {
   decimate,
   frameNo,
   logScale,
+  revealScroll,
   seriesStats,
   toRoman,
   type Obs,
@@ -90,6 +91,20 @@ describe('family scale', () => {
     expect(frameNo(11)).toBe('12');
     expect([1, 4, 9, 14, 40, 1994].map(toRoman)).toEqual(['I', 'IV', 'IX', 'XIV', 'XL', 'MCMXCIV']);
     expect(toRoman(0)).toBe('0');
+  });
+
+  it('scrolls a strip only as far as it takes to show a frame', () => {
+    const view = { scrollLeft: 0, width: 358 };
+    // Already in view (the first spine and frame at rest): nothing moves.
+    expect(revealScroll(view, { start: 0, end: 104 })).toBeNull();
+    // Off the right edge: just far enough that its right edge shows.
+    expect(revealScroll(view, { start: 592, end: 664 }, 342)).toBe(306);
+    // Off the left edge: back to its start (with its spine when it opens a run).
+    expect(revealScroll({ scrollLeft: 306, width: 358 }, { start: 0, end: 104 })).toBe(0);
+    // Wider than the view: the start wins. Clamped to the scroll range.
+    expect(revealScroll(view, { start: 400, end: 900 })).toBe(400);
+    expect(revealScroll(view, { start: 600, end: 700 }, 320)).toBe(320);
+    expect(revealScroll({ scrollLeft: 40, width: 358 }, { start: -12, end: 60 })).toBe(0);
   });
 });
 
@@ -275,9 +290,9 @@ describe.each(['light', 'dark'] as const)('%s theme tokens', (theme) => {
       }
     }
     // Text on a selected row and on the primary button.
-    expect(
-      contrastRatio(hex(t['ink-primary']), hex(t['surface-selected']))
-    ).toBeGreaterThanOrEqual(7);
+    expect(contrastRatio(hex(t['ink-primary']), hex(t['surface-selected']))).toBeGreaterThanOrEqual(
+      7
+    );
     expect(contrastRatio(hex(t['accent-foreground']), hex(t.accent))).toBeGreaterThanOrEqual(4.5);
   });
 

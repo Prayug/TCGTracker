@@ -26,6 +26,8 @@ export interface JournalList {
   /** False: outcomes were not read and no entry carries a score. */
   scored: boolean;
   entries: Array<journal.JournalEntry | journal.ScoredJournalEntry>;
+  /** Every entry the account has; more than `entries.length` when only the newest were listed. */
+  total: number;
   failureTypes: journal.FailureType[];
   records: Record<string, JournalRecordSummary>;
 }
@@ -71,7 +73,11 @@ export async function listJournal(
     params: { sort: options.sort, scores: options.scores ? 1 : undefined },
     signal,
   });
-  return { ...res.data, records: res.data.records ?? {} };
+  return {
+    ...res.data,
+    total: res.data.total ?? res.data.entries.length,
+    records: res.data.records ?? {},
+  };
 }
 
 export async function deleteJournalEntry(id: number): Promise<void> {

@@ -2,12 +2,16 @@
 
 Small working log for the long autonomous build. Refreshed at each checkpoint and re-read after every context compaction. The brief is `docs/moonshot/brief.txt`: it is the spec.
 
-## Where things stand (Fri Dec 18 2026, 05:00 PT)
+## Where things stand (Fri Dec 18 2026, 08:40 PT / 16:40 UTC)
 
-- The build started on the owner's Mac at 02:07 PT and moved to a cloud session at about 05:00 PT at the owner's request. Eighteen parallel engineers plus their compilers, test runners and servers overloaded the Mac, which also runs the live backend. They were stopped mid-task at 04:10 PT; nine successors restarted at a slower pace were stopped at 04:37 PT for the move.
-- Everything after checkpoint 1 is work in progress, committed so the cloud session can continue it. Both type-checks pass at the hand-over commit. The full test suites, lint, format check and builds have not been run since the baseline, and no area has been through independent review.
+- The build moved from the owner's Mac to a cloud session at 05:00 PT (13:00 UTC). The cloud session works on the branch `moonshot/collectors-annual-3hc5kv` (covered by the `moonshot/*` Vercel rule below). The cloud machine was suspended from 13:02 to 15:00 UTC; no work was lost.
+- Wave 1 foundations finished and independently reviewed: vault (solid after fixes), cost (solid after fixes), price (gaps remain: list surfaces vs detail headline), movers (gaps remain: notifyMarketDataChanged had no caller). Finished by their builders, independent review cut short: sets, browse, labels, deals, e2e harness and seed, scanner/grading client.
+- Design: direction C, "the contact sheet", chosen by the build owner from screenshots of three compositions, with grafts from A and B. The kit is in `src/components/exchange`, shown at `/dev/specimen`; `docs/design/collectors-exchange.md` describes it.
+- At 15:55 UTC the model the session used reached its usage limit and every running engineer stopped mid-task. The session continued on another model from 16:05 UTC. Partial work was checked (both type-checks, targeted tests, Python suites) and handed to finishers.
+- Running at 16:40 UTC, each closed by an independent reviewer: card research, Home, vault UI (two stages), sets UI, Card Show Mode UI, Market Replay and Decision Journal UI, alerts, shell and settings, a kit finisher and a backend price-reconciliation closer.
+- Checkpoints pushed (work in progress, formatting hook skipped while files were being edited): `aed96270` (15:42 UTC) and `7e58498f` (16:30 UTC). Neither started a deployment or a CI run.
 - The live site: the Mac backend was down from 03:09 to 04:41 PT and was restarted at the owner's request. Nothing in this branch is deployed, and nothing here may be deployed without the owner.
-- The owner's window ends 13:00 PT. Reserve roughly the last 15% of the work for integration, visual review, verification and fixes.
+- The owner's window ends 13:00 PT (21:00 UTC). From about 20:00 UTC: integration, full verification, visual review and the handoff.
 
 ## Rules that still bind (from the brief, lines 15-24 and 221-233)
 
@@ -73,10 +77,12 @@ Known loose ends:
 
 ## Next executable task
 
-1. Install dependencies (`npm ci` at the root and in `backend`; see the README for the Python services) and run the checks under "How to verify" once to learn the real state of the tree. Record what fails here.
-2. Relaunch the wave 1 areas from their handover notes, each closed by an independent reviewer, at a pace the cloud machine can hold (a few engineers at a time; targeted tests while iterating; one full-suite run by the integration owner per checkpoint).
-3. Commit each area as it passes review. Then wave 2 in this order: Home, card research, search and discover, sets, vault, market overview, shell and settings; then Card Show Mode; then Market Replay and the Decision Journal. Wave 3 only if time remains.
-4. Final verification, visual review, evidence and the owner handoff described in the brief's last section. Say plainly what was cut and what was not verified on real data.
+If this session is interrupted, the next person or session should:
+
+1. `git status` and `git log --oneline -5` on `moonshot/collectors-annual-3hc5kv`; work after the last checkpoint is uncommitted in the cloud tree.
+2. Run the full verification once (below, or `scripts/verify.sh`) and record what fails here.
+3. Highest-value unfinished test: the add-to-vault finish story, `npx playwright test e2e/stories/vault-finish.spec.ts --trace off` (it is marked `test.fail()` until the card research and vault engineers land the fix: on `/card/base1-4` with Unlimited Holofoil selected, the vault must record that finish and its price, not 1st Edition).
+4. Then the end-to-end suite, `npm run e2e -- --trace off`, and the route gallery against the seed (`node scripts/gallery.mjs --base <url> --out <dir> --sizes phone,desktop --themes light,dark`).
 
 ## How to verify
 

@@ -8,7 +8,7 @@ import {
   runBacktest,
 } from '../strategyBacktest/engine';
 import { buildSlabSeries, dropFrozenWeeks, pickWeeklyDates } from '../strategyBacktest/service';
-import { fairEntry, momentum, noSpikes } from '../strategyBacktest/strategies';
+import { ALL_STRATEGIES, fairEntry, momentum, noSpikes } from '../strategyBacktest/strategies';
 
 const raw = COST_MODELS.raw;
 
@@ -20,12 +20,16 @@ const weeks = (n: number) =>
 
 describe('costs', () => {
   it('a flat round trip loses fees and shipping', () => {
-    expect(netReturn(50, 50, raw)).toBeCloseTo((50 * 0.8675 - 1.3) / 51 - 1, 6);
+    // $50 less a 13.25% fee billed to the cent ($6.63), $0.30 and $1 postage,
+    // over $50 plus $1 shipping in.
+    expect(netReturn(50, 50, raw)).toBe((5000 - 663 - 30 - 100) / 5100 - 1);
   });
 
   it('break-even price nets back exactly what was paid', () => {
     const be = breakEvenPrice(50, raw);
-    expect(netReturn(50, be, raw)).toBeCloseTo(0, 6);
+    expect(be).toBe(60.29);
+    expect(netReturn(50, be, raw)).toBe(0);
+    expect(netReturn(50, 60.28, raw)).toBeLessThan(0);
     expect(be / 50 - 1).toBeGreaterThan(0.2);
   });
 });
@@ -89,6 +93,79 @@ describe('runBacktest', () => {
     // All 50 flat cards qualify (ask 95 / market 100); trending ones have no listing.
     expect(res.formations).toBeGreaterThan(0);
     expect(res.pickMeanNet).toBeCloseTo(netReturn(100, 100, raw), 6);
+  });
+});
+
+describe('time travel in the strategy backtest', () => {
+  // Seeded weekly walks; the future brings a 25x spike, a collapse and a card
+  // that only starts trading after the cutoff week.
+  const all = weeks(30);
+  const cutoff = 19;
+  let state = 3;
+  const next = () => {
+    state = (state * 1103515245 + 12345) % 2 ** 31;
+    return state / 2 ** 31;
+  };
+  const series = Array.from({ length: 40 }, (_, i) => {
+    let p = 30 + i * 5;
+    const prices: (number | null)[] = all.map((_, t) => {
+      p *= 1 + (next() - 0.48) * 0.12;
+      if (t > cutoff && i === 3) p *= 1.4;
+      if (t > cutoff && i === 4) p *= 0.6;
+      return Math.round(p * 100) / 100;
+    });
+    const lows = prices.map((x) => (x != null && next() < 0.5 ? Math.round(x * 95) / 100 : null));
+    return { id: `c${i}`, prices, lows };
+  });
+  series.push({
+    id: 'future-only',
+    prices: all.map((_, t) => (t > cutoff ? 50 * 1.3 ** (t - cutoff) : null)),
+    lows: all.map(() => null),
+  });
+  const cut = (n: number): Panel => ({
+    market: 'raw',
+    dates: all.slice(0, n),
+    series: series.map((s) => ({ ...s, prices: s.prices.slice(0, n), lows: s.lows.slice(0, n) })),
+  });
+
+  it.each([momentum, noSpikes, fairEntry])(
+    '$id: what was settled by the cutoff never changes',
+    (strategy) => {
+      const opts = { horizonWeeks: 4, topN: 5, minPrice: 20, costs: raw, entryAtAsk: true };
+      const then = runBacktest(cut(cutoff + 1), strategy, opts);
+      const later = runBacktest(cut(all.length), strategy, opts);
+      expect(then.formations).toBeGreaterThan(0);
+      const settled = later.results.filter((r) => r.exitDate <= all[cutoff]);
+      expect(settled).toEqual(then.results);
+      // Only formations that were still open at the cutoff were added later.
+      for (const r of later.results.slice(settled.length))
+        expect(r.exitDate > all[cutoff]).toBe(true);
+      expect(later.formations).toBeGreaterThan(then.formations);
+      // The card that only trades afterwards changes nothing at the cutoff.
+      const withoutIt: Panel = {
+        ...cut(cutoff + 1),
+        series: cut(cutoff + 1).series.filter((s) => s.id !== 'future-only'),
+      };
+      const blind = runBacktest(withoutIt, strategy, opts);
+      expect(blind.results).toEqual(then.results);
+      expect(blind.labelCoverage).toEqual(then.labelCoverage);
+    }
+  );
+
+  it('no strategy reads a price after its formation week', () => {
+    // The engine hands each strategy the whole series; scrambling everything
+    // after week t must not move a single score.
+    for (const strategy of ALL_STRATEGIES) {
+      for (const s of series) {
+        for (let t = 0; t < all.length; t++) {
+          const scramble = (xs: (number | null)[]) =>
+            xs.map((x, k) => (k <= t ? x : k % 2 ? 1e6 : null));
+          const honest = strategy.score({ prices: s.prices, lows: s.lows, t });
+          const blind = strategy.score({ prices: scramble(s.prices), lows: scramble(s.lows), t });
+          expect(blind).toBe(honest);
+        }
+      }
+    }
   });
 });
 
@@ -239,5 +316,48 @@ describe('label policy in the strategy backtest', () => {
     // Still in the panel, flagged from the day the second move was confirmed.
     expect(series[1].id).toBe('flip');
     expect(series[1].ineligibleFrom).toBe(days[30]);
+  });
+
+  it('does not pass off an old print as fresh because a spike was held back', () => {
+    const days = Array.from({ length: 60 }, (_, i) => {
+      const d = new Date(Date.UTC(2026, 0, 1 + i));
+      return d.toISOString().slice(0, 10);
+    });
+    // Prints on days 0 and 20; the day 40 print is a one-off spike the cleaner holds back.
+    const sparse = {
+      cardId: 'sparse',
+      points: [
+        { date: days[0], price: 100 },
+        { date: days[20], price: 100 },
+        { date: days[40], price: 300 },
+      ],
+    };
+    const weekly = [days[21], days[28], days[35], days[42], days[49], days[56]];
+    const { series } = buildSlabSeries([sparse], weekly);
+    expect(series[0].prices).toEqual([100, 100, 100, 100, 100, 100]);
+    // The value in week 42 is the day 20 print, not something printed on day 40.
+    expect(series[0].observedOn).toEqual([
+      days[20],
+      days[20],
+      days[20],
+      days[20],
+      days[20],
+      days[20],
+    ]);
+
+    // So a formation in week 42 has no fresh entry price and is not traded.
+    const panel: Panel = {
+      market: 'psa10',
+      dates: weekly,
+      series: Array.from({ length: 6 }, (_, i) => ({ ...series[0], id: `s${i}` })),
+    };
+    const res = runBacktest(panel, everything, {
+      ...options,
+      horizonWeeks: 1,
+      costs: COST_MODELS.psa10,
+    });
+    expect(res.results).toEqual([]);
+    expect(res.labelCoverage.resolved).toBe(0);
+    expect(res.labelCoverage.staleEntry).toBe(6 * 5);
   });
 });

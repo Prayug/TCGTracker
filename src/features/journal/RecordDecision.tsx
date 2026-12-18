@@ -76,8 +76,8 @@ export function RecordDecision({
         Record a decision
       </h2>
       <p className="mt-1 max-w-[60ch] text-meta text-ink-secondary">
-        Saving freezes what the app says about this print today, so you can replay it later
-        against what happened.
+        Saving freezes what the app says about this print today, so you can replay it later against
+        what happened.
       </p>
       <fieldset className="mt-3">
         <legend className="text-meta text-ink-secondary">What I did</legend>

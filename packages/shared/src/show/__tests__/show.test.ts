@@ -393,6 +393,26 @@ describe('stack analysis', () => {
       })?.code
     ).toBe('nothing-valued');
   });
+
+  it('states the unpriced share of a pile as it is, never as "most" for one card in three', () => {
+    const leftOut = (id: string) => item(id, null, { unknownTreatment: { kind: 'leave-out' } });
+    const reason = (items: ShowStackItem[]) =>
+      mainReasonToWalkAway({
+        items,
+        settings: collecting,
+        budgetLeftCents: 100_000,
+        priceCents: 5_000,
+      });
+    // The brief's table: $60 and $40 references and one card with no price, left out.
+    expect(reason([item('a', 6_000), item('b', 4_000), leftOut('c')])).toMatchObject({
+      code: 'mostly-unpriced',
+      message:
+        '1 of 3 cards has no market price, so part of this pile rests on your own judgement.',
+    });
+    expect(reason([item('a', 6_000), leftOut('b'), leftOut('c')])?.message).toBe(
+      '2 of 3 cards have no market price, so most of this pile rests on your own judgement.'
+    );
+  });
 });
 
 describe('reference values', () => {

@@ -97,7 +97,7 @@ holofoil, then the rest by name. It never depends on price. Responses say `finis
 
 ## Endpoints
 
-All `GET`s are public and read-only.
+All `GET`s except the quarantine list are public and read-only.
 
 | Endpoint                                                                 | Returns                                                                   |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
@@ -106,7 +106,7 @@ All `GET`s are public and read-only.
 | `GET /api/quotes/batch?ids=a,b,c`                                        | `{ policyVersion, count, data: [{ cardId, found, quote }] }`              |
 | `POST /api/quotes/batch` `{ items: [{ cardId, … }], cutoff, detail }`    | the same, with per-item finish, purpose, grader and grade                 |
 | `GET /api/quotes/policies`                                               | `{ policyVersion, policies[] }`                                           |
-| `GET /api/quotes/quarantine?status=quarantined`                          | `{ data: QuarantineEntry[] }`                                             |
+| `GET /api/quotes/quarantine?status=quarantined`                          | `{ data: QuarantineEntry[] }`, admin only                                 |
 | `POST /api/quotes/quarantine`, `POST /api/quotes/quarantine/:id/release` | admin only                                                                |
 
 Query parameters for a quote: `game` (`pokemon` default, `onepiece`), `finish` (variant key), `purpose`

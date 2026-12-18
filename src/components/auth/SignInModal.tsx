@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { LogIn, Mail, UserPlus } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { useAuth } from '../../hooks/useAuth';
@@ -16,8 +17,11 @@ interface SignInModalProps {
 }
 
 export function SignInModal({ isOpen, mode, onModeChange, onClose }: SignInModalProps) {
-  const { login, register, resendVerification } = useAuth();
+  const { login, register, resendVerification, sessionExpired, endExpiredSession } = useAuth();
   const { showToast } = useToast();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const recovering = Boolean(sessionExpired) && mode === 'login';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
@@ -33,7 +37,8 @@ export function SignInModal({ isOpen, mode, onModeChange, onClose }: SignInModal
     setPassword('');
     setPendingVerifyEmail(null);
     setDevVerifyUrl(null);
-  }, [isOpen, mode]);
+    if (sessionExpired) setEmail((current) => current || sessionExpired.email);
+  }, [isOpen, mode, sessionExpired]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -41,10 +46,19 @@ export function SignInModal({ isOpen, mode, onModeChange, onClose }: SignInModal
     setSubmitting(true);
     try {
       if (mode === 'login') {
+        // Captured before signing in: a successful sign-in clears it.
+        const returnTo = sessionExpired?.returnTo ?? null;
         const sync = await login(email.trim(), password);
-        showToast(sync?.message || 'Signed in — your collection is synced', 'success');
+        showToast(
+          returnTo
+            ? 'Signed in again. You are back where you left off.'
+            : sync?.message || 'Signed in — your collection is synced',
+          'success'
+        );
         setPassword('');
         onClose();
+        const here = `${location.pathname}${location.search}${location.hash}`;
+        if (returnTo && returnTo !== here) navigate(returnTo);
       } else {
         if (username.trim().length < 3) {
           setError('Username must be at least 3 characters');
@@ -95,23 +109,23 @@ export function SignInModal({ isOpen, mode, onModeChange, onClose }: SignInModal
     <Modal isOpen={isOpen} onClose={onClose} size="small" variant="confirm">
       <div className="space-y-5 p-1">
         <div>
-          <p className="inline-flex items-center gap-2 text-xs font-medium text-foil">
-            <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden />
-            Account
-          </p>
-          <h2 className="mt-2 text-xl font-semibold text-ink-primary">
+          <h2 className="font-display text-[24px] leading-tight text-ink-primary">
             {pendingVerifyEmail
               ? 'Check your email'
-              : mode === 'login'
-                ? 'Sign in'
-                : 'Create account'}
+              : recovering
+                ? 'Sign in again'
+                : mode === 'login'
+                  ? 'Sign in'
+                  : 'Create account'}
           </h2>
-          <p className="mt-1 text-sm text-ink-muted">
+          <p className="mt-1 text-sm text-ink-secondary">
             {pendingVerifyEmail
               ? `We sent a verification link to ${pendingVerifyEmail}. Open it to finish signing up.`
-              : mode === 'login'
-                ? 'Sync your vault, wishlist, and alerts across devices.'
-                : 'We will email you a verification link to confirm your account.'}
+              : recovering
+                ? 'Your session ended. Sign in to carry on where you left off; this page stays open underneath.'
+                : mode === 'login'
+                  ? 'Sync your vault, wishlist, and alerts across devices.'
+                  : 'We will email you a verification link to confirm your account.'}
           </p>
         </div>
 
@@ -266,9 +280,23 @@ export function SignInModal({ isOpen, mode, onModeChange, onClose }: SignInModal
               </button>
             </form>
 
-            <p className="text-center text-xs text-ink-muted">
-              New accounts require email verification. Sessions use a secure cookie.
-            </p>
+            {recovering ? (
+              <button
+                type="button"
+                onClick={() => {
+                  endExpiredSession();
+                  onClose();
+                  showToast('Signed out on this device', 'info');
+                }}
+                className="min-h-[44px] w-full text-center text-sm text-ink-secondary underline-offset-2 hover:text-ink-primary hover:underline"
+              >
+                Sign out on this device instead
+              </button>
+            ) : (
+              <p className="text-center text-xs text-ink-muted">
+                New accounts require email verification. Sessions use a secure cookie.
+              </p>
+            )}
           </>
         )}
       </div>

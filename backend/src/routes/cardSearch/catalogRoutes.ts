@@ -7,11 +7,15 @@ import {
   finishComesFirst,
   loadRecordMarks,
   mapCatalogRowsToPokemonCards,
+  recordOnlyPrice,
   type RecordMark,
 } from '../../services/cardDatabase';
+import { marketInvalidationSeq } from '../../services/moverSummaryService';
 import { DISPLAY_PRICE_SOURCE_SQL } from '../../services/topMoversQuality';
 import { extractBestListingPrice, resolveHistoryPointPrice } from '../../utils/resolveListingPrice';
-import { compactSearchText, compactSqlExpr, searchTokens } from '../../utils/searchText';
+import { createPokemonSearchIndex } from '../../search/pokemonIndex';
+import { parseSearchQuery } from '../../search/query';
+import { scorePokemonEntry, toPokemonSearchEntry, type SearchHit } from '../../search/rank';
 import { mergeLiveJaCatalogRows, settleWithin } from './searchRoutes';
 
 const router = Router();
@@ -86,7 +90,10 @@ export interface BrowseEntry {
   /** Percent change against the same feed 7 and 30 days earlier; null when not measurable. */
   change7dPct: number | null;
   change30dPct: number | null;
-  /** The query is exactly this card's id. Exact id matches lead every sort. */
+  /**
+   * The query names exactly this print: its id, its name with its number
+   * ("Umbreon 215"), or its set with its number ("sv2a 201"). These lead every sort.
+   */
   exactId: boolean;
   /** Search match rank, lower is closer. */
   rank: number;
@@ -290,7 +297,6 @@ interface CatalogRow {
   tcgplayerPrices: string | null;
   language: string;
   matchName: string | null;
-  matchRank?: number | null;
 }
 
 interface UniverseCard {
@@ -303,8 +309,11 @@ interface UniverseCard {
 interface Universe {
   cards: UniverseCard[];
   facets: BrowseFacets;
-  /** WHERE clause that selects this universe from catalog_cards, for bulk price lookups. */
-  scope: { where: string; params: unknown[] };
+  /**
+   * WHERE clause that selects this universe from catalog_cards, for bulk price
+   * lookups; null for a search, whose cards are looked up by id.
+   */
+  scope: { where: string; params: unknown[] } | null;
 }
 
 interface Quote {
@@ -356,11 +365,21 @@ function parseTypes(raw: string | null): string[] {
   }
 }
 
-function toUniverseCard(row: CatalogRow, exactId: boolean): UniverseCard {
+/** No query: every card of the language. */
+const DEFAULT_RANK = 6;
+
+function toUniverseCard(row: CatalogRow, exactId: boolean, rank = DEFAULT_RANK): UniverseCard {
   let listing: { price: number; variantKey?: string | null } = { price: 0 };
+  let listingPrice: number | null = null;
   if (row.tcgplayerPrices) {
     try {
-      listing = extractBestListingPrice(JSON.parse(row.tcgplayerPrices));
+      const prices = JSON.parse(row.tcgplayerPrices);
+      // The finish facet keeps reading the listing's leading variant (a shared,
+      // table-tested rule). The price is the record's own default-finish figure,
+      // the one a result shows when no quote is on file, so sorting and price
+      // bands order cards by the number on screen rather than the dearest finish.
+      listing = extractBestListingPrice(prices);
+      listingPrice = recordOnlyPrice(prices, []).price;
     } catch {
       listing = { price: 0 };
     }
@@ -368,7 +387,7 @@ function toUniverseCard(row: CatalogRow, exactId: boolean): UniverseCard {
   const release = (row.setReleaseDate ?? '').trim().replace(/\//g, '-');
   return {
     row,
-    listingCents: toCents(listing.price),
+    listingCents: toCents(listingPrice),
     entry: {
       id: row.cardId,
       name: row.cardName ?? '',
@@ -381,7 +400,7 @@ function toUniverseCard(row: CatalogRow, exactId: boolean): UniverseCard {
       change7dPct: null,
       change30dPct: null,
       exactId,
-      rank: Number.isFinite(Number(row.matchRank)) ? Number(row.matchRank) : 6,
+      rank,
     },
   };
 }
@@ -391,111 +410,30 @@ const CATALOG_COLUMNS = `cc.cardId, cc.cardName, cc.setId, cc.setName, cc.setRel
   cc.tcgplayerProductId, cc.tcgplayerPrices, COALESCE(cc.language, 'en') AS language,
   COALESCE(cc.matchName, cc.cardName) AS matchName`;
 
-interface CatalogMatch {
-  where: string;
-  params: unknown[];
-  rank: string;
-  rankParams: unknown[];
-  /** Loose all-words matches only count when nothing matched a name or set directly. */
-  dropLooseWhenDirect: boolean;
-  exactIdLookup: boolean;
+/** Every card of one catalog language: the universe of an empty query. */
+function languageScope(lang: BrowseLanguage): { where: string; params: unknown[] } {
+  return { where: `COALESCE(cc.language, 'en') = ?`, params: [lang === 'ja' ? 'ja' : 'en'] };
 }
 
-/**
- * The search predicate, kept in step with `getCatalogCardsForQuery` (same ranks, same
- * id fast path) minus its LIMIT. Two additions: an empty query selects the whole
- * catalog for a language, and a query with no Latin letters or digits (Japanese
- * script) matches the stored name directly instead of matching nothing.
- */
-function catalogMatch(query: string, lang: BrowseLanguage): CatalogMatch {
-  const trimmed = query.trim();
-  const langSql = `COALESCE(cc.language, 'en') = '${lang === 'ja' ? 'ja' : 'en'}'`;
-  if (!trimmed) {
-    return {
-      where: langSql,
-      params: [],
-      rank: '6',
-      rankParams: [],
-      dropLooseWhenDirect: false,
-      exactIdLookup: false,
-    };
-  }
+/** A search hit's rank for `BrowseEntry.rank`: lower is closer, like the old SQL ranks. */
+const hitRank = (hit: SearchHit): number => Math.max(0, 2000 - hit.score);
 
-  const looksLikeCardId =
-    /^[a-z0-9][a-z0-9_-]{1,40}$/i.test(trimmed) && trimmed.includes('-') && /\d/.test(trimmed);
-  if (looksLikeCardId) {
-    return {
-      where: 'cc.cardId = ?',
-      params: [trimmed],
-      rank: '0',
-      rankParams: [],
-      dropLooseWhenDirect: false,
-      exactIdLookup: true,
-    };
-  }
+const ID_CHUNK = 400;
 
-  const compact = compactSearchText(trimmed);
-  if (!compact) {
-    return {
-      where: `(instr(cc.cardName, ?) > 0 OR instr(cc.setName, ?) > 0) AND ${langSql}`,
-      params: [trimmed, trimmed],
-      rank: `CASE
-        WHEN cc.cardName = ? THEN 1
-        WHEN instr(cc.cardName, ?) = 1 THEN 2
-        WHEN instr(cc.cardName, ?) > 0 THEN 3
-        WHEN cc.setName = ? THEN 4
-        ELSE 5 END`,
-      rankParams: [trimmed, trimmed, trimmed, trimmed],
-      dropLooseWhenDirect: false,
-      exactIdLookup: false,
-    };
-  }
-
-  const tokens = searchTokens(trimmed);
-  const nameExpr = compactSqlExpr('cc.cardName');
-  const matchNameExpr = compactSqlExpr('cc.matchName');
-  const setNameExpr = compactSqlExpr('cc.setName');
-  const contains = `%${compact}%`;
-  const whereParts = [
-    'lower(cc.cardId) = lower(?)',
-    `${nameExpr} LIKE ?`,
-    `${matchNameExpr} LIKE ?`,
-    `${setNameExpr} LIKE ?`,
-    'lower(cc.setId) = lower(?)',
-  ];
-  const params: unknown[] = [trimmed, contains, contains, contains, trimmed];
-  if (tokens.length > 1) {
-    whereParts.push(
-      `(${tokens.map(() => `(${nameExpr} LIKE ? OR ${setNameExpr} LIKE ?)`).join(' AND ')})`
+async function catalogRowsByIds(ids: string[]): Promise<CatalogRow[]> {
+  const rows: CatalogRow[] = [];
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const chunk = ids.slice(i, i + ID_CHUNK);
+    rows.push(
+      ...(await allDbRows<CatalogRow>(
+        getDb(),
+        `SELECT ${CATALOG_COLUMNS} FROM catalog_cards cc
+         WHERE cc.cardId IN (${chunk.map(() => '?').join(', ')})`,
+        chunk
+      ))
     );
-    for (const token of tokens) params.push(`%${token}%`, `%${token}%`);
   }
-  return {
-    where: `(${whereParts.join(' OR ')}) AND ${langSql}`,
-    params,
-    rank: `CASE
-      WHEN lower(cc.cardId) = lower(?) THEN 0
-      WHEN ${nameExpr} = ? OR ${matchNameExpr} = ? THEN 1
-      WHEN ${nameExpr} LIKE ? OR ${matchNameExpr} LIKE ? THEN 2
-      WHEN ${nameExpr} LIKE ? OR ${matchNameExpr} LIKE ? THEN 3
-      WHEN ${setNameExpr} = ? OR lower(cc.setId) = lower(?) THEN 4
-      WHEN ${setNameExpr} LIKE ? THEN 5
-      ELSE 6 END`,
-    rankParams: [
-      trimmed,
-      compact,
-      compact,
-      `${compact}%`,
-      `${compact}%`,
-      contains,
-      contains,
-      compact,
-      trimmed,
-      contains,
-    ],
-    dropLooseWhenDirect: true,
-    exactIdLookup: false,
-  };
+  return rows;
 }
 
 const earlierPriceSql = (fromDays: number, toDays: number): string => `(
@@ -532,6 +470,13 @@ const UNIVERSE_CACHE_MAX = 16;
 const QUOTE_TTL_MS = 10 * 60 * 1000;
 const QUOTE_CACHE_MAX = 120_000;
 const QUOTE_CHUNK = 400;
+/**
+ * How long a resolved page mark is reused. Marks are also dropped on a new UTC
+ * day and whenever an import reports changed price rows (marketInvalidationSeq),
+ * so a list never trails the detail page by more than this.
+ */
+const MARK_TTL_MS = 60 * 1000;
+const MARK_CACHE_MAX = 20_000;
 /** Past this many unpriced cards one scoped query beats dozens of id lists. */
 const QUOTE_SCOPE_THRESHOLD = 2000;
 /** How long a Japanese search waits on the live TCGdex lookup before answering locally. */
@@ -565,35 +510,49 @@ export interface BrowseResult {
 export function createCatalogBrowser(deps: { now: () => number }) {
   const universes = new Map<string, { at: number; value: Promise<Universe> }>();
   const quotes = new Map<string, { at: number; quote: Quote | null }>();
+  const searchIndex = createPokemonSearchIndex({ now: deps.now });
+  const markCache = new Map<string, { at: number; stamp: string; mark: RecordMark | null }>();
 
   async function loadUniverse(query: string, lang: BrowseLanguage): Promise<Universe> {
-    const match = catalogMatch(query, lang);
-    let rows = await allDbRows<CatalogRow>(
-      getDb(),
-      `SELECT ${CATALOG_COLUMNS}, ${match.rank} AS matchRank
-       FROM catalog_cards cc WHERE ${match.where}`,
-      [...match.rankParams, ...match.params]
-    );
-    if (match.dropLooseWhenDirect && rows.some((r) => Number(r.matchRank) < 6)) {
-      rows = rows.filter((r) => Number(r.matchRank) < 6);
+    const trimmed = query.trim();
+    if (!trimmed) {
+      const scope = languageScope(lang);
+      const rows = await allDbRows<CatalogRow>(
+        getDb(),
+        `SELECT ${CATALOG_COLUMNS} FROM catalog_cards cc WHERE ${scope.where}`,
+        scope.params
+      );
+      const cards = rows.map((row) => toUniverseCard(row, false));
+      return { cards, facets: browseFacets(cards.map((c) => c.entry)), scope };
     }
+
+    const parsed = parseSearchQuery(trimmed);
+    const hits = await searchIndex.search(parsed, lang);
+    const byId = new Map(hits.map((hit) => [hit.id, hit]));
+    let rows = await catalogRowsByIds(hits.map((hit) => hit.id));
+    const exactId = hits.some((hit) => hit.score >= 1000);
 
     // Japanese sets that are not synced yet only exist upstream. Give the live lookup a
     // short budget; whatever it finds later is written to the catalog for the next search.
-    if (lang === 'ja' && !match.exactIdLookup && query.trim().length >= 2) {
+    if (lang === 'ja' && !exactId && trimmed.length >= 2) {
       const merged = await settleWithin(
-        mergeLiveJaCatalogRows(query.trim(), rows.length + 500, rows),
+        mergeLiveJaCatalogRows(trimmed, rows.length + 500, rows),
         LIVE_JA_BUDGET_MS
       );
       if (merged.status === 'fulfilled') rows = merged.value as CatalogRow[];
     }
 
-    const cards = rows.map((row) => toUniverseCard(row, Number(row.matchRank) === 0));
-    return {
-      cards,
-      facets: browseFacets(cards.map((c) => c.entry)),
-      scope: { where: match.where, params: match.params },
-    };
+    const cards = rows.map((row) => {
+      // Upstream-only rows are scored like indexed ones; the live search already matched them.
+      const hit = byId.get(row.cardId) ??
+        scorePokemonEntry(parsed, toPokemonSearchEntry(row)) ?? {
+          id: row.cardId,
+          score: 1,
+          identity: false,
+        };
+      return toUniverseCard(row, hit.identity, hitRank(hit));
+    });
+    return { cards, facets: browseFacets(cards.map((c) => c.entry)), scope: null };
   }
 
   function universeFor(query: string, lang: BrowseLanguage): Promise<Universe> {
@@ -726,6 +685,33 @@ export function createCatalogBrowser(deps: { now: () => number }) {
     };
   }
 
+  /**
+   * The /api/quotes marks for a page. Resolving a mark costs several reads per
+   * card, so a mark resolved for an earlier page is reused for a minute within the
+   * same market day and import generation; only the rest of the page is resolved.
+   */
+  async function pageMarks(ids: string[]): Promise<Map<string, RecordMark>> {
+    const now = deps.now();
+    const stamp = `${isoDay(now)}|${marketInvalidationSeq()}`;
+    const found = new Map<string, RecordMark>();
+    const missing: string[] = [];
+    for (const id of ids) {
+      const hit = markCache.get(id);
+      if (hit && hit.stamp === stamp && now - hit.at < MARK_TTL_MS) {
+        if (hit.mark) found.set(id, hit.mark);
+      } else missing.push(id);
+    }
+    if (missing.length === 0) return found;
+    const loaded = await loadRecordMarks(missing, { now: () => new Date(deps.now()) });
+    if (markCache.size + missing.length > MARK_CACHE_MAX) markCache.clear();
+    for (const id of missing) {
+      const mark = loaded.get(id) ?? null;
+      markCache.set(id, { at: now, stamp, mark });
+      if (mark) found.set(id, mark);
+    }
+    return found;
+  }
+
   async function browse(request: BrowseRequest): Promise<BrowseResult> {
     const { filters, sort, offset, limit } = request;
     const universe = await universeFor(request.query, request.language);
@@ -756,12 +742,14 @@ export function createCatalogBrowser(deps: { now: () => number }) {
       page = slice.map((card) => ({ card, entry: priced(card) }));
     }
 
-    // The page shows each card at the mark /api/quotes resolves for it. Sorting
-    // and price bands above still read the cached catalog quote of the same finish.
-    const marks = await loadRecordMarks(
-      page.map(({ entry }) => entry.id),
-      { now: () => new Date(deps.now()) }
-    ).catch((err) => {
+    // The page shows each card at the mark /api/quotes resolves for it, with the
+    // quote's traceRef in `marketQuote`. Sorting and price bands above read the
+    // browser's cached figure: the newest canonical row of the default finish, or
+    // the record's own default-finish listing figure when there is no history (the
+    // figure a result shows without a mark). Resolving marks for every match would
+    // cost several reads per card, so the order can still differ from the shown
+    // price when the resolver skips a carried-forward copy or a quarantined mapping.
+    const marks = await pageMarks(page.map(({ entry }) => entry.id)).catch((err) => {
       logger.warn('Browse quote marks unavailable; showing catalog quotes', {
         error: (err as Error).message,
       });

@@ -441,6 +441,26 @@ export function frameNo(index: number): string {
   return String(index + 1).padStart(2, '0');
 }
 
+/**
+ * Where a sideways strip should scroll so that `range` (content pixels from
+ * the strip's start) is fully in view, moving as little as possible; null when
+ * it already is. When the range is wider than the view, its start wins. The
+ * result is clamped to [0, maxScroll].
+ */
+export function revealScroll(
+  view: { scrollLeft: number; width: number },
+  range: { start: number; end: number },
+  maxScroll = Number.POSITIVE_INFINITY
+): number | null {
+  let next: number | null = null;
+  if (range.start < view.scrollLeft) next = range.start;
+  else if (range.end > view.scrollLeft + view.width)
+    next = Math.min(range.start, range.end - view.width);
+  if (next == null) return null;
+  next = Math.max(0, Math.min(maxScroll, Math.round(next)));
+  return Math.abs(next - view.scrollLeft) < 1 ? null : next;
+}
+
 /* ───────────────────────── Decimation ───────────────────────── */
 
 /**

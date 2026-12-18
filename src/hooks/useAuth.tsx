@@ -1,6 +1,7 @@
 import {
   useState,
   useEffect,
+  useRef,
   createContext,
   useContext,
   useCallback,
@@ -15,6 +16,15 @@ import {
   type UserDataSyncResult,
 } from '../services/userDataSyncService';
 import type { AuthModalMode } from '../components/auth/SignInModal';
+import {
+  currentPath,
+  forgetExpiredSession,
+  readExpiredSession,
+  rememberExpiredSession,
+  type ExpiredSession,
+} from '../components/auth/sessionRecovery';
+
+export type { ExpiredSession };
 
 export type RegisterResult =
   | (UserDataSyncResult & { requiresVerification?: false })
@@ -45,6 +55,14 @@ interface AuthContextType {
   }>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  /**
+   * Set when a signed-in session ended underneath the collector. Their local
+   * data and the page they were on are kept until they sign in again or choose
+   * to sign out on this device.
+   */
+  sessionExpired: ExpiredSession | null;
+  /** Give up on the ended session: restore the signed-out data on this device. */
+  endExpiredSession: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -54,6 +72,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
+  const [sessionExpired, setSessionExpired] = useState<ExpiredSession | null>(() =>
+    typeof window === 'undefined' ? null : readExpiredSession()
+  );
+  const userRef = useRef<User | null>(null);
+  const expiredRef = useRef<ExpiredSession | null>(sessionExpired);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  const clearExpired = useCallback(() => {
+    forgetExpiredSession();
+    expiredRef.current = null;
+    setSessionExpired(null);
+  }, []);
 
   const openAuthModal = useCallback((mode: AuthModalMode = 'login') => {
     setAuthModalMode(mode);
@@ -73,6 +105,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setUser(currentUser);
         // Don't block first paint on vault/watchlist sync — run it in the background.
         if (currentUser) {
+          if (expiredRef.current?.userId === currentUser.id) clearExpired();
           void syncUserDataOnLogin().catch((err) => {
             console.error('User data sync failed on boot:', err);
           });
@@ -88,19 +121,30 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [clearExpired]);
 
   useEffect(() => {
+    // A 401 while signed in means the session ended (expired or revoked). Keep
+    // the collector's local data and the page they are on, and ask them to sign
+    // in again over it. A 401 for a guest is not a session ending and must not
+    // touch their local data.
     const onUnauthorized = () => {
-      void (async () => {
-        try {
-          await authService.logout();
-        } catch {
-          /* ignore */
-        }
-        handleLogoutLocalData();
-        setUser(null);
-      })();
+      const signedIn = userRef.current;
+      if (!signedIn || expiredRef.current) return;
+      const expired: ExpiredSession = {
+        userId: signedIn.id,
+        email: signedIn.email,
+        username: signedIn.username,
+        returnTo: currentPath(),
+      };
+      rememberExpiredSession(expired);
+      expiredRef.current = expired;
+      userRef.current = null;
+      setSessionExpired(expired);
+      setUser(null);
+      setAuthModalMode('login');
+      setAuthModalOpen(true);
+      void authService.logout().catch(() => undefined);
     };
     window.addEventListener('auth:unauthorized', onUnauthorized);
     return () => window.removeEventListener('auth:unauthorized', onUnauthorized);
@@ -123,11 +167,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const login = useCallback(
     async (email: string, password: string) => {
-      saveGuestSnapshot();
+      // After an ended session the local data belongs to that account, not to a
+      // guest: snapshotting it as guest data would hand it to the next sign-out.
+      if (!expiredRef.current) saveGuestSnapshot();
       const response = await authService.login(email, password);
-      return finishSignedIn(response.user);
+      const result = await finishSignedIn(response.user);
+      clearExpired();
+      return result;
     },
-    [finishSignedIn]
+    [finishSignedIn, clearExpired]
   );
 
   const register = useCallback(
@@ -154,11 +202,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const verifyEmail = useCallback(
     async (token: string) => {
-      saveGuestSnapshot();
+      if (!expiredRef.current) saveGuestSnapshot();
       const response = await authService.verifyEmail(token);
-      return finishSignedIn(response.user);
+      const result = await finishSignedIn(response.user);
+      clearExpired();
+      return result;
     },
-    [finishSignedIn]
+    [finishSignedIn, clearExpired]
   );
 
   const resendVerification = useCallback(async (email: string) => {
@@ -168,8 +218,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const logout = useCallback(async () => {
     await authService.logout();
     handleLogoutLocalData();
+    clearExpired();
     setUser(null);
-  }, []);
+  }, [clearExpired]);
+
+  const endExpiredSession = useCallback(() => {
+    handleLogoutLocalData();
+    clearExpired();
+  }, [clearExpired]);
 
   const refreshUser = useCallback(async () => {
     const currentUser = await authService.getCurrentUser();
@@ -192,6 +248,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       resendVerification,
       logout,
       refreshUser,
+      sessionExpired,
+      endExpiredSession,
     }),
     [
       user,
@@ -206,6 +264,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       resendVerification,
       logout,
       refreshUser,
+      sessionExpired,
+      endExpiredSession,
     ]
   );
 

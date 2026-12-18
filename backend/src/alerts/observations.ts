@@ -96,8 +96,7 @@ export function legFromQuote(
     leg: {
       cents: quote.amount.minor,
       day: quote.freshness.observedDay,
-      key:
-        quote.selectedObservationId ?? `${quote.freshness.observedDay}:${quote.amount.minor}`,
+      key: quote.selectedObservationId ?? `${quote.freshness.observedDay}:${quote.amount.minor}`,
       basis,
       traceRef: quote.traceRef,
     },
@@ -248,7 +247,12 @@ export function createAlertSource(deps: {
             basis: `PSA 10 sold guide over the raw price. ${slab.leg.basis}; ${raw.leg.basis}`,
             traceRef: slab.leg.traceRef,
             parts: [
-              { label: 'PSA 10 guide', value: slab.leg.cents, unit: 'cents', observedDay: slab.leg.day },
+              {
+                label: 'PSA 10 guide',
+                value: slab.leg.cents,
+                unit: 'cents',
+                observedDay: slab.leg.day,
+              },
               { label: 'Raw price', value: raw.leg.cents, unit: 'cents', observedDay: raw.leg.day },
             ],
           },

@@ -119,10 +119,12 @@ export type EvaluationOutcome =
 
 export interface AlertFire {
   /**
-   * Names the crossing, not the reading that confirmed it: the rule version
-   * and the eligible observation before it. A run that is repeated or raced
-   * after the event was stored but before the state was saved therefore
-   * produces the same key, whatever newer reading it sees.
+   * Names the crossing, not the reading that confirmed it: the rule version,
+   * the eligible observation before it and the previous fire time. A run that
+   * is repeated or raced after the event was stored but before the state was
+   * saved therefore produces the same key, whatever newer reading it sees,
+   * while a later crossing from the same starting observation (a correction
+   * that removed a newer row, a search whose matches came back) gets its own.
    */
   dedupeSuffix: string;
   firedAt: string;
@@ -238,7 +240,7 @@ function fireFor(
   extra: Pick<AlertFire, 'changePpm' | 'newMatches'>
 ): AlertFire {
   return {
-    dedupeSuffix: `v${rule.version}:after:${state.previous ? state.previous.key : 'start'}`,
+    dedupeSuffix: `v${rule.version}:after:${state.previous ? state.previous.key : 'start'}:since:${state.lastFiredAt ?? 'never'}`,
     firedAt: now,
     ruleVersion: rule.version,
     observation,

@@ -21,6 +21,7 @@ import { flyBetween, settleInto } from '../../components/exchange/motion';
 import { useStableSelection } from '../../components/exchange/useStableSelection';
 import {
   cleanSeries,
+  dayNumber,
   judge,
   money,
   parseMoney,
@@ -607,7 +608,7 @@ export function SpecimenRoute() {
 
       <Block
         title="On the shelf"
-        note="Home’s numbered list of reference prints. Choosing one makes it the featured print."
+        note="Home’s numbered list of reference prints. Choosing one makes it the featured print. A row can carry its move over a window (an arrow and a signed percent), for lists such as “Moving this week”."
       >
         <ShelfList
           className="max-w-[30rem]"
@@ -623,6 +624,13 @@ export function SpecimenRoute() {
                 name: s.card.name,
                 meta: `${s.band.name} · No. ${s.card.number}`,
                 price: s.price,
+                change:
+                  s.key === selectedKey && first && last && first.date !== last.date
+                    ? {
+                        pct: ((last.price - first.price) / first.price) * 100,
+                        period: `${dayNumber(last.date) - dayNumber(first.date)}d`,
+                      }
+                    : { pct: null, period: '7d' },
               })),
             { id: 'loading-row' },
             { id: 'missing-row', missing: true },
@@ -709,7 +717,10 @@ export function SpecimenRoute() {
                 Disabled
               </button>
             </div>
-            <div className="flex flex-wrap items-end gap-2" aria-label="Spacing scale, 4 pixel base">
+            <div
+              className="flex flex-wrap items-end gap-2"
+              aria-label="Spacing scale, 4 pixel base"
+            >
               {[4, 8, 12, 16, 24, 32, 40].map((s) => (
                 <span key={s} className="text-center font-mono text-[10.5px] text-ink-muted">
                   <span className="block bg-ink-primary" style={{ width: s, height: s }} />

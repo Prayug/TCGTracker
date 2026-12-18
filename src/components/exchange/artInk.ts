@@ -123,7 +123,7 @@ export function sampleHue(img: HTMLImageElement): number | null {
   }
 }
 
-/** Style that exposes an ink to `.art-ink`, `.art-ink-rule` and `.art-ink-wash` descendants. */
+/** Style that exposes an ink to `.art-ink` (text, strokes) and `.art-ink-rule` descendants. */
 export function inkStyle(ink: PlateInk | null | undefined): CSSProperties | undefined {
   if (!ink) return undefined;
   return { '--art-ink-light': ink.light, '--art-ink-dark': ink.dark } as CSSProperties;

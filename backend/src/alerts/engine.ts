@@ -322,7 +322,9 @@ interface DueDelivery {
 }
 
 const dayText = (observation: AlertObservation | null): string =>
-  observation ? `${formatValue(observation.value, observation.unit)} on ${observation.observedDay}` : 'none on record';
+  observation
+    ? `${formatValue(observation.value, observation.unit)} on ${observation.observedDay}`
+    : 'none on record';
 
 export function formatEventEmail(
   cardName: string,
@@ -345,7 +347,7 @@ export function formatEventEmail(
     `Fired: ${payload.firedAt}`,
     payload.observation.traceRef ? `Reference: ${payload.observation.traceRef}` : '',
     '',
-    'You receive this because email alerts are on for your account. Turn them off under Alerts.'
+    'You receive this because email alerts are on for your account. Turn them off from the alert bell in the app.'
   );
   return {
     subject: `TCGTracker alert: ${cardName}`,
@@ -360,6 +362,7 @@ export function formatEventEmail(
  */
 export async function deliverPending(
   deps: Pick<AlertEngineDeps, 'db' | 'now' | 'mail'>,
+  filter: { userId?: number } = {},
   limit = 200
 ): Promise<DeliverySummary> {
   const now = deps.now();
@@ -374,8 +377,9 @@ export async function deliverPending(
        LEFT JOIN alert_preferences p ON p.user_id = d.user_id
       WHERE d.channel = 'email' AND d.status = 'pending'
         AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= ?)
+        AND (? IS NULL OR d.user_id = ?)
       ORDER BY d.id LIMIT ?`,
-    [nowIso, limit]
+    [nowIso, filter.userId ?? null, filter.userId ?? null, limit]
   );
   const summary: DeliverySummary = { sent: 0, retrying: 0, failed: 0, cancelled: 0 };
   for (const delivery of due) {
@@ -448,6 +452,7 @@ export async function runAlertCycle(
   filter: { userId?: number; alertId?: number } = {}
 ): Promise<{ evaluation: AlertRunSummary; delivery: DeliverySummary }> {
   const evaluation = await evaluateAlerts(deps, filter);
-  const delivery = await deliverPending(deps);
+  // An explicit run for one account delivers only that account's mail.
+  const delivery = await deliverPending(deps, { userId: filter.userId });
   return { evaluation, delivery };
 }

@@ -6,6 +6,7 @@ import { isEmailConfigured, sendEmail } from './emailService';
 import {
   ALERT_KINDS,
   DEFAULT_COOLDOWN_MINUTES,
+  initialState,
   type AlertKind,
   type AlertObservation,
   type AlertPhase,
@@ -16,6 +17,7 @@ import {
   deliverPending,
   evaluateOne,
   loadAlerts,
+  loadState,
   runAlertCycle,
   type AlertEngineDeps,
   type AlertEvaluationResult,
@@ -266,7 +268,9 @@ export class AlertService {
       now: deps.now ?? (() => new Date()),
       source:
         deps.source ??
-        createAlertSource({ search: (game, query, setId) => searchCatalog(db, game, query, setId) }),
+        createAlertSource({
+          search: (game, query, setId) => searchCatalog(db, game, query, setId),
+        }),
       mail: deps.mail ?? sendEmail,
     };
   }
@@ -373,7 +377,7 @@ export class AlertService {
   async createAlert(
     userId: number,
     input: CreateAlertInput
-  ): Promise<{ alert: AlertView; created: boolean }> {
+  ): Promise<{ alert: AlertView; created: boolean; resumed: boolean }> {
     const kind =
       input.kind ??
       kindOfRow(input.alertType ?? 'price_threshold', input.condition ?? 'above') ??
@@ -427,7 +431,16 @@ export class AlertService {
         paramsJson ?? '',
       ]
     );
-    if (existing) return { alert: await this.view(existing), created: false };
+    if (existing) {
+      // Asking again for a rule that is paused means "watch this": a paused copy
+      // returned as if it were working would never fire.
+      if (!decodeAlertRow(existing).isActive) {
+        await this.toggleAlert(existing.id, userId, true);
+        const resumed = (await this.rowFor(existing.id, userId)) as AlertRow;
+        return { alert: await this.view(resumed), created: false, resumed: true };
+      }
+      return { alert: await this.view(existing), created: false, resumed: false };
+    }
 
     const nowIso = this.deps.now().toISOString();
     const { lastID } = await runDb(
@@ -459,7 +472,7 @@ export class AlertService {
     );
     await this.settle(lastID, userId);
     const row = (await this.rowFor(lastID, userId)) as AlertRow;
-    return { alert: await this.view(row), created: true };
+    return { alert: await this.view(row), created: true, resumed: false };
   }
 
   /**
@@ -555,10 +568,27 @@ export class AlertService {
       [isActive ? 1 : 0, this.deps.now().toISOString(), alertId, userId]
     );
     if (updated.changes === 0) return false;
-    await runDb(this.db, 'DELETE FROM alert_state WHERE alert_id = ? AND user_id = ?', [
-      alertId,
-      userId,
-    ]);
+    const previous = await loadState(this.db, alertId);
+    const row = await this.rowFor(alertId, userId);
+    if (previous?.lastFiredAt && row) {
+      // Starts over but remembers when it last fired, so a crossing after the
+      // resume can never reuse the key of an event stored before the pause.
+      const fresh: AlertState = {
+        ...initialState(decodeAlertRow(row).rule),
+        lastFiredAt: previous.lastFiredAt,
+      };
+      await runDb(
+        this.db,
+        `UPDATE alert_state SET state_json = ?, last_reason = NULL, updated_at = ?
+          WHERE alert_id = ? AND user_id = ?`,
+        [JSON.stringify(fresh), this.deps.now().toISOString(), alertId, userId]
+      );
+    } else {
+      await runDb(this.db, 'DELETE FROM alert_state WHERE alert_id = ? AND user_id = ?', [
+        alertId,
+        userId,
+      ]);
+    }
     if (isActive) await this.settle(alertId, userId);
     return true;
   }
@@ -643,7 +673,9 @@ export class AlertService {
     return result.changes;
   }
 
-  async getPreferences(userId: number): Promise<{ emailEnabled: boolean; emailAvailable: boolean }> {
+  async getPreferences(
+    userId: number
+  ): Promise<{ emailEnabled: boolean; emailAvailable: boolean }> {
     const row = await getDbRow<{ email_enabled: number }>(
       this.db,
       'SELECT email_enabled FROM alert_preferences WHERE user_id = ?',

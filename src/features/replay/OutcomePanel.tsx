@@ -44,6 +44,18 @@ function signedWords(cents: number): string {
   return '$0.00, the same';
 }
 
+/** The whole path's days and prices, so the axes stay still while it is revealed. */
+function pathDomain(
+  path: journal.ResolvedOutcome['path'],
+  fromDay: string,
+  toDay: string
+): { from: string; to: string; min?: number; max?: number } {
+  const prices = path.map((p) => p.cents / 100).filter((v) => Number.isFinite(v) && v > 0);
+  return prices.length
+    ? { from: fromDay, to: toDay, min: Math.min(...prices), max: Math.max(...prices) }
+    : { from: fromDay, to: toDay };
+}
+
 function Resolved({ outcome }: { outcome: journal.ResolvedOutcome }) {
   const { path, result, alternative, explanation } = outcome;
   const reveal = useRevealPath(path.length, true);
@@ -80,6 +92,7 @@ function Resolved({ outcome }: { outcome: journal.ResolvedOutcome }) {
         height={220}
         className="mt-2"
         emptyText="No later price was recorded."
+        domain={pathDomain(path, outcome.asOfDay, outcome.exitDay)}
       />
       <p className="sr-only" aria-live="polite">
         {reveal.done ? `Path shown through ${longDate(outcome.exitDay)}.` : ''}
@@ -90,9 +103,22 @@ function Resolved({ outcome }: { outcome: journal.ResolvedOutcome }) {
           <section>
             <h3 className="text-[15px] font-medium text-ink-primary">Result after costs</h3>
             <dl className="mt-1">
-              <Row label={`Bought ${mediumDate(outcome.asOfDay)}`} value={money(result.entryCents)} />
-              <Row label={`Marked ${mediumDate(outcome.exitDay)}`} value={money(result.exitCents)} />
-              <Row label="Fees and postage" value={money(-result.feesCents, { signed: true })} />
+              <Row
+                label={`Bought ${mediumDate(outcome.asOfDay)}`}
+                value={money(result.entryCents)}
+              />
+              <Row
+                label="Postage to you"
+                value={money(result.entryCents - result.cashCostCents, { signed: true })}
+              />
+              <Row
+                label={`Marked ${mediumDate(outcome.exitDay)}`}
+                value={money(result.exitCents)}
+              />
+              <Row
+                label="Selling fees and postage"
+                value={money(-result.feesCents, { signed: true })}
+              />
               <Row
                 label="Net result"
                 strong
@@ -103,7 +129,10 @@ function Resolved({ outcome }: { outcome: journal.ResolvedOutcome }) {
           <section>
             <h3 className="text-[15px] font-medium text-ink-primary">Compared with</h3>
             <dl className="mt-1">
-              <Row label="Passing (keeping the cash)" value={signedWords(outcome.versusPassCents)} />
+              <Row
+                label="Passing (keeping the cash)"
+                value={signedWords(outcome.versusPassCents)}
+              />
               <Row
                 label={
                   alternative.peer
@@ -129,7 +158,11 @@ function Resolved({ outcome }: { outcome: journal.ResolvedOutcome }) {
             {explanation.contributions.length > 0 ? (
               <dl className="mt-2 max-w-md">
                 {explanation.contributions.map((c) => (
-                  <Row key={c.code} label={CONTRIBUTION[c.code]} value={money(c.cents, { signed: true })} />
+                  <Row
+                    key={c.code}
+                    label={CONTRIBUTION[c.code]}
+                    value={money(c.cents, { signed: true })}
+                  />
                 ))}
               </dl>
             ) : null}

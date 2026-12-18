@@ -172,9 +172,11 @@ export default {
       fontFamily: {
         sans: ['"IBM Plex Sans"', 'system-ui', '-apple-system', 'sans-serif'],
         mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
-        // Newsreader is for rare display moments only (page titles, the card
-        // name on its research page). Everything else is Plex Sans.
+        // Newsreader is the editorial serif of the contact sheet: card names and
+        // page titles only. Everything else is Plex Sans; every price is Plex Mono.
         display: ['"Newsreader Variable"', '"Newsreader"', 'Georgia', 'serif'],
+        // `font-serif` is the same face (without this it fell back to Georgia).
+        serif: ['"Newsreader Variable"', '"Newsreader"', 'Georgia', 'serif'],
       },
       fontSize: {
         display: [

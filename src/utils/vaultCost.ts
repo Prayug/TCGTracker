@@ -33,8 +33,23 @@ export function isAssumedCost(vaultCard: VaultCard): boolean {
   return !hasKnownCost(vaultCard);
 }
 
-export function marketUnitPrice(card: PokemonCard | VaultCard['card']): number {
-  return getCardPrice(card);
+/** Market price per copy for one finish (0 when unknown, for legacy sums; see getCardQuote). */
+export function marketUnitPrice(
+  card: PokemonCard | VaultCard['card'],
+  variant?: string | null
+): number {
+  return getCardPrice(card, variant ?? undefined);
+}
+
+/** The exact finish a holding records (`variant` on the lot), if any. */
+export function holdingVariant(vaultCard: VaultCard): string | null {
+  const variant = (vaultCard as VaultCard & { variant?: unknown }).variant;
+  return typeof variant === 'string' && variant.trim() !== '' ? variant : null;
+}
+
+/** Market price per copy of the finish this holding records. */
+export function holdingUnitPrice(vaultCard: VaultCard): number {
+  return marketUnitPrice(vaultCard.card, holdingVariant(vaultCard));
 }
 
 /**
@@ -44,7 +59,7 @@ export function marketUnitPrice(card: PokemonCard | VaultCard['card']): number {
  */
 export function effectivePurchasePrice(vaultCard: VaultCard): number {
   if (hasKnownCost(vaultCard)) return vaultCard.purchasePrice;
-  return marketUnitPrice(vaultCard.card);
+  return holdingUnitPrice(vaultCard);
 }
 
 export function effectiveCostBasis(vaultCard: VaultCard): number {
@@ -57,7 +72,7 @@ export function knownCostBasis(vaultCard: VaultCard): number | null {
 }
 
 export function holdingMarketValue(vaultCard: VaultCard): number {
-  return marketUnitPrice(vaultCard.card) * vaultCard.quantity;
+  return holdingUnitPrice(vaultCard) * vaultCard.quantity;
 }
 
 /** P/L for one holding; null when cost or market price is unknown. */

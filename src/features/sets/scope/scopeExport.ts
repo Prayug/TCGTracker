@@ -15,6 +15,24 @@ export function centsText(cents: number): string {
   return `${whole}.${part < 10 ? '0' : ''}${part}`;
 }
 
+/** Characters that make a spreadsheet read a cell as a formula. */
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+/**
+ * One CSV cell, always quoted. A value a spreadsheet would run as a formula
+ * (a card or set name starting with =, +, -, @, a tab or a return) gets a
+ * leading apostrophe, so it is shown as text and never evaluated.
+ */
+export function csvCell(value: string): string {
+  const text = FORMULA_START.test(value) ? `'${value}` : value;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+/** Rows to CSV text (RFC 4180 line ends), every cell through `csvCell`. */
+export function scopeCsv(rows: readonly (readonly string[])[]): string {
+  return rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+
 export function scopeExportFilename(
   setName: string,
   scope: SetScope,

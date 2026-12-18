@@ -45,8 +45,7 @@ export function adviceWords(score: journal.AdviceScore): ScoreWords {
   if (score.verdict === 'right') {
     return {
       verdict: `${call} call was right`,
-      detail:
-        score.avoidedLossCents > 0 ? `Avoided a ${money(score.avoidedLossCents)} loss` : null,
+      detail: score.avoidedLossCents > 0 ? `Avoided a ${money(score.avoidedLossCents)} loss` : null,
       tone: 'right',
     };
   }

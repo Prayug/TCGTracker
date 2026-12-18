@@ -3,8 +3,9 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatCurrency } from '../../utils/cardDisplay';
 import { cn } from '@/lib/utils';
 import { Artwork, type ArtworkSource } from './Artwork';
+import { prefersReducedMotion } from './motion';
 import { Price } from './Price';
-import { assignLanes, frameNo, logScale } from './rangeMath';
+import { assignLanes, frameNo, logScale, revealScroll } from './rangeMath';
 import { useElementWidth } from './useElementWidth';
 
 /** One frame on the sheet: a finish, a graded holder, or another print of the same card. */
@@ -45,8 +46,13 @@ const KIND_WORD: Record<PrintFrame['kind'], string> = {
  * set behind an upright spine. Choosing a frame swaps the whole reading, so
  * the parent owns `selectedKey`. ←/→ walk the frames. The frame numbers are
  * the ones `FamilyScale` uses. On a narrow screen the sheet is one row that
- * scrolls sideways, with the count, arrows and a faded edge to say so; from
- * `sm` up it wraps. A graded holder says its grader and grade in its caption.
+ * scrolls sideways inside itself (never the page): at rest it starts at the
+ * first spine and frame, the count line says "swipe for more", and 44px arrows
+ * page through to the last frame. It never snaps, so nothing can shift the
+ * resting position. When the selection changes (from the strip, the scale or
+ * a swipe across the featured art) the strip scrolls just enough to show the
+ * selected frame, with its spine when it opens a run. From `sm` up it wraps.
+ * A graded holder says its grader and grade in its caption.
  */
 export function PrintStrip({
   frames,
@@ -94,6 +100,35 @@ export function PrintStrip({
     };
   }, [frames.length]);
 
+  // Keep the selected frame in view inside the strip (the page never scrolls
+  // sideways). The first frame of a run brings its spine with it, so at rest
+  // the strip shows the first spine and frame.
+  const revealed = useRef(false);
+  useEffect(() => {
+    const el = scroller.current;
+    const first = !revealed.current;
+    revealed.current = true;
+    if (!el || el.scrollWidth <= el.clientWidth + 1) return;
+    const li = Array.from(el.querySelectorAll<HTMLElement>('[data-frame]'))
+      .find((node) => node.dataset.frame === selectedKey)
+      ?.closest('li');
+    if (!li) return;
+    const origin = el.getBoundingClientRect().left - el.scrollLeft;
+    const spine = li.previousElementSibling
+      ? null
+      : li.closest('[data-run]')?.querySelector<HTMLElement>('[data-spine]');
+    const next = revealScroll(
+      { scrollLeft: el.scrollLeft, width: el.clientWidth },
+      {
+        start: (spine ?? li).getBoundingClientRect().left - origin,
+        end: li.getBoundingClientRect().right - origin,
+      },
+      el.scrollWidth - el.clientWidth
+    );
+    if (next == null) return;
+    el.scrollTo?.({ left: next, behavior: first || prefersReducedMotion() ? 'auto' : 'smooth' });
+  }, [selectedKey]);
+
   const focusFrame = (key: string) =>
     scroller.current?.querySelectorAll<HTMLElement>('[data-frame]').forEach((node) => {
       if (node.dataset.frame === key) node.focus();
@@ -118,8 +153,10 @@ export function PrintStrip({
   const page = (dir: 1 | -1) => {
     const el = scroller.current;
     if (!el) return;
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: reduce ? 'auto' : 'smooth' });
+    el.scrollBy({
+      left: dir * el.clientWidth * 0.8,
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
   };
 
   const overflowing = edges.left || edges.right;
@@ -140,7 +177,7 @@ export function PrintStrip({
               onClick={() => page(-1)}
               disabled={!edges.left}
               aria-label="Earlier frames"
-              className="grid h-7 w-9 place-items-center rounded-md border border-border-strong text-ink-primary disabled:text-ink-disabled"
+              className="grid h-11 w-11 place-items-center rounded-md border border-border-strong text-ink-primary disabled:border-border disabled:text-ink-disabled"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden />
             </button>
@@ -149,7 +186,7 @@ export function PrintStrip({
               onClick={() => page(1)}
               disabled={!edges.right}
               aria-label="More frames"
-              className="grid h-7 w-9 place-items-center rounded-md border border-border-strong text-ink-primary disabled:text-ink-disabled"
+              className="grid h-11 w-11 place-items-center rounded-md border border-border-strong text-ink-primary disabled:border-border disabled:text-ink-disabled"
             >
               <ChevronRight className="h-4 w-4" aria-hidden />
             </button>
@@ -166,9 +203,11 @@ export function PrintStrip({
           {runs.map((run, r) => (
             <div
               key={`${run.band.id}-${r}`}
+              data-run={run.band.id}
               className="flex shrink-0 items-stretch gap-2 sm:shrink"
             >
               <div
+                data-spine={run.band.id}
                 className="flex shrink-0 items-center gap-1.5 border-x border-rule-strong bg-surface-inset px-1 py-1.5 text-[11.5px] leading-none text-ink-primary [writing-mode:vertical-rl]"
                 title={run.band.name}
               >
@@ -272,18 +311,6 @@ export function PrintStrip({
             </p>
           ) : null}
         </div>
-        {edges.right ? (
-          <span
-            aria-hidden
-            className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-surface-base to-transparent sm:hidden"
-          />
-        ) : null}
-        {edges.left ? (
-          <span
-            aria-hidden
-            className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-surface-base to-transparent sm:hidden"
-          />
-        ) : null}
       </div>
     </div>
   );

@@ -16,8 +16,13 @@ import {
 } from '../../services/gradedPricesApi';
 import { fetchBuyThesis } from '../../services/buyThesisApi';
 import type { BuyThesisAnalysis } from '../buy-thesis/types';
-import { defaultFinishKey, orderedFinishKeys, sameFinish } from '../../utils/cardPrice';
-import { fetchCardQuote, isAmbiguousQuote, type ServerCardQuote } from './quote';
+import { orderedFinishKeys, sameFinish } from '../../utils/cardPrice';
+import {
+  fetchCardQuote,
+  isAmbiguousQuote,
+  type AmbiguousCardQuote,
+  type ServerCardQuote,
+} from './quote';
 
 export type AnyCard = PokemonCard | OnePieceCard;
 
@@ -51,9 +56,17 @@ export function finishOptions(card: AnyCard | null, isOP: boolean): FinishOption
   const pokemon = card as PokemonCard;
   const prices = pokemon.tcgplayer?.prices ?? {};
   // Fixed, price-independent order shared with the quote endpoints.
-  const keys = orderedFinishKeys(pokemon);
+  const ordered = orderedFinishKeys(pokemon);
   const pref = pokemon.preferredVariant;
-  if (pref && !keys.some((key) => sameFinish(key, pref))) keys.push(pref);
+  if (pref && !ordered.some((key) => sameFinish(key, pref))) ordered.push(pref);
+  // One option per print: `holofoil` and `unlimitedHolofoil` name the same
+  // print, so keep one, preferring the key that names its edition.
+  const keys: string[] = [];
+  for (const key of ordered) {
+    const at = keys.findIndex((kept) => sameFinish(kept, key));
+    if (at < 0) keys.push(key);
+    else if (NAMES_EDITION.test(key) && !NAMES_EDITION.test(keys[at])) keys[at] = key;
+  }
   if (keys.length === 0) keys.push('normal');
   return keys.map((key) => {
     const p =
@@ -72,14 +85,18 @@ export function finishOptions(card: AnyCard | null, isOP: boolean): FinishOption
   });
 }
 
+const NAMES_EDITION = /^(unlimited|1st|first)/i;
+
 /**
- * The finish shown before the collector picks one: the card's preferred
- * variant, else the first in the fixed order. It never depends on which
- * finish is most expensive today, so a price move cannot change the default.
+ * The finish shown before the collector picks one: the finish the URL names
+ * (matched by print, not spelling), else the first in the fixed order the
+ * quote resolver defaults to. The record's preferredVariant is not used: the
+ * backend has set it from the dearest listing, and a price move must never
+ * change which print a page opens on.
  */
-function defaultFinish(card: PokemonCard, options: FinishOption[]): string {
-  const key = defaultFinishKey(card);
-  return options.find((o) => o.key === key)?.key ?? options[0]?.key ?? 'normal';
+export function initialFinish(options: FinishOption[], requested?: string | null): string {
+  const named = requested ? options.find((o) => sameFinish(o.key, requested)) : undefined;
+  return named?.key ?? options[0]?.key ?? 'normal';
 }
 
 /** Identity of everything finish-specific on the page. */
@@ -139,7 +156,8 @@ interface ResearchState {
   card: AnyCard | null;
   cardLoading: boolean;
   cardMissing: boolean;
-  history: Array<{ date: string; price: number }>;
+  /** Chart points; a restated point carries the day its figure was really read. */
+  history: Array<{ date: string; price: number; carriedForward?: boolean; observedDay?: string }>;
   historyLoading: boolean;
   graded: GradedPriceResult | null;
   spreads: GradedSpreadSummary | null;
@@ -154,6 +172,8 @@ interface ResearchState {
   serverQuote: ServerCardQuote | null;
   /** The id is shared by several printings; nothing is chosen by price. */
   quoteAmbiguous: boolean;
+  /** Printings that share the image id when the quote was ambiguous (One Piece parallels). */
+  quoteCandidates: AmbiguousCardQuote['candidates'];
   /**
    * Which identity each slice was loaded for. A slice whose key is not the
    * current card (and finish) is never returned, so an old chart, guide or
@@ -172,7 +192,12 @@ interface ResearchState {
  * Each source is independent: one failing never blanks the others, and
  * nothing is synthesised when a source is empty.
  */
-export function useCardResearch(id: string, stub: AnyCard | undefined) {
+export function useCardResearch(
+  id: string,
+  stub: AnyCard | undefined,
+  /** Finish named by the URL (`?finish=`); used until the collector picks one. */
+  requestedFinish?: string | null
+) {
   const isOP = isOnePieceCardLike(stub, id);
   const [state, setState] = useState<ResearchState>(() => ({
     card: stub && stub.id === id ? stub : null,
@@ -191,6 +216,7 @@ export function useCardResearch(id: string, stub: AnyCard | undefined) {
     thesisError: null,
     serverQuote: null,
     quoteAmbiguous: false,
+    quoteCandidates: [],
     historyKey: null,
     gradedKey: null,
     gradedHistoryKey: null,
@@ -238,7 +264,7 @@ export function useCardResearch(id: string, stub: AnyCard | undefined) {
   const activeFinish = finishKnown
     ? finish
     : card && !isOP
-      ? defaultFinish(card as PokemonCard, finishes)
+      ? initialFinish(finishes, requestedFinish)
       : 'normal';
   const key = researchKey(id, activeFinish);
   const cardId = card?.id ?? null;
@@ -288,12 +314,14 @@ export function useCardResearch(id: string, stub: AnyCard | undefined) {
         patch({
           serverQuote: result && !isAmbiguousQuote(result) ? result : null,
           quoteAmbiguous: ambiguous,
+          quoteCandidates: result && isAmbiguousQuote(result) ? result.candidates : [],
           quoteKey: key,
         });
       })
       .catch(() => {
         // The page falls back to the finish's own series; nothing is invented.
-        if (!ac.signal.aborted) patch({ serverQuote: null, quoteAmbiguous: false, quoteKey: key });
+        if (!ac.signal.aborted)
+          patch({ serverQuote: null, quoteAmbiguous: false, quoteCandidates: [], quoteKey: key });
       });
     return () => ac.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -422,6 +450,7 @@ export function useCardResearch(id: string, stub: AnyCard | undefined) {
     serverQuote,
     quoteLoading: Boolean(card) && state.quoteKey !== key,
     quoteAmbiguous: state.quoteKey === key && state.quoteAmbiguous,
+    quoteCandidates: state.quoteKey === key ? state.quoteCandidates : [],
     /** `${id}|${finish}` identity the returned slices belong to. */
     researchKey: key,
     isOP,

@@ -104,8 +104,14 @@ function stable(value: unknown): string {
 const parse = <T>(json: string | null, fallback: T): T =>
   json ? (JSON.parse(json) as T) : fallback;
 
+/** The driver's errors can come from another realm (a test runner's sandbox), so no instanceof. */
+const errorMessage = (error: unknown): string | null => {
+  const message = (error as { message?: unknown } | null)?.message;
+  return typeof message === 'string' ? message : null;
+};
+
 const isUniqueViolation = (error: unknown): boolean =>
-  error instanceof Error && /UNIQUE constraint failed/.test(error.message);
+  /UNIQUE constraint failed/.test(errorMessage(error) ?? '');
 
 const text = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() !== '' ? value : null;

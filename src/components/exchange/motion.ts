@@ -11,13 +11,23 @@ export const MOTION = {
   quick: 160,
   /** An element travelling to a new position. */
   travel: 220,
-  /** A rare larger reveal. */
-  reveal: 320,
+  /** A rare larger reveal. Capped at 220 ms like all kit motion (120-220 ms). */
+  reveal: 220,
 } as const;
 
 export const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
 
+/**
+ * True when the device asks for reduced motion, or when the collector chose
+ * calm motion in Settings (mirrored onto <html data-motion="reduce">).
+ */
 export function prefersReducedMotion(): boolean {
+  if (
+    typeof document !== 'undefined' &&
+    document.documentElement.getAttribute('data-motion') === 'reduce'
+  ) {
+    return true;
+  }
   return (
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&

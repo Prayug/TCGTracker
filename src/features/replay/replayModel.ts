@@ -139,6 +139,19 @@ export interface ReplayAddress {
 const isHorizon = (value: number): value is journal.ReplayHorizon =>
   (journal.REPLAY_HORIZONS as readonly number[]).indexOf(value) >= 0;
 
+/**
+ * Whether something stored for `other` may be shown for `print`: same game and
+ * card, and the same finish unless either side names none (the server lists
+ * finish-less records for every finish of the card).
+ */
+export function samePrint(other: journal.PrintRef, print: journal.PrintRef): boolean {
+  return (
+    other.game === print.game &&
+    other.cardId === print.cardId &&
+    (other.finish == null || print.finish == null || other.finish === print.finish)
+  );
+}
+
 /** Reads a replay address. A missing, malformed or future date falls back to today. */
 export function parseReplayAddress(
   cardId: string,

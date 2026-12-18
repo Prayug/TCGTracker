@@ -88,6 +88,7 @@ export function StepPriceChart({
   onCursorDay,
   markers,
   emptyText,
+  domain,
 }: {
   series: PriceSeries[];
   height?: number;
@@ -101,6 +102,12 @@ export function StepPriceChart({
   markers?: ChartMarker[];
   /** Said in place of the chart when no series has an observation. */
   emptyText?: string;
+  /**
+   * Hold the axes still while points arrive (a replay reveal): the chart spans
+   * at least these days (ISO) and prices, and grows only if a point falls
+   * outside them.
+   */
+  domain?: { from?: string; to?: string; min?: number; max?: number };
 }) {
   const id = useId();
   const ref = useRef<SVGSVGElement>(null);
@@ -123,10 +130,14 @@ export function StepPriceChart({
   );
 
   const all = prepared.flatMap((s) => s.pts);
-  const tMin = Math.min(...all.map((p) => p.t));
-  const tMax = Math.max(...all.map((p) => p.t));
-  const vMinRaw = Math.min(...all.map((p) => p.v));
-  const vMaxRaw = Math.max(...all.map((p) => p.v));
+  const dayT = (day?: string) => (day ? Date.parse(`${toIsoDate(day)}T12:00:00Z`) : NaN);
+  const keep = (v: number | undefined) => (v != null && Number.isFinite(v) && v > 0 ? [v] : []);
+  const fixedT = [dayT(domain?.from), dayT(domain?.to)].filter((t) => Number.isFinite(t));
+  const fixedV = [...keep(domain?.min), ...keep(domain?.max)];
+  const tMin = Math.min(...all.map((p) => p.t), ...fixedT);
+  const tMax = Math.max(...all.map((p) => p.t), ...fixedT);
+  const vMinRaw = Math.min(...all.map((p) => p.v), ...fixedV);
+  const vMaxRaw = Math.max(...all.map((p) => p.v), ...fixedV);
   const pad = (vMaxRaw - vMinRaw) * 0.12 || vMaxRaw * 0.08 || 1;
   const vMin = Math.max(0, vMinRaw - pad);
   const vMax = vMaxRaw + pad;

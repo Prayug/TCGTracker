@@ -18,8 +18,10 @@
  * months, so the window is also bounded in days: a print older than
  * `maxAgeDays` no longer counts, and a series quiet for longer than that is
  * judged against its last accepted print alone. Every value carries the date
- * of the accepted print it reports (`observedOn`), so a held-back print or a
- * lagging median is never mistaken for a price printed that day.
+ * of the newest accepted print behind it (`observedOn`), so a value that only
+ * an old print supports (a spike held back on a quiet series) is never
+ * mistaken for a fresh price. A week-long median on a daily feed is dated by
+ * its newest print: its age is the smoothing, not staleness.
  *
  * It cannot fix multi-week regime switches, so a series with two
  * opposite-sign confirmed moves inside 30 days is flagged `lowConfidence`.
@@ -32,9 +34,9 @@ export interface DailyPoint {
 
 export interface CleanPoint extends DailyPoint {
   /**
-   * Date of the accepted print the value reports: the day itself for a print
-   * that was accepted at the current level, earlier while a print is held back
-   * or while the median still sits on an older print.
+   * Date of the newest accepted print the value is computed from: the day
+   * itself when that day's print was accepted, earlier while prints are held
+   * back.
    */
   observedOn: string;
 }
@@ -80,22 +82,11 @@ interface Accepted {
   x: number;
 }
 
-/**
- * Median log price of the accepted prints, and the date of the print it
- * reports: the newest print at the median level, or the older of the two
- * middle prints when the median falls between two different prices.
- */
-function medianPrint(prints: Accepted[]): { x: number; observedOn: string } {
-  const sorted = [...prints].sort((a, b) => a.x - b.x || a.day - b.day);
-  const m = Math.floor(sorted.length / 2);
-  const hi = sorted[m];
-  const lo = sorted.length % 2 ? hi : sorted[m - 1];
-  if (lo.x !== hi.x) {
-    return { x: (lo.x + hi.x) / 2, observedOn: lo.day < hi.day ? lo.date : hi.date };
-  }
-  let newest = hi;
-  for (const p of prints) if (p.x === hi.x && p.day > newest.day) newest = p;
-  return { x: hi.x, observedOn: newest.date };
+/** Median log price of the accepted prints. */
+function medianLog(prints: Accepted[]): number {
+  const s = prints.map((p) => p.x).sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
 export function cleanDailySeries(
@@ -112,7 +103,10 @@ export function cleanDailySeries(
   const confirmedMoves: CleanResult['confirmedMoves'] = [];
   const points: CleanPoint[] = [];
 
-  /** Accepted prints that still count on `day`: at most `window`, none older than `maxAgeDays`. */
+  /**
+   * Accepted prints that still count on `day`, oldest first: at most `window`,
+   * none older than `maxAgeDays`, and never fewer than the newest one.
+   */
   const windowOn = (day: number): Accepted[] => {
     const tail = history.slice(-options.window);
     const recent = tail.filter((h) => day - h.day <= options.maxAgeDays);
@@ -124,7 +118,7 @@ export function cleanDailySeries(
     if (history.length === 0) {
       history.push(print);
     } else {
-      const ref = medianPrint(windowOn(print.day)).x;
+      const ref = medianLog(windowOn(print.day));
       if (Math.abs(print.x - ref) <= options.maxDeviation) {
         history.push(print);
         pending = null;
@@ -142,11 +136,11 @@ export function cleanDailySeries(
         rejected++;
       }
     }
-    const reported = medianPrint(windowOn(print.day));
+    const counted = windowOn(print.day);
     points.push({
       date: p.date,
-      price: Math.round(Math.exp(reported.x) * 100) / 100,
-      observedOn: reported.observedOn,
+      price: Math.round(Math.exp(medianLog(counted)) * 100) / 100,
+      observedOn: counted[counted.length - 1].date,
     });
   }
 

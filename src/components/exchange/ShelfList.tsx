@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils';
 import { Artwork, type ArtworkSource } from './Artwork';
-import { Price } from './Price';
+import { Delta, Price } from './Price';
 import { toRoman } from './rangeMath';
 
 export interface ShelfItem {
@@ -12,14 +12,21 @@ export interface ShelfItem {
   meta?: string;
   /** Dollars; null when no price is on file. */
   price?: number | null;
+  /**
+   * Optional move over a window, shown under the price like `CardRow`'s change:
+   * an arrow and a signed percent, so colour is never the only cue. `pct` null
+   * says "No 7d change on file". Leave it out for no change line at all.
+   */
+  change?: { pct: number | null; period: string } | null;
   /** The print could not be loaded; the row says so and cannot be chosen. */
   missing?: boolean;
 }
 
 /**
  * "On the shelf": a short numbered list of reference prints, each with its
- * thumbnail, catalogue line and price. Choosing one makes it the featured
- * print. It is the quiet column under Home's search.
+ * thumbnail, catalogue line and price (and, when given, its move over a
+ * window, for lists such as "Moving this week"). Choosing one makes it the
+ * featured print. It is the quiet column under Home's search.
  */
 export function ShelfList({
   items,
@@ -84,8 +91,21 @@ export function ShelfList({
                     <span className="skeleton block h-4 w-2/3 rounded" aria-hidden />
                   )}
                 </span>
-                <span className="pr-1">
+                <span className="pr-1 text-right">
                   {item.name && !hideMoney ? <Price value={item.price} size="sm" /> : null}
+                  {item.name && !hideMoney && item.change ? (
+                    item.change.pct == null ? (
+                      <span className="block text-[12px] text-ink-muted">
+                        No {item.change.period} change on file
+                      </span>
+                    ) : (
+                      <Delta
+                        pct={item.change.pct}
+                        period={item.change.period}
+                        className="flex justify-end"
+                      />
+                    )
+                  ) : null}
                 </span>
               </button>
             </li>

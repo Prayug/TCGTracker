@@ -82,7 +82,9 @@ class VaultService {
     quantity: number = 1,
     condition: CardCondition = 'raw',
     notes?: string,
-    game: 'pokemon' | 'onepiece' = 'pokemon'
+    game: 'pokemon' | 'onepiece' = 'pokemon',
+    /** The exact finish chosen (a price key such as `unlimitedHolofoil`); recorded as the lot's variant. */
+    variant: string | null = null
   ): VaultCard {
     const cardWithImages = withResolvedCardImages(card);
     const cost = normalizePurchasePrice(purchasePrice);
@@ -97,6 +99,7 @@ class VaultService {
       condition,
       notes,
       game,
+      ...(variant ? { variant } : {}),
     };
 
     // One acquisition is one lot: a second purchase of the same card never merges into the first.

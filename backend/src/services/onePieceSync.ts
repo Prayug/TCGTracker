@@ -4,6 +4,7 @@ import { allDbRows, runDb } from '../utils/dbAsync';
 import { isSkippedDbJob, withDbJobLock } from '../utils/dbJobLock';
 import { getAllOptcgCards } from './providers/onePieceOptcgClient';
 import { mapRawToCatalogFields } from './onePieceMapper';
+import { notifyMarketDataChanged } from './moverSummaryService';
 
 interface SyncOnePieceResult {
   setsProcessed: number;
@@ -138,6 +139,8 @@ export const syncOnePieceData = async (): Promise<SyncOnePieceResult> => {
           }
         });
       });
+      // The batch is committed: stored mover summaries recheck on their next read.
+      if (pricesRecorded > 0) notifyMarketDataChanged();
 
       await runDb(
         db,

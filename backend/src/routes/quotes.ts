@@ -24,7 +24,7 @@ import { listQuarantine, quarantineMapping, releaseMapping } from '../pricing/ma
  *   GET  /api/quotes/compare/:cardId     two purposes for one print, reconciled
  *   GET  /api/quotes/batch?ids=a,b,c     compact quotes for a list
  *   POST /api/quotes/batch               the same, with per-item finish and purpose
- *   GET  /api/quotes/quarantine          provider joins under review
+ *   GET  /api/quotes/quarantine          provider joins under review (admin)
  */
 
 const MAX_BATCH = 100;
@@ -263,7 +263,9 @@ export function createQuotesRouter(clock: QuoteClock = { now: () => new Date() }
     );
   });
 
-  router.get('/quarantine', async (req: Request, res: Response) => {
+  // The review queue names provider products and the evidence against them:
+  // admins only, like the routes that change it.
+  router.get('/quarantine', authenticate, requireAdmin, async (req: AuthRequest, res: Response) => {
     const status = text(req.query.status);
     try {
       const entries = await listQuarantine(

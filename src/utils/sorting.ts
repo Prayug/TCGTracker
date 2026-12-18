@@ -99,10 +99,16 @@ function primaryOrder(
   }
 }
 
+/** The search named this print exactly (its code or image id); the server marks it. */
+const exactMatch = (card: AnyCard): boolean =>
+  (card as { searchMatch?: { exact?: unknown } }).searchMatch?.exact === true;
+
 /**
  * Sorts a complete in-memory result set (One Piece, and Pokémon results from a
- * server without the catalog query). Unknown values go last in both directions,
- * and ties fall back to name then id so the order is the same on every render.
+ * server without the catalog query). Prints the search named exactly lead every
+ * sort, as they do in the catalog query. Unknown values go last in both
+ * directions, and ties fall back to name then id so the order is the same on
+ * every render.
  */
 export function sortCards(
   cards: AnyCard[],
@@ -111,6 +117,9 @@ export function sortCards(
 ): AnyCard[] {
   return [...cards].sort(
     (a, b) =>
-      primaryOrder(a, b, sort, game) || collator.compare(a.name, b.name) || ascending(a.id, b.id)
+      Number(exactMatch(b)) - Number(exactMatch(a)) ||
+      primaryOrder(a, b, sort, game) ||
+      collator.compare(a.name, b.name) ||
+      ascending(a.id, b.id)
   );
 }

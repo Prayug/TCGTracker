@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { Artwork } from '../Artwork';
 import { CardRow, CardRowList, type CardRowItem } from '../CardRow';
 import { EvidenceSnippet } from '../EvidenceSnippet';
+import { FeaturedPrint } from '../FeaturedPrint';
 import { ConditionPicker } from '../Fields';
 import { MiniSeries } from '../MiniSeries';
 import { PriceReceipt } from '../PriceReceipt';
@@ -192,7 +193,15 @@ describe('CardRow', () => {
             <p>Opened detail</p>
           </CardRow>
           <CardRow
-            item={{ ...item, id: 'zz1-8', price: null, change: null, owned: 0, pocket: null }}
+            item={{
+              ...item,
+              id: 'zz1-8',
+              number: '8/100',
+              price: null,
+              change: null,
+              owned: 0,
+              pocket: null,
+            }}
           >
             <p>Second detail</p>
           </CardRow>
@@ -259,6 +268,95 @@ describe('PrintStrip and FamilyScale', () => {
     expect(holder).toHaveFocus();
     await userEvent.keyboard('{End}');
     expect(onSelect).toHaveBeenLastCalledWith('jp');
+  });
+
+  it('rests on the first spine and frame, pages to the last inside the strip and follows the selection', async () => {
+    // Eight frames at a phone width: 358px of strip showing 700px of frames.
+    const eight: PrintFrame[] = Array.from({ length: 8 }, (_, i) => ({
+      key: `f${i}`,
+      kind: 'finish',
+      art,
+      label: `Print ${i + 1}`,
+      price: 10 + i,
+      band,
+    }));
+    const { rerender } = render(
+      <PrintStrip frames={eight} selectedKey="f0" onSelect={() => undefined} label="Family" />
+    );
+    const strip = screen.getByRole('group', { name: 'Family' });
+    const spine = strip.querySelector<HTMLElement>('[data-spine]');
+    // The strip opens with the set spine, then frame 01; nothing snaps the resting position.
+    expect(spine).toHaveTextContent('ZZ1');
+    expect(strip.firstElementChild?.firstElementChild).toBe(spine);
+    const first = screen.getByRole('button', { name: /^Frame 01/ });
+    expect(spine!.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(strip.outerHTML).not.toMatch(/\bsnap-/);
+    // While everything fits there are no arrows.
+    expect(screen.queryByRole('button', { name: 'More frames' })).not.toBeInTheDocument();
+
+    // Lay the strip out like a 390px phone: spine 0-24, frame i at 32 + 80i, 72 wide.
+    let left = 0;
+    const box = (x: number, width: number) =>
+      ({
+        left: 16 + x - left,
+        right: 16 + x - left + width,
+        width,
+        top: 0,
+        bottom: 100,
+      }) as DOMRect;
+    Object.defineProperties(strip, {
+      clientWidth: { configurable: true, get: () => 358 },
+      scrollWidth: { configurable: true, get: () => 700 },
+      scrollLeft: {
+        configurable: true,
+        get: () => left,
+        set: (v: number) => {
+          left = v;
+        },
+      },
+    });
+    const move = (to: number) => {
+      left = Math.max(0, Math.min(700 - 358, to));
+      strip.dispatchEvent(new Event('scroll'));
+    };
+    const scrollBy = vi.fn((o: ScrollToOptions) => move(left + (o.left ?? 0)));
+    const scrollTo = vi.fn((o: ScrollToOptions) => move(o.left ?? 0));
+    Object.assign(strip, { scrollBy, scrollTo, getBoundingClientRect: () => box(left, 358) });
+    spine!.getBoundingClientRect = () => box(0, 24);
+    strip.querySelectorAll('li').forEach((li, i) => {
+      li.getBoundingClientRect = () => box(32 + i * 80, 72);
+    });
+    act(() => {
+      strip.dispatchEvent(new Event('scroll'));
+    });
+
+    expect(screen.getByText(/swipe for more/)).toBeInTheDocument();
+    const earlier = screen.getByRole('button', { name: 'Earlier frames' });
+    const more = screen.getByRole('button', { name: 'More frames' });
+    expect(earlier).toBeDisabled();
+    expect(more).toBeEnabled();
+    // 44px touch targets on phones, the only place the arrows show.
+    expect(more.className).toMatch(/\bh-11\b/);
+    expect(more.className).toMatch(/\bw-11\b/);
+    await userEvent.click(more);
+    await userEvent.click(more);
+    expect(scrollBy.mock.calls[0][0].left).toBeGreaterThan(0);
+    expect(left).toBe(700 - 358);
+    expect(more).toBeDisabled();
+    expect(earlier).toBeEnabled();
+
+    // Choosing a frame elsewhere (the scale, the featured art) brings it into view in
+    // the strip, and choosing the first frame again brings back its spine.
+    act(() => move(0));
+    rerender(
+      <PrintStrip frames={eight} selectedKey="f7" onSelect={() => undefined} label="Family" />
+    );
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 306, behavior: 'smooth' });
+    rerender(
+      <PrintStrip frames={eight} selectedKey="f0" onSelect={() => undefined} label="Family" />
+    );
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, behavior: 'smooth' });
+    expect(left).toBe(0);
   });
 
   it('puts priced frames on one scale and names the ones left off', () => {
@@ -367,7 +465,11 @@ describe('observed series', () => {
 
 describe('Artwork, shelf and fields', () => {
   it('draws a plate with the real number, set code and print name when there is no art', () => {
-    render(<Artwork card={art} printName="Reverse Holofoil" />);
+    const { container } = render(<Artwork card={art} printName="Reverse Holofoil" />);
+    // It walks this exact card's own image URLs first; when every one fails it draws the plate.
+    for (let i = 0; i < 10 && container.querySelector('img'); i += 1) {
+      fireEvent.error(container.querySelector('img')!);
+    }
     const plate = screen.getByRole('img', { name: 'Test Print, ZZ1 7: no artwork on file' });
     expect(within(plate).getByText('ZZ1')).toBeInTheDocument();
     expect(within(plate).getAllByText('7').length).toBeGreaterThanOrEqual(1);
@@ -393,6 +495,53 @@ describe('Artwork, shelf and fields', () => {
     await userEvent.click(screen.getByRole('button', { name: /First/ }));
     expect(onPick).toHaveBeenCalledWith('a');
     expect(screen.getByRole('button', { name: /did not load/ })).toBeDisabled();
+  });
+
+  it('shows a move on a shelf row with an arrow and a sign, and says when none is on file', () => {
+    const items = [
+      { id: 'a', art, name: 'First', price: 3, change: { pct: 12.34, period: '7d' } },
+      { id: 'b', art, name: 'Second', price: 4, change: { pct: -3, period: '7d' } },
+      { id: 'c', art, name: 'Third', price: 5, change: { pct: null, period: '7d' } },
+      { id: 'd', art, name: 'Fourth', price: 6 },
+    ];
+    const { rerender } = render(<ShelfList items={items} onPick={() => undefined} />);
+    const first = screen.getByRole('button', { name: /First/ });
+    expect(within(first).getByText('+12.3%')).toBeInTheDocument();
+    expect(within(first).getByText('+12.3%').closest('span')?.querySelector('svg')).toBeTruthy();
+    expect(within(screen.getByRole('button', { name: /Second/ })).getByText('-3.0%')).toBeTruthy();
+    expect(
+      within(screen.getByRole('button', { name: /Third/ })).getByText('No 7d change on file')
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('button', { name: /Fourth/ })).queryByText(/%|change/)
+    ).toBeNull();
+    rerender(<ShelfList items={items} onPick={() => undefined} hideMoney />);
+    expect(screen.queryByText('+12.3%')).not.toBeInTheDocument();
+    expect(screen.queryByText('No 7d change on file')).not.toBeInTheDocument();
+  });
+
+  it('names the frame under the featured art, without a counter for a single print', () => {
+    const items = frames.slice(0, 2).map((frame) => ({
+      frame,
+      name: 'Test Print',
+      caption: ['Test Set', 'No. 7'],
+      series: [],
+    }));
+    const { rerender } = render(
+      <FeaturedPrint items={items} selectedKey="raw" onSelect={() => undefined} label="Family" />
+    );
+    expect(screen.getByText('01 of 02')).toBeInTheDocument();
+    rerender(
+      <FeaturedPrint
+        items={items.slice(0, 1)}
+        selectedKey="raw"
+        onSelect={() => undefined}
+        label="Family"
+      />
+    );
+    expect(screen.queryByText(/01 of 01/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Family' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('Holofoil, raw').length).toBeGreaterThanOrEqual(1);
   });
 
   it('picks a condition with one press', async () => {

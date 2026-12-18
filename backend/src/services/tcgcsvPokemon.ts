@@ -11,6 +11,7 @@
  */
 import { getDb } from '../db/database';
 import { logger } from '../utils/logger';
+import { notifyMarketDataChanged } from './moverSummaryService';
 import {
   ArchivePriceRow,
   POKEMON_CATEGORY_ID,
@@ -143,6 +144,8 @@ export async function writeTcgcsvRows(
     await exec('ROLLBACK');
     throw err;
   }
+  // Once per committed batch: stored mover summaries recheck on their next read.
+  notifyMarketDataChanged();
   return { written: values.length, unmapped };
 }
 

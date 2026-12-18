@@ -42,6 +42,9 @@ export default defineConfig(({ mode }) => {
   server: {
     // Expose on LAN so phone QR capture can open http://<your-ip>:5173/capture/...
     host: true,
+    // Scratch output of isolated runs (temp databases, screenshots, logs) must
+    // not trigger reloads or dependency re-optimisation.
+    watch: { ignored: ['**/.isolated/**'] },
     proxy: {
       '/api/psa': {
         target: 'https://www.psacard.com',

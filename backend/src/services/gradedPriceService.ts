@@ -21,6 +21,7 @@ import {
   Psa10ListingQuote,
 } from './ebayBrowseClient';
 import { isOnePieceCatalogId, parseOnePieceCatalogId } from './onePieceCatalogId';
+import { notifyMarketDataChanged } from './moverSummaryService';
 
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12;
 const LISTED_TTL_MS = 1000 * 60 * 60 * 12;
@@ -370,6 +371,7 @@ export const snapshotAllGradedPricesToHistory = async (
     upserted: result.changes,
     cards: cards?.n ?? 0,
   });
+  if (result.changes > 0) notifyMarketDataChanged();
 
   return { upserted: result.changes, cards: cards?.n ?? 0, date };
 };
@@ -429,6 +431,7 @@ export const backfillGradedHistoryFromCache = async (): Promise<{
     upserted: result.changes,
     cards: cards?.n ?? 0,
   });
+  if (result.changes > 0) notifyMarketDataChanged();
 
   return { upserted: result.changes, cards: cards?.n ?? 0 };
 };

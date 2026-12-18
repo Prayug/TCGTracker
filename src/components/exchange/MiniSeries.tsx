@@ -140,7 +140,7 @@ export function MiniSeries({
         role="img"
         tabIndex={0}
         aria-label={`${label}: observed prices in ${unit}, ${shortDate(stats.first.date, true)} to ${shortDate(stats.last.date, true)}. ${summary}${gapNote} Left and right arrow keys read each observation.`}
-        className="block touch-pan-y text-ink-primary outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
+        className="block max-w-full touch-pan-y text-ink-primary outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
         onPointerDown={onPointer}
         onPointerMove={onPointer}
         onPointerLeave={(e) => e.pointerType === 'mouse' && setDay(null)}

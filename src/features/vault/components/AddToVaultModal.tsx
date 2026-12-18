@@ -4,7 +4,9 @@ import { GradingResult } from '../../../types/grading';
 import { vaultService } from '../../../services/vaultService';
 import { markOnboardingStep } from '../../../components/common/OnboardingChecklist';
 import { Modal } from '../../../components/common/Modal';
-import { pokemonApi } from '../../../services/pokemonApi';
+import { getCardQuote } from '../../../utils/cardPrice';
+import { VaultLocalError } from '../sync';
+import { finishName } from '../lots/lotModel';
 import { useToast } from '../../../components/common/Toast';
 import { CardArt } from '../../../components/exchange/CardArt';
 import { formatCurrency } from '../../../utils/cardDisplay';
@@ -23,6 +25,18 @@ interface AddToVaultModalProps {
   initialPurchasePrice?: number;
   /** Attach AI grading result to the vault entry on save. */
   gradingResult?: GradingResult;
+  /**
+   * The exact finish the collector chose (a price key such as
+   * `unlimitedHolofoil`). It is recorded as the lot's variant and is the only
+   * finish the market reference is read for; the modal never picks another.
+   */
+  finish?: string | null;
+  /**
+   * The caller's market reference for that finish, in integer cents (`null`:
+   * no quote for it). When omitted the card record is read for `finish`
+   * through the shared quote reader.
+   */
+  marketReferenceCents?: number | null;
 }
 
 export const AddToVaultModal: React.FC<AddToVaultModalProps> = ({
@@ -35,6 +49,8 @@ export const AddToVaultModal: React.FC<AddToVaultModalProps> = ({
   initialNotes,
   initialPurchasePrice,
   gradingResult,
+  finish,
+  marketReferenceCents,
 }) => {
   const [purchasePrice, setPurchasePrice] = useState('');
   const [quantity, setQuantity] = useState(1);
@@ -87,7 +103,8 @@ export const AddToVaultModal: React.FC<AddToVaultModalProps> = ({
         quantity,
         condition,
         notes || undefined,
-        game
+        game,
+        finish ?? null
       );
       if (gradingResult) {
         vaultService.updateVaultCard(entry.id, { gradingResult }, game);
@@ -101,8 +118,12 @@ export const AddToVaultModal: React.FC<AddToVaultModalProps> = ({
       if (onSuccess) onSuccess();
       onClose();
     } catch (error) {
-      showToast('Error adding card to vault. Please try again.', 'error');
-      console.error(error);
+      showToast(
+        error instanceof VaultLocalError
+          ? error.message
+          : 'Error adding card to vault. Please try again.',
+        'error'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -115,7 +136,13 @@ export const AddToVaultModal: React.FC<AddToVaultModalProps> = ({
 
   if (!card) return null;
 
-  const marketRef = card.marketPrice || pokemonApi.extractCardPrice(card);
+  // Exactly the finish we were given: an explicit finish reads only its own listing.
+  const marketRefCents =
+    marketReferenceCents !== undefined
+      ? marketReferenceCents
+      : getCardQuote(card, finish ?? null).cents;
+  const marketRef = marketRefCents != null && marketRefCents > 0 ? marketRefCents / 100 : null;
+  const finishLabel = finish ? finishName(finish) : null;
   const parsedPrice = purchasePrice.trim() === '' ? NaN : parseFloat(purchasePrice);
   const costKnown = Number.isFinite(parsedPrice) && parsedPrice >= 0;
   const totalCost = costKnown ? parsedPrice * quantity : null;
@@ -173,12 +200,17 @@ export const AddToVaultModal: React.FC<AddToVaultModalProps> = ({
               {card.number ? ` · No. ${card.number}` : ''}
               {card.rarity ? ` · ${card.rarity}` : ''}
             </p>
-            {marketRef > 0 ? (
-              <p className="mt-2 text-meta text-ink-muted">
-                Market reference{' '}
-                <span className="font-mono text-ink-secondary">{formatCurrency(marketRef)}</span>
-              </p>
+            {finishLabel ? (
+              <p className="text-meta text-ink-secondary">Finish: {finishLabel}</p>
             ) : null}
+            <p className="mt-2 text-meta text-ink-muted">
+              Market reference{finishLabel ? ` · ${finishLabel}` : ''}{' '}
+              {marketRef != null ? (
+                <span className="font-mono text-ink-secondary">{formatCurrency(marketRef)}</span>
+              ) : (
+                <span className="text-ink-secondary">no quote for this finish</span>
+              )}
+            </p>
           </div>
         </div>
 

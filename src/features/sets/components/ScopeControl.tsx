@@ -32,6 +32,7 @@ export function ScopeControl({
   roleCounts,
   rarities,
   onChange,
+  unit = 'finish',
 }: {
   scope: SetScope;
   /** Summary under the current scope. */
@@ -40,6 +41,8 @@ export function ScopeControl({
   roleCounts: Partial<Record<SlotRole, number>>;
   rarities: string[];
   onChange: (next: SetScope) => void;
+  /** What tells copies of one card apart: a Pokemon finish, a One Piece print. */
+  unit?: 'finish' | 'print';
 }) {
   const id = useId();
   const roles = (Object.keys(roleCounts) as SlotRole[]).filter((r) => (roleCounts[r] ?? 0) > 0);
@@ -70,8 +73,8 @@ export function ScopeControl({
 
   const matching =
     summary.matching === 'any-print'
-      ? 'Any finish of a card fills its slot.'
-      : 'Each copy fills only the slot of its own finish.';
+      ? `Any ${unit} of a card fills its slot.`
+      : `Each copy fills only the slot of its own ${unit}.`;
 
   return (
     <section aria-labelledby={`${id}-h`} className="border-y border-rule py-3">

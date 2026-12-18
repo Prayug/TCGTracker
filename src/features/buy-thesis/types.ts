@@ -51,6 +51,10 @@ export interface BuyThesisAnalysis {
     mid: number;
     high: number;
     method: string;
+    /** Quotes in the window, when the service reports them. */
+    observations?: number;
+    /** Most quotes sit at one price, so the band collapses to it. */
+    concentrated?: boolean;
   } | null;
   signals: BuyThesisSignal[];
   fakeOpportunityFlags: Array<{

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, Download, Heart, Plus } from 'lucide-react';
 import { AddToVaultModal } from '../../vault/components/AddToVaultModal';
@@ -45,7 +45,7 @@ import {
   type SetSlotView,
 } from '../scope/setView';
 import { moneyText, slotCard, wantedLine } from '../scope/handoff';
-import { scopeExportFilename, scopeExportRows } from '../scope/scopeExport';
+import { scopeCsv, scopeExportFilename, scopeExportRows } from '../scope/scopeExport';
 
 interface SetDetailProps {
   setId: string;
@@ -74,10 +74,10 @@ function slotPrice(status: SlotStatus): number | null {
 }
 
 function downloadCsv(name: string, rows: string[][]) {
-  const csv = rows
-    .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
-    .join('\n');
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  // The byte-order mark lets spreadsheets read Japanese and accented names as UTF-8.
+  const url = URL.createObjectURL(
+    new Blob(['\uFEFF', scopeCsv(rows)], { type: 'text/csv;charset=utf-8' })
+  );
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
@@ -139,25 +139,39 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
       { replace: true, preventScrollReset: true }
     );
 
+  const requestRef = useRef(0);
+  const shownKeyRef = useRef<string | null>(null);
   const reload = useCallback(async () => {
+    const request = ++requestRef.current;
+    const key = `${game}|${setId}`;
+    if (shownKeyRef.current !== key) {
+      // Another set or game: never show the previous one's cards while this one loads.
+      shownKeyRef.current = key;
+      setCards([]);
+      setMeta(null);
+    }
+    const stale = () => request !== requestRef.current;
     setLoading(true);
     setError(null);
     try {
       setWish(setWishlistService.getWishlistForSet(setId));
       if (isOnePiece) {
         const op = await onePieceApi.getSetCards(setId);
+        if (stale()) return;
         setCards(op as unknown as SetTrackerCard[]);
         setMeta(null);
       } else {
         const res = await setTrackerService.getSetCards(setId);
+        if (stale()) return;
         setMeta(res.set);
         setCards(res.cards);
       }
       setVaultEntries(vaultService.getVaultCards(game));
     } catch (e) {
+      if (stale()) return;
       setError((e as Error).message || 'This set did not load.');
     } finally {
-      setLoading(false);
+      if (!stale()) setLoading(false);
     }
   }, [setId, isOnePiece, game]);
 
@@ -319,6 +333,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
           roleCounts={roleCounts}
           rarities={rarities}
           onChange={setScope}
+          unit={isOnePiece ? 'print' : 'finish'}
         />
         {basis === 'prices' && (roleCounts.reverse ?? 0) > 0 ? (
           <p className="mt-2 text-meta text-ink-muted">
@@ -576,10 +591,13 @@ function ScopeFigures({
   priceSource: string | null;
 }) {
   const pct = summary.completionPct;
+  const n = summary.unpricedCount;
   const unpricedNote =
-    summary.unpricedCount > 0
-      ? `${summary.unpricedCount} of ${summary.required} slots have no price and are in none of these sums.`
+    n > 0
+      ? `${n} of ${summary.required} slot${summary.required === 1 ? '' : 's'} ${n === 1 ? 'has' : 'have'} no price and ${n === 1 ? 'is' : 'are'} in none of these sums.`
       : `All ${summary.required} slots are priced.`;
+  // With no price at all there is nothing to add up: say so instead of printing three zeros.
+  const nothingPriced = summary.required > 0 && n >= summary.required;
   return (
     <section aria-label={`${label} summary`}>
       <div className="grid grid-cols-2 gap-x-6 gap-y-6 sm:gap-x-10 lg:grid-cols-4">
@@ -647,7 +665,7 @@ function ScopeFigures({
           <FigureLabel title="Cost to complete" scope={label} />
           <p className="mt-1">
             {!summary.costIsComplete && summary.missingPricedCount > 0 ? (
-              <span className="mr-1.5 text-[13px] text-ink-muted">at least</span>
+              <span className="mr-1.5 whitespace-nowrap text-[13px] text-ink-muted">at least</span>
             ) : null}
             <Price
               value={
@@ -671,9 +689,21 @@ function ScopeFigures({
           className="mt-4 border-t border-rule pt-2 font-mono text-[12.5px] tabular-nums text-ink-secondary"
           data-testid="scope-reconcile"
         >
-          {label}: your part {moneyText(summary.ownedValueCents)} + cost to complete{' '}
-          {moneyText(summary.missingCostCents)} = set value {moneyText(summary.valueCents)}.{' '}
-          <span className="font-sans text-ink-muted">{unpricedNote}</span>
+          {nothingPriced ? (
+            <span className="font-sans">
+              {label}:{' '}
+              {summary.required === 1
+                ? 'The 1 slot has no price yet'
+                : `None of the ${summary.required} slots has a price yet`}
+              , so there is nothing to add up.
+            </span>
+          ) : (
+            <>
+              {label}: your part {moneyText(summary.ownedValueCents)} + cost to complete{' '}
+              {moneyText(summary.missingCostCents)} = set value {moneyText(summary.valueCents)}.{' '}
+              <span className="font-sans text-ink-muted">{unpricedNote}</span>
+            </>
+          )}
         </p>
       ) : null}
     </section>

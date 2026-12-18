@@ -245,8 +245,8 @@ export function MissingPanel({
             <div className="mt-6">
               <h3 className="text-h3">Gaps by rarity</h3>
               <p className="text-meta text-ink-muted">
-                {label}, scarcest rarity in the set first. A gap with no price is counted, and its
-                cost is left out.
+                {label}, the rarities with the fewest slots first. A gap with no price is counted,
+                and its cost is left out.
               </p>
               <div className="mt-2 overflow-x-auto">
                 <table className="ledger ledger-tight">
@@ -273,7 +273,7 @@ export function MissingPanel({
                         <th scope="row" className="text-left font-normal">
                           {gap.rarity ?? 'No rarity listed'}
                         </th>
-                        <td className="num">
+                        <td className="num whitespace-nowrap">
                           {gap.missing}
                           <span className="text-ink-muted"> of {gap.required}</span>
                         </td>
@@ -281,7 +281,7 @@ export function MissingPanel({
                           {gap.missingPricedCount > 0 ? (
                             <>
                               {gap.missingUnpricedCount > 0 ? (
-                                <span className="mr-1 font-sans text-[12px] text-ink-muted">
+                                <span className="mr-1 whitespace-nowrap font-sans text-[12px] text-ink-muted">
                                   at least
                                 </span>
                               ) : null}
@@ -291,7 +291,7 @@ export function MissingPanel({
                             <span className="font-sans text-[12.5px] text-ink-muted">No price</span>
                           )}
                         </td>
-                        <td className="num">
+                        <td className="num whitespace-nowrap">
                           {gap.missingPricedCount}
                           <span className="text-ink-muted"> of {gap.missing}</span>
                         </td>

@@ -136,7 +136,7 @@ export function CardRow({
       onClick={action.onClick}
       disabled={action.disabled}
       className={cn(
-        'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-[13px] font-medium disabled:border-border-default disabled:text-ink-disabled',
+        'inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-[13px] font-medium disabled:border-border disabled:text-ink-disabled sm:h-9',
         action.done
           ? 'border-border-strong text-ink-secondary'
           : 'border-ink-primary text-ink-primary hover:bg-ink-primary hover:text-surface-base'
@@ -154,7 +154,7 @@ export function CardRow({
       aria-controls={id}
       aria-label={`${open ? 'Close' : 'Open'} ${item.name}${item.number ? ` No. ${item.number}` : ''}`}
       onClick={toggle}
-      className="grid h-9 w-9 shrink-0 place-items-center rounded-md text-ink-secondary hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]"
+      className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-ink-secondary hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] sm:h-9 sm:w-9"
     >
       <ChevronDown
         aria-hidden

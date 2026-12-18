@@ -15,7 +15,7 @@ import {
   hasKnownCost,
   holdingMarketValue,
   knownHoldingProfit,
-  marketUnitPrice,
+  holdingUnitPrice,
 } from '../../../utils/vaultCost';
 import { CONDITION_LABEL, costUpdate, parseCostInput } from '../ledger';
 import { cn } from '@/lib/utils';
@@ -73,7 +73,7 @@ export function HoldingSheet({
   if (!holding) return null;
 
   const card = holding.card;
-  const unit = marketUnitPrice(card);
+  const unit = holdingUnitPrice(holding);
   const value = holdingMarketValue(holding);
   const pl = knownHoldingProfit(holding);
   const known = hasKnownCost(holding);

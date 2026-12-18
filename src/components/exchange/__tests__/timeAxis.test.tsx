@@ -75,3 +75,53 @@ describe('StepPriceChart time axis', () => {
     expect(texts[texts.length - 1].getAttribute('text-anchor')).toBe('end');
   });
 });
+
+describe('StepPriceChart fixed domain', () => {
+  const axisLabels = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll('svg text[y="232"]')).map((t) => t.textContent);
+  const priceLabels = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll('svg text[text-anchor="end"]'))
+      .map((t) => t.textContent)
+      .filter((t) => t?.startsWith('$'));
+
+  it('keeps both axes still while a path is revealed point by point', () => {
+    const full = daily('2026-10-19', 61);
+    const domain = { from: '2026-10-19', to: '2026-12-18', min: 100, max: 160 };
+    const draw = (points: typeof full) =>
+      render(
+        <StepPriceChart
+          title="Reveal"
+          domain={domain}
+          series={[{ key: 'a', label: 'A', color: 'currentColor', points }]}
+        />
+      ).container;
+    const early = draw(full.slice(0, 3));
+    const done = draw(full);
+    expect(axisLabels(early)).toEqual(axisLabels(done));
+    expect(priceLabels(early)).toEqual(priceLabels(done));
+  });
+
+  it('still grows to show a point outside the fixed domain', () => {
+    const { container } = render(
+      <StepPriceChart
+        title="Outlier"
+        domain={{ min: 100, max: 110 }}
+        series={[
+          {
+            key: 'a',
+            label: 'A',
+            color: 'currentColor',
+            points: [
+              { date: '2026-12-01', price: 105 },
+              { date: '2026-12-02', price: 400 },
+            ],
+          },
+        ]}
+      />
+    );
+    const top = priceLabels(container)
+      .map((t) => Number(String(t).replace(/[$,]/g, '')))
+      .reduce((a, b) => Math.max(a, b), 0);
+    expect(top).toBeGreaterThanOrEqual(400);
+  });
+});

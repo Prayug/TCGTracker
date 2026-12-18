@@ -4,31 +4,32 @@ import { Unavailable } from '../../components/exchange/Price';
 import { formatCurrency } from '../../utils/cardDisplay';
 import { LoadingRows } from '../../components/exchange/States';
 import { cn } from '@/lib/utils';
-
-const TIER_COPY: Record<string, string> = {
-  high: 'High confidence',
-  medium: 'Medium confidence',
-  low: 'Low confidence',
-};
+import { confidenceWords, methodWords, rangeWording } from './recommendationWording';
 
 function evidenceLine(evidence: Record<string, number | string | boolean | null>): string {
-  return Object.entries(evidence)
-    .filter(([, v]) => v != null && v !== '')
-    .slice(0, 3)
-    .map(([k, v]) => {
-      const label = k
-        .replace(/([a-z])([A-Z])/g, '$1 $2')
-        .replace(/_/g, ' ')
-        .toLowerCase();
-      const value =
-        typeof v === 'number'
-          ? Math.abs(v) < 1 && v !== 0
-            ? v.toFixed(2)
-            : v.toLocaleString()
-          : String(v);
-      return `${label}: ${value}`;
-    })
-    .join(' · ');
+  return (
+    Object.entries(evidence)
+      // Identifier-valued evidence (method names, enum codes) is not for people.
+      .filter(
+        ([, v]) =>
+          v != null && v !== '' && !(typeof v === 'string' && /^[a-z0-9]+(_[a-z0-9]+)+$/i.test(v))
+      )
+      .slice(0, 3)
+      .map(([k, v]) => {
+        const label = k
+          .replace(/([a-z])([A-Z])/g, '$1 $2')
+          .replace(/_/g, ' ')
+          .toLowerCase();
+        const value =
+          typeof v === 'number'
+            ? Math.abs(v) < 1 && v !== 0
+              ? v.toFixed(2)
+              : v.toLocaleString()
+            : String(v);
+        return `${label}: ${value}`;
+      })
+      .join(' · ')
+  );
 }
 
 /**
@@ -61,6 +62,14 @@ export function InvestmentResearch({
 
   const label = thesis.categoryLabel || BUY_CATEGORY_LABELS[thesis.category] || thesis.category;
   const insufficient = thesis.category === 'insufficient_data';
+  const band = thesis.fairValue ? rangeWording(thesis.fairValue.low, thesis.fairValue.high) : null;
+  const method = methodWords(thesis.fairValue?.method);
+  const confidence = confidenceWords({
+    tier: thesis.confidence.tier,
+    score: thesis.confidence.score,
+    collapsed: Boolean(band?.collapsed),
+    observations: thesis.fairValue?.observations ?? null,
+  });
   const signals = [...thesis.signals].sort((a, b) => b.strength - a.strength).slice(0, 5);
   const uncertainty = [
     ...thesis.confidence.reasons,
@@ -90,17 +99,18 @@ export function InvestmentResearch({
           <p className={cn('text-[26px] leading-tight', insufficient && 'text-ink-secondary')}>
             {label}
           </p>
-          <p className="mt-1 text-meta text-ink-secondary">
-            {TIER_COPY[thesis.confidence.tier] ?? thesis.confidence.tier} · score{' '}
-            {Math.round(thesis.confidence.score)}/100
-          </p>
-          {thesis.fairValue && !disagrees ? (
+          <p className="mt-1 text-meta text-ink-secondary">{confidence.label}</p>
+          {confidence.note ? (
+            <p className="mt-1 text-[12.5px] text-ink-muted">{confidence.note}</p>
+          ) : null}
+          {band && !disagrees ? (
             <div className="mt-4 border-t border-rule pt-2">
-              <p className="text-meta text-ink-muted">Fair value range</p>
-              <p className="font-mono text-[15px] tabular-nums">
-                {formatCurrency(thesis.fairValue.low)} – {formatCurrency(thesis.fairValue.high)}
+              <p className="text-meta text-ink-muted">
+                {band.collapsed ? 'Fair value' : 'Fair value range'}
               </p>
-              <p className="text-[11.5px] text-ink-muted">{thesis.fairValue.method}</p>
+              <p className="font-mono text-[15px] tabular-nums">{band.text}</p>
+              {band.note ? <p className="text-[12.5px] text-ink-muted">{band.note}</p> : null}
+              {method ? <p className="mt-1 text-[12.5px] text-ink-muted">{method}</p> : null}
             </div>
           ) : null}
           <p className="mt-4 text-[11.5px] text-ink-muted">

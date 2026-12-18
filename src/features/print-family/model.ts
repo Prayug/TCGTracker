@@ -7,11 +7,7 @@
 import type { PokemonCard } from '../../types/pokemon';
 import type { OnePieceCard } from '../../types/onepiece';
 import type { GradedPriceEntry } from '../../services/gradedPricesApi';
-import {
-  finishOptions,
-  gradeLabel,
-  sortGraded,
-} from '../card-research/useCardResearch';
+import { finishOptions, gradeLabel, sortGraded } from '../card-research/useCardResearch';
 
 export type AnyCard = PokemonCard | OnePieceCard;
 

@@ -25,7 +25,10 @@ interface Enriched {
   marketPrice?: number;
   preferredVariant?: string;
   marketQuote?: { traceRef: string };
-  investmentData?: { priceHistory: unknown[] };
+  investmentData?: {
+    priceHistory: unknown[];
+    psaData?: { prices: { raw: number | null } };
+  };
 }
 
 const quotedMinor = async (cardId: string): Promise<number | null> => {
@@ -68,6 +71,11 @@ describe('list enrichment and the record price', () => {
     // The reverse holofoil (7.40) and the first edition (5,000) are dearer and are not shown.
     expect(byId.get(MARSH)).toMatchObject({ marketPrice: 3.1, preferredVariant: 'normal' });
     expect(byId.get(DRAKE)).toMatchObject({ marketPrice: 400, preferredVariant: 'holofoil' });
+    // The raw figure the payload carries beside the slab prices is the same mark.
+    for (const id of [FOX, MARSH, DRAKE]) {
+      const card = byId.get(id) as Enriched;
+      expect([id, card.investmentData?.psaData?.prices.raw]).toEqual([id, card.marketPrice]);
+    }
     // Unknown stays unknown: a stored zero is not a price.
     expect(byId.get(ZERO)?.marketPrice).toBeUndefined();
     // A card the price store has never seen is returned as it came.

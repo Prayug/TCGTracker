@@ -63,7 +63,8 @@ export function DateScrubber({
   const span = Math.max(1, daysBetween(range.min, range.max));
   const offset = Math.min(span, Math.max(0, daysBetween(range.min, value)));
   const ticks = useMemo(() => monthTicks(range), [range]);
-  // Month names every other tick when a year of them would collide on a phone.
+  // Month names on every other tick when a year of them would collide; the
+  // scrubber sits in a narrow column on desktop as well as on a phone.
   const sparse = ticks.length > 7;
 
   const move = (day: string) => {
@@ -125,9 +126,7 @@ export function DateScrubber({
                 style={{ left: `${tick.pct}%` }}
               >
                 <span className="mx-auto block h-1 w-px bg-rule-strong" />
-                <span className={cn(sparse && index % 2 === 1 && 'hidden sm:inline')}>
-                  {tick.label}
-                </span>
+                <span className={cn(sparse && index % 2 === 1 && 'invisible')}>{tick.label}</span>
               </span>
             ))}
           </div>

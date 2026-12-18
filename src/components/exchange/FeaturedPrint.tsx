@@ -8,6 +8,11 @@ import { Delta, Price } from './Price';
 import { PrintStrip, type PrintFrame } from './PrintStrip';
 import type { Obs } from './rangeMath';
 
+// useStableSelection lives in ./useStableSelection; import it from there in new
+// code. This re-export keeps imports written against the earlier module working.
+// eslint-disable-next-line react-refresh/only-export-components
+export { useStableSelection } from './useStableSelection';
+
 export interface FeaturedPrintItem {
   /** The frame on the strip: key, art, short label, price, set band. */
   frame: PrintFrame;
@@ -67,7 +72,9 @@ export function EditionCaption({
  * basis, the observed series and one action. A limited group of sibling
  * prints sits beneath as numbered frames: hover or focus previews one, a
  * click, ←/→ or a swipe across the art selects it and swaps the whole reading.
- * Nothing is drawn over the art; pressing it opens it larger.
+ * Under the art, "03 of 08 · PSA 9" names the frame shown; a single print shows
+ * only its label (no counter, no strip). Nothing is drawn over the art;
+ * pressing it opens it larger.
  */
 export function FeaturedPrint({
   items,
@@ -166,10 +173,14 @@ export function FeaturedPrint({
           />
         </button>
         <p className="mt-2 text-center text-meta text-ink-muted md:text-left">
-          <span className="font-mono tabular-nums">
-            {String(index + 1).padStart(2, '0')} of {String(items.length).padStart(2, '0')}
-          </span>
-          {' · '}
+          {items.length > 1 ? (
+            <>
+              <span className="font-mono tabular-nums">
+                {String(index + 1).padStart(2, '0')} of {String(items.length).padStart(2, '0')}
+              </span>
+              {' · '}
+            </>
+          ) : null}
           {item.frame.label}
         </p>
       </div>

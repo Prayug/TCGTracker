@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronDown, ChevronUp, Info } from 'lucide-react';
 import { fetchBuyThesis } from '../../../services/buyThesisApi';
 import { BUY_CATEGORY_COLORS, type BuyThesisAnalysis } from '../types';
 import { cn } from '@/lib/utils';
+import { rangeWording } from '../../card-research/recommendationWording';
 
 interface Props {
   cardId: string | null | undefined;
@@ -66,6 +67,9 @@ export function BuyThesisPanel({ cardId, compact = false, className }: Props) {
   if (!analysis) return null;
 
   const friendAnswer = analysis.reasoning.meaning || analysis.reasoning.headline;
+  const band = analysis.fairValue
+    ? rangeWording(analysis.fairValue.low, analysis.fairValue.high)
+    : null;
   const trustLine =
     analysis.reasoning.confidenceBlurb || 'Thin sales history — take with a grain of salt.';
   const why = analysis.reasoning.whyBuy.slice(0, compact ? 2 : 3);
@@ -167,12 +171,13 @@ export function BuyThesisPanel({ cardId, compact = false, className }: Props) {
               {Math.round(analysis.scores.opportunity)}, risk {Math.round(analysis.scores.risk)},
               liquidity {Math.round(analysis.scores.liquidity)}.
             </p>
-            {analysis.fairValue && (
+            {band ? (
               <p>
-                Recent typical price neighborhood ~${analysis.fairValue.mid.toFixed(2)} ($
-                {analysis.fairValue.low.toFixed(2)}–${analysis.fairValue.high.toFixed(2)}).
+                {band.collapsed
+                  ? `Recent typical price ${band.text}. ${band.note}`
+                  : `Recent typical price ~$${analysis.fairValue?.mid.toFixed(2)} (${band.text}).`}
               </p>
-            )}
+            ) : null}
             {analysis.dataLimitations.slice(0, 3).map((d) => (
               <p key={d}>· {d}</p>
             ))}

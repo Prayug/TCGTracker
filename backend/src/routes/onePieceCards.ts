@@ -1,5 +1,6 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { getDb } from '../db/database';
+import type { OnePiecePrintRef } from '../pricing/observationStore';
 import { logger } from '../utils/logger';
 import { allDbRows, getDbRow } from '../utils/dbAsync';
 import {
@@ -9,14 +10,63 @@ import {
 } from '../services/providers/onePieceOptcgClient';
 import { buildOnePieceCatalogId, isOnePieceCatalogId } from '../services/onePieceCatalogId';
 import { enrichOnePieceApiCards } from '../services/onePiecePriceResolver';
-import {
-  cardMatchesQuery,
-  mapRawToApiCard,
-  mapRowToApiCard,
-  OnePieceCatalogRow,
-} from '../services/onePieceMapper';
+import { mapRawToApiCard, mapRowToApiCard, OnePieceCatalogRow } from '../services/onePieceMapper';
+import { rankOnePieceCatalog } from '../search/onePiece';
 
 const router = Router();
+
+/** The printing fields shown to a caller who must choose; the same shape `/api/quotes` uses. */
+interface PrintLike {
+  catalogId: string;
+  cardImageId: string;
+  cardSetId: string;
+  name: string;
+  set: { id: string; name: string };
+}
+
+type SettledPrint<T> =
+  | { kind: 'print'; print: T }
+  | { kind: 'ambiguous'; prints: T[] }
+  | { kind: 'none' };
+
+const AMBIGUOUS_PRINT = 'More than one printing carries this id. Ask by catalog id.';
+
+/** Catalog id order, one entry per catalog id. */
+function uniqueByCatalogId<T extends { catalogId: string }>(cards: T[]): T[] {
+  const seen = new Set<string>();
+  return [...cards]
+    .sort((a, b) => (a.catalogId < b.catalogId ? -1 : a.catalogId > b.catalogId ? 1 : 0))
+    .filter((card) => (seen.has(card.catalogId) ? false : (seen.add(card.catalogId), true)));
+}
+
+/**
+ * Which printing an id that is not a catalog id names. Only the catalog id is
+ * unique per printing: an image id names a printing when exactly one carries
+ * it, and a card number names one only when it has a single printing.
+ * Anything else is an ambiguity the caller resolves by catalog id. Price
+ * never decides.
+ */
+function settlePrint<T extends { cardImageId: string }>(id: string, prints: T[]): SettledPrint<T> {
+  if (prints.length === 0) return { kind: 'none' };
+  const carriers = prints.filter((print) => print.cardImageId === id);
+  if (carriers.length === 1) return { kind: 'print', print: carriers[0] };
+  if (carriers.length > 1) return { kind: 'ambiguous', prints: carriers };
+  return prints.length === 1 ? { kind: 'print', print: prints[0] } : { kind: 'ambiguous', prints };
+}
+
+function respondAmbiguous(res: Response, requestedId: string, prints: PrintLike[]) {
+  const candidates: OnePiecePrintRef[] = prints.map((print) => ({
+    catalogId: print.catalogId,
+    cardImageId: print.cardImageId,
+    cardSetId: print.cardSetId,
+    cardName: print.name,
+    setId: print.set.id,
+    setName: print.set.name,
+  }));
+  return res
+    .status(409)
+    .json({ error: AMBIGUOUS_PRINT, cardId: requestedId, ambiguous: true, candidates });
+}
 
 router.get('/onepiece', async (req, res) => {
   try {
@@ -34,17 +84,22 @@ router.get('/onepiece', async (req, res) => {
     const searchLimit = Math.min(Math.max(parseInt(limit as string, 10) || 500, 1), 3000);
 
     const { cards: allCards, origin } = await getOptcgCatalog();
-    let matches = allCards.filter((raw) => cardMatchesQuery(raw, sanitizedQuery));
+    // Closest first: the print a code names, then names, then crews. Each card says
+    // how it matched so a client re-sorting by price can still keep exact prints first.
+    let matches = rankOnePieceCatalog(allCards, sanitizedQuery);
 
     if (normalizedSetId) {
       matches = matches.filter(
-        (c) =>
+        ({ card: c }) =>
           c.set_id === normalizedSetId ||
           c.set_name.toLowerCase().includes(normalizedSetId.toLowerCase())
       );
     }
 
-    const apiCards = matches.map((raw) => mapRawToApiCard(raw));
+    const apiCards = matches.map(({ card, match }) => ({
+      ...mapRawToApiCard(card),
+      searchMatch: match,
+    }));
     const cards = await enrichOnePieceApiCards(apiCards.slice(0, searchLimit));
 
     logger.info(
@@ -155,7 +210,8 @@ router.get('/onepiece/card/:catalogId', async (req, res) => {
       }
     }
 
-    const cardSetId = catalogId;
+    // Not a catalog id: an image id (OP05-119_p1) or a card number (OP05-119).
+    const requestedId = catalogId;
     const db = getDb();
     const rows = await allDbRows<OnePieceCatalogRow>(
       db,
@@ -171,41 +227,43 @@ router.get('/onepiece/card/:catalogId', async (req, res) => {
          ) latest_dates ON oph1.catalogId = latest_dates.catalogId AND oph1.date = latest_dates.maxDate
        ) latest ON oc.catalogId = latest.catalogId
        WHERE oc.cardSetId = ?
-          OR oc.cardSetId = (SELECT cardSetId FROM onepiece_catalog WHERE cardImageId = ? LIMIT 1)`,
-      [cardSetId, cardSetId]
+          OR oc.cardSetId IN (SELECT cardSetId FROM onepiece_catalog WHERE cardImageId = ?)
+       ORDER BY oc.catalogId ASC`,
+      [requestedId, requestedId]
     );
 
     if (rows.length > 0) {
-      const sorted = await enrichOnePieceApiCards(
-        rows
-          .map((row) => mapRowToApiCard(row))
-          .sort((a, b) => (b.marketPrice ?? 0) - (a.marketPrice ?? 0))
-      );
-      // An id selects exactly the print that carries it: OP05-119_p1 is the
-      // alternate art and OP05-119 is the base print, whatever each is worth
-      // today. Only an id that no print carries falls back to the first variant.
-      const exact = sorted.find((card) => card.cardImageId === cardSetId);
-      return res.json({
-        data: exact ?? sorted[0],
-        variants: sorted,
-        source: 'local_database_tcgplayer_enriched',
-      });
+      const prints = uniqueByCatalogId(rows.map((row) => mapRowToApiCard(row)));
+      const settled = settlePrint(requestedId, prints);
+      if (settled.kind === 'ambiguous') return respondAmbiguous(res, requestedId, settled.prints);
+      if (settled.kind === 'print') {
+        const variants = await enrichOnePieceApiCards(prints);
+        return res.json({
+          data: variants.find((card) => card.catalogId === settled.print.catalogId),
+          variants,
+          source: 'local_database_tcgplayer_enriched',
+        });
+      }
     }
 
     const { cards: allCards } = await getOptcgCatalog();
-    const liveVariants = await enrichOnePieceApiCards(
-      allCards
-        .filter((c) => c.card_set_id === cardSetId)
-        .map((raw) => mapRawToApiCard(raw))
-        .sort((a, b) => (b.marketPrice ?? 0) - (a.marketPrice ?? 0))
+    const cardSetIds = new Set([
+      requestedId,
+      ...allCards.filter((c) => c.card_image_id === requestedId).map((c) => c.card_set_id),
+    ]);
+    const livePrints = uniqueByCatalogId(
+      allCards.filter((c) => cardSetIds.has(c.card_set_id)).map((raw) => mapRawToApiCard(raw))
     );
-
-    if (!liveVariants.length) {
-      return res.status(404).json({ error: 'Card not found', catalogId: cardSetId });
+    const liveSettled = settlePrint(requestedId, livePrints);
+    if (liveSettled.kind === 'none') {
+      return res.status(404).json({ error: 'Card not found', catalogId: requestedId });
     }
-
+    if (liveSettled.kind === 'ambiguous') {
+      return respondAmbiguous(res, requestedId, liveSettled.prints);
+    }
+    const liveVariants = await enrichOnePieceApiCards(livePrints);
     res.json({
-      data: liveVariants[0],
+      data: liveVariants.find((card) => card.catalogId === liveSettled.print.catalogId),
       variants: liveVariants,
       source: 'optcg_full_catalog_tcgplayer_enriched',
     });

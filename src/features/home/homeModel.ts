@@ -1,3 +1,4 @@
+import { pricing } from '@tcgtracker/shared';
 import type { MoverGame, MoversResult, TopMoverEntry } from '../../services/moversApi';
 import { moverKey } from '../../utils/topMovers';
 
@@ -65,6 +66,43 @@ export function selectFeatured(
   return best;
 }
 
+export type FeatureChoice =
+  | { kind: 'picked-lot'; lotId: string }
+  | { kind: 'picked-move'; entry: TopMoverEntry }
+  | { kind: 'featured'; move: FeaturedMove }
+  | { kind: 'top-holding'; lotId: string };
+
+/**
+ * Which print Home features, in order: what the visitor picked on this tab
+ * (while it still exists), the largest eligible move, then, only once the
+ * ranking is late or missing, the most valuable holding. Waiting for the
+ * first answer features nothing, so a normal load never swaps prints.
+ */
+export function chooseFeature(input: {
+  /** "lot:<lotId>" or "move:<moverKey>" from this tab, or null. */
+  pick: string | null;
+  lotIds: string[];
+  /** The most valuable holding, if any. */
+  topLotId: string | null;
+  ranking: TopMoverEntry[];
+  /** True while the first answer for this game is still within its normal wait. */
+  rankingLoading: boolean;
+  floor?: number;
+}): FeatureChoice | null {
+  const { pick, lotIds, topLotId, ranking, rankingLoading } = input;
+  if (pick?.startsWith('lot:') && lotIds.includes(pick.slice(4))) {
+    return { kind: 'picked-lot', lotId: pick.slice(4) };
+  }
+  if (pick?.startsWith('move:')) {
+    const entry = ranking.find((e) => `move:${moverKey(e)}` === pick);
+    if (entry) return { kind: 'picked-move', entry };
+  }
+  const move = selectFeatured(ranking, input.floor);
+  if (move) return { kind: 'featured', move };
+  if (topLotId && !rankingLoading) return { kind: 'top-holding', lotId: topLotId };
+  return null;
+}
+
 /**
  * The ranking to feature from, only when it answers the game on screen. A
  * late answer for the other game is never featured.
@@ -84,6 +122,107 @@ export interface Keyed<T> {
 
 export function forKey<T>(state: Keyed<T> | null, key: string): T | undefined {
   return state && state.key === key ? state.value : undefined;
+}
+
+/**
+ * Whether a quote answers the exact finish that was asked for. A quote names
+ * the edition apart from the finish ("holofoil", first edition), so both are
+ * compared; asking for nothing accepts the quote's own default.
+ */
+export function quoteIsForFinish(
+  identity: { finish: string; printing?: { edition?: string | null } | null },
+  requested: string | null | undefined
+): boolean {
+  if (!requested) return true;
+  const want = pricing.parseVariantKey(requested);
+  const got = pricing.parseVariantKey(identity.finish);
+  return want.finish === got.finish && want.edition === (identity.printing?.edition ?? got.edition);
+}
+
+/* ───────────────────────── Today's prices for a list ───────────────────────── */
+
+/** One print to price: a card and, when known, the exact finish. */
+export interface PricedPrint {
+  cardId: string;
+  finish: string | null;
+}
+
+export const printKey = (p: PricedPrint) => `${p.cardId}|${p.finish ?? ''}`;
+
+/** Each print once, in a stable order, so the same holdings ask the same question. */
+export function uniquePrints(prints: PricedPrint[]): PricedPrint[] {
+  const seen = new Map<string, PricedPrint>();
+  for (const p of prints) if (!seen.has(printKey(p))) seen.set(printKey(p), p);
+  return [...seen.values()].sort((a, b) => (printKey(a) < printKey(b) ? -1 : 1));
+}
+
+/** What the batch quote endpoint answers per item; only the fields read here. */
+export interface BatchAnswer {
+  cardId: string;
+  requestedId?: string;
+  found: boolean;
+  ambiguous?: boolean;
+  quote?: { price: number | null; finishDefaulted?: boolean };
+}
+
+/**
+ * Unit prices in integer cents from batch quote answers, by print. An answer
+ * that is missing, ambiguous, for another card, unpriced, or for a different
+ * finish than the one asked for is unknown (null), never 0.
+ */
+export function centsByPrint(
+  asked: PricedPrint[],
+  answers: BatchAnswer[]
+): Map<string, number | null> {
+  const out = new Map<string, number | null>();
+  asked.forEach((print, i) => {
+    const a = answers[i];
+    const sameCard = a && (a.cardId === print.cardId || a.requestedId === print.cardId);
+    const price = a?.quote?.price;
+    const usable =
+      sameCard &&
+      a.found &&
+      !a.ambiguous &&
+      !(print.finish && a.quote?.finishDefaulted) &&
+      price != null &&
+      Number.isFinite(price) &&
+      price > 0;
+    out.set(printKey(print), usable ? Math.round((price as number) * 100) : null);
+  });
+  return out;
+}
+
+/** A wanted print with a buy target. */
+export interface TargetWatch {
+  id: string;
+  cardId: string;
+  finish: string | null;
+  name: string;
+  targetCents: number;
+}
+
+export interface TargetReached extends TargetWatch {
+  priceCents: number;
+}
+
+/**
+ * Wanted prints whose price today is at or under the target, the deepest
+ * under target first. A print with no price today has not reached anything.
+ */
+export function targetsReached(
+  watches: TargetWatch[],
+  prices: Map<string, number | null>
+): TargetReached[] {
+  const reached: TargetReached[] = [];
+  for (const w of watches) {
+    const priceCents = prices.get(printKey(w));
+    if (priceCents == null || !(w.targetCents > 0) || priceCents > w.targetCents) continue;
+    reached.push({ ...w, priceCents });
+  }
+  return reached.sort(
+    (a, b) =>
+      b.targetCents - b.priceCents - (a.targetCents - a.priceCents) || (a.id < b.id ? -1 : 1)
+  );
 }
 
 /* ───────────────────────── Since your last visit ───────────────────────── */
@@ -222,8 +361,10 @@ export interface KeyValueStore {
   setItem(key: string, value: string): void;
 }
 
-export const lastVisitKey = (game: MoverGame) => `tcg.home.lastVisit.v1:${game}`;
-export const visitBaselineKey = (game: MoverGame) => `tcg.home.visitBaseline.v1:${game}`;
+// v2: holdings are priced from the shared quote contract; a v1 record held
+// card-record prices and would read a change of source as market movement.
+export const lastVisitKey = (game: MoverGame) => `tcg.home.lastVisit.v2:${game}`;
+export const visitBaselineKey = (game: MoverGame) => `tcg.home.visitBaseline.v2:${game}`;
 
 function readSnapshot(raw: string | null, game: MoverGame): VisitSnapshot | null {
   if (!raw) return null;

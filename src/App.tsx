@@ -1,5 +1,5 @@
 import { Suspense, lazy, type ReactNode } from 'react';
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { MotionConfig } from 'motion/react';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { AppHeader, AppRail, MobileNav } from './components/exchange/AppShellNav';
@@ -10,6 +10,7 @@ import { SignInModal } from './components/auth/SignInModal';
 import { CardModalProvider } from './contexts/CardModalContext';
 import { GameProvider } from './contexts/GameContext';
 import { useAuth } from './hooks/useAuth';
+import { useAppearance } from './features/settings/appearance';
 import { env } from './config/env';
 import { LoadingSpinner } from './components/common/LoadingSpinner';
 
@@ -105,6 +106,21 @@ const SettingsPage = lazy(() =>
 );
 const VerifyEmailPage = lazy(() =>
   import('./pages/VerifyEmailPage').then((m) => ({ default: m.VerifyEmailPage }))
+);
+const NotFoundPage = lazy(() =>
+  import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
+);
+const ShowPage = lazy(() =>
+  import('./features/show/ShowPage').then((m) => ({ default: m.ShowPage }))
+);
+const SellerOfferPage = lazy(() =>
+  import('./features/show/SellerOfferPage').then((m) => ({ default: m.SellerOfferPage }))
+);
+const JournalPage = lazy(() =>
+  import('./features/journal/JournalPage').then((m) => ({ default: m.JournalPage }))
+);
+const ReplayPage = lazy(() =>
+  import('./features/replay/ReplayPage').then((m) => ({ default: m.ReplayPage }))
 );
 
 function RouteFallback() {
@@ -238,7 +254,11 @@ function AppRoutes() {
             <Route path="/capture/:sessionId" element={<PhoneCapturePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/verify-email" element={<VerifyEmailPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="/show" element={<ShowPage />} />
+            <Route path="/show/offer/:token" element={<SellerOfferPage />} />
+            <Route path="/journal" element={<JournalPage />} />
+            <Route path="/replay/:id" element={<ReplayPage />} />
+            <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </ErrorBoundary>
       </Suspense>
@@ -248,9 +268,13 @@ function AppRoutes() {
 
 function AppShell() {
   const location = useLocation();
-  const isPhoneCapture = location.pathname.startsWith('/capture/');
+  // The phone capture page and the seller's view of a show offer stand alone:
+  // a seller holding the buyer's phone must not be able to tap into the
+  // buyer's collection or account.
+  const standalone =
+    location.pathname.startsWith('/capture/') || location.pathname.startsWith('/show/offer/');
 
-  if (isPhoneCapture) {
+  if (standalone) {
     return (
       <div className="min-h-screen min-w-0 bg-surface-base text-ink-primary">
         <main id="main-content" className="relative min-w-0">
@@ -290,9 +314,10 @@ function AppShell() {
 
 function App() {
   const { authModalOpen, authModalMode, closeAuthModal, setAuthModalMode } = useAuth();
+  const appearance = useAppearance();
 
   return (
-    <MotionConfig reducedMotion="user">
+    <MotionConfig reducedMotion={appearance.motion === 'reduce' ? 'always' : 'user'}>
       <GameProvider>
         <CardModalProvider>
           <AppShell />

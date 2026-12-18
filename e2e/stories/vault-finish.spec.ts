@@ -2,19 +2,15 @@
  * The finish chosen on the research page must be the finish that is recorded
  * and valued in the vault.
  *
- * Today it is not: with Unlimited Holofoil selected, the add dialog quotes the
- * 1st Edition price as its market reference and the holding is stored without
- * the chosen finish, so the vault values it at the wrong print. The test is
- * marked as an expected failure so the suite stays readable while the defect
- * is open; it starts failing the moment the behaviour is fixed, and the
- * `test.fail()` line is then deleted. It lives in its own file because the
- * vault is being reworked.
+ * It once was not: with Unlimited Holofoil selected, the add dialog quoted the
+ * 1st Edition price as its market reference and the holding was stored without
+ * the chosen finish, so the vault valued it at the wrong print. The research
+ * page now hands the dialog the selected finish and that finish's headline
+ * value, and the vault records the finish as the lot's variant.
  */
 import { test, expect } from '../support/test';
 
 test('the selected finish is the one recorded and valued', async ({ page }) => {
-  test.fail(true, 'open defect: the add-to-vault flow drops the selected finish');
-
   await page.goto('/card/base1-4');
   const market = page.getByRole('region', { name: 'Market and actions' });
   await market.getByRole('radio', { name: 'Unlimited Holofoil' }).check();

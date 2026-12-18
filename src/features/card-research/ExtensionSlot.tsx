@@ -29,7 +29,8 @@ class ExtensionBoundary extends Component<BoundaryProps, { failed: boolean }> {
   }
 
   componentDidUpdate(prev: BoundaryProps) {
-    if (prev.resetKey !== this.props.resetKey && this.state.failed) this.setState({ failed: false });
+    if (prev.resetKey !== this.props.resetKey && this.state.failed)
+      this.setState({ failed: false });
   }
 
   render() {
@@ -50,11 +51,6 @@ class ExtensionBoundary extends Component<BoundaryProps, { failed: boolean }> {
   }
 }
 
-function LazyBody({ ext, context }: { ext: ResearchExtension; context: ResearchExtensionProps }) {
-  const Body = useMemo(() => lazy(ext.load), [ext]);
-  return <Body {...context} />;
-}
-
 function ExtensionSection({
   ext,
   context,
@@ -62,8 +58,9 @@ function ExtensionSection({
   ext: ResearchExtension;
   context: ResearchExtensionProps;
 }) {
-  // A rejected lazy import stays rejected: a retry remounts LazyBody with a fresh lazy().
-  const [attempt, setAttempt] = useState(0);
+  // Held here, outside the Suspense boundary, so a suspended first render keeps it.
+  // A rejected lazy import stays rejected, so a retry needs a fresh lazy().
+  const [Body, setBody] = useState(() => lazy(ext.load));
   const resetKey = `${context.cardId}\u0001${context.finish ?? ''}`;
   return (
     <section
@@ -77,10 +74,12 @@ function ExtensionSection({
         <ExtensionBoundary
           title={ext.title}
           resetKey={resetKey}
-          onRetry={() => setAttempt((n) => n + 1)}
+          onRetry={() => setBody(() => lazy(ext.load))}
         >
-          <Suspense fallback={<LoadingRows rows={2} label={`Loading ${ext.title.toLowerCase()}`} />}>
-            <LazyBody key={attempt} ext={ext} context={context} />
+          <Suspense
+            fallback={<LoadingRows rows={2} label={`Loading ${ext.title.toLowerCase()}`} />}
+          >
+            <Body {...context} />
           </Suspense>
         </ExtensionBoundary>
       </div>

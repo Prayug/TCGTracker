@@ -6,6 +6,12 @@ import { PortfolioService, VaultBusyError, VaultRequestError } from '../services
 import type { VaultLotQuery } from '../services/portfolioService';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { ok, fail } from '../utils/apiResponse';
+import {
+  HISTORY_LIMITS,
+  HistoryRequestError,
+  PortfolioHistoryService,
+  type HistoryLot,
+} from '../services/portfolioHistory';
 
 const addToCollectionSchema = z.object({
   cardId: z.string().min(1),
@@ -36,12 +42,64 @@ function invalid(
   return fail(res, message, 400, { code, ...(issues ? { issues } : {}) });
 }
 
+const centsSchema = z.number().int().min(0).max(1e12);
+const historyLotSchema = z.object({
+  lotId: z.string().min(1).max(200),
+  game: z.enum(['pokemon', 'onepiece']),
+  cardId: z.string().min(1).max(300),
+  cardName: z.string().max(300),
+  variant: z.string().max(100).nullable(),
+  condition: z.string().max(60),
+  quantity: z.number().int().min(0).max(100000),
+  cost: z.union([
+    z.object({ state: z.literal('known'), unitCents: centsSchema }),
+    z.object({ state: z.literal('legacy_unverified'), unitCents: centsSchema }),
+    z.object({ state: z.literal('unknown') }),
+  ]),
+  acquiredAt: z.string().max(40).nullable(),
+  createdAt: z.string().min(10).max(40),
+  deletedAt: z.string().max(40).nullable(),
+  grade: z.object({ company: z.string().max(40), grade: z.string().max(20) }).nullable(),
+  card: z
+    .object({
+      language: z.string().max(40).optional(),
+      set: z
+        .object({
+          id: z.string().max(100).optional(),
+          name: z.string().max(200).optional(),
+          series: z.string().max(200).optional(),
+          releaseDate: z.string().max(40).optional(),
+        })
+        .optional(),
+    })
+    .nullable(),
+  sales: z
+    .array(
+      z.object({
+        quantity: z.number().int().min(1).max(100000),
+        unitPriceCents: centsSchema,
+        feesCents: centsSchema,
+        soldAt: z.string().min(10).max(40),
+        realizedCents: z.number().int().nullable(),
+        voidedAt: z.string().max(40).nullable(),
+      })
+    )
+    .max(500),
+});
+const deviceHistorySchema = z.object({
+  game: z.enum(['pokemon', 'onepiece']),
+  days: z.number().int().optional(),
+  lots: z.array(historyLotSchema).max(HISTORY_LIMITS.maxLots),
+});
+
 function zodIssues(error: z.ZodError): VaultValidationIssue[] {
   return error.errors.map((issue) => ({ path: issue.path.join('.'), message: issue.message }));
 }
 
 function handleError(res: Response, error: unknown) {
-  if (error instanceof VaultRequestError) return invalid(res, error.message);
+  if (error instanceof VaultRequestError || error instanceof HistoryRequestError) {
+    return invalid(res, error.message);
+  }
   if (error instanceof VaultBusyError) {
     res.setHeader('Retry-After', '1');
     return fail(res, error.message, 503, { code: 'busy' satisfies VaultApiErrorCode });
@@ -90,8 +148,54 @@ function parseLotQuery(query: AuthRequest['query']): VaultLotQuery | VaultValida
   return issues.length > 0 ? issues : out;
 }
 
-export const createPortfolioRouter = (portfolioService: PortfolioService) => {
+export const createPortfolioRouter = (
+  portfolioService: PortfolioService,
+  historyService: PortfolioHistoryService = new PortfolioHistoryService()
+) => {
   const router = Router();
+
+  /* ------------------------------ history ------------------------------- */
+
+  // Daily value and its split for the account's lots of one game (bounded window, cached).
+  router.get('/vault/history', authenticate, async (req: AuthRequest, res: Response) => {
+    try {
+      const game = req.query.game ?? 'pokemon';
+      if (!isVaultGame(game)) {
+        return invalid(res, 'The history query is not valid.', [
+          { path: 'game', message: 'must be pokemon or onepiece' },
+        ]);
+      }
+      const userId = req.user!.id;
+      const { version, lots } = await portfolioService.readVaultLotsForHistory(userId, game);
+      const days = PortfolioHistoryService.clampDays(req.query.days);
+      ok(res, await historyService.compute(`account:${userId}:${version}`, game, lots, days));
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  // The same answer for lots kept on this device (guest storage). Nothing is stored.
+  router.post('/history/device', async (req: AuthRequest, res: Response) => {
+    try {
+      const parsed = deviceHistorySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return invalid(res, 'The history request is not valid.', zodIssues(parsed.error));
+      }
+      const lots = parsed.data.lots as HistoryLot[];
+      const days = PortfolioHistoryService.clampDays(parsed.data.days);
+      ok(
+        res,
+        await historyService.compute(
+          PortfolioHistoryService.deviceScope(lots),
+          parsed.data.game,
+          lots,
+          days
+        )
+      );
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
 
   /* ------------------------------- vault -------------------------------- */
 

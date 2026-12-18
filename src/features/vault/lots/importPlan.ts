@@ -8,7 +8,6 @@
 import {
   VAULT_ACQUISITIONS,
   VAULT_LIMITS,
-  costEquals,
   parseMoneyToCents,
   parseVaultLotInput,
 } from '@tcgtracker/shared';
@@ -178,7 +177,8 @@ const GAMES: Record<string, VaultGame> = {
 };
 
 /** ISO 8601 date or date-time, as typed. Kept verbatim so dates round-trip exactly. */
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const ISO_DATE =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
 function validIsoDate(text: string): boolean {
   if (!ISO_DATE.test(text)) return false;
@@ -266,7 +266,9 @@ function emptyPlan(headers: string[], fatal: string | null, dataRows = 0): Impor
 }
 
 /** Read the header row only, for the mapping step. */
-export function readHeaders(text: string): { ok: true; headers: string[] } | { ok: false; error: string } {
+export function readHeaders(
+  text: string
+): { ok: true; headers: string[] } | { ok: false; error: string } {
   const parsed = parseCsv(text);
   if (!parsed.ok) return parsed;
   if (parsed.rows.length === 0) return { ok: false, error: 'The file is empty.' };
@@ -299,14 +301,17 @@ export function buildImportPlan(
   const body = parsed.rows.slice(1);
   const plan = emptyPlan(headers, null, body.length);
   if (body.length === 0) return { ...plan, fatal: 'The file has a header but no rows.' };
-  const hasCard = mapping.cardId !== undefined || (mapping.setId !== undefined && mapping.number !== undefined);
+  const hasCard =
+    mapping.cardId !== undefined || (mapping.setId !== undefined && mapping.number !== undefined);
   if (!hasCard) {
     return {
       ...plan,
-      fatal: 'Choose the column holding the card id (for example swsh7-215), or the set code and card number columns.',
+      fatal:
+        'Choose the column holding the card id (for example swsh7-215), or the set code and card number columns.',
     };
   }
-  if (mapping.cardName === undefined) return { ...plan, fatal: 'Choose the column holding the card name.' };
+  if (mapping.cardName === undefined)
+    return { ...plan, fatal: 'Choose the column holding the card name.' };
   const own = isPrivateExport(headers);
   const repeatedRows = options.repeatedRows ?? 'skip';
   const zeroCost = options.zeroCost ?? 'known';
@@ -324,7 +329,8 @@ export function buildImportPlan(
   body.forEach((cells, index) => {
     const line = index + 2;
     const fail = (message: string) => void plan.errors.push({ line, message });
-    if (cells.length > headers.length) return fail(`${cells.length} values for ${headers.length} columns.`);
+    if (cells.length > headers.length)
+      return fail(`${cells.length} values for ${headers.length} columns.`);
     const get = (field: ImportField): string => {
       const at = mapping[field];
       if (at === undefined) return '';
@@ -332,15 +338,18 @@ export function buildImportPlan(
       return own ? unprotectCell(raw).trim() : raw;
     };
     const record = get('record').toLowerCase() || 'lot';
-    if (record !== 'lot' && record !== 'sale') return fail(`Row type "${get('record')}" is not lot or sale.`);
+    if (record !== 'lot' && record !== 'sale')
+      return fail(`Row type "${get('record')}" is not lot or sale.`);
 
     if (record === 'sale') {
       const lotId = get('lotId');
       if (!lotId) return fail('A sale row must name its lot id.');
       const quantity = Number(get('quantity'));
-      if (!Number.isSafeInteger(quantity) || quantity < 1) return fail('A sale needs a whole number of copies, 1 or more.');
+      if (!Number.isSafeInteger(quantity) || quantity < 1)
+        return fail('A sale needs a whole number of copies, 1 or more.');
       const unitPriceCents = parseMoneyToCents(get('saleUnitPrice'));
-      if (unitPriceCents === null) return fail('A sale needs the price per copy, for example 52.00.');
+      if (unitPriceCents === null)
+        return fail('A sale needs the price per copy, for example 52.00.');
       const feesText = get('saleFees');
       const feesCents = feesText === '' ? 0 : parseMoneyToCents(feesText);
       if (feesCents === null) return fail(`Sale fees "${feesText}" is not an amount.`);
@@ -369,10 +378,12 @@ export function buildImportPlan(
     if (!game) return fail(`Game "${gameText}" is not Pokémon or One Piece.`);
     const conditionText = get('condition');
     const condition = conditionText ? CONDITIONS[squash(conditionText)] : 'near-mint';
-    if (!condition) return fail(`Condition "${conditionText}" is not one of NM, LP, MP, HP, DMG or raw.`);
+    if (!condition)
+      return fail(`Condition "${conditionText}" is not one of NM, LP, MP, HP, DMG or raw.`);
     const quantityText = get('quantity');
     const held = quantityText === '' ? 1 : Number(quantityText);
-    if (!Number.isSafeInteger(held) || held < 0) return fail(`Quantity "${quantityText}" is not a whole number of copies.`);
+    if (!Number.isSafeInteger(held) || held < 0)
+      return fail(`Quantity "${quantityText}" is not a whole number of copies.`);
 
     const costText = get('unitCost');
     const cents = costText === '' ? null : parseMoneyToCents(costText);
@@ -396,13 +407,17 @@ export function buildImportPlan(
 
     const acquisitionText = get('acquisition').toLowerCase();
     if (acquisitionText && !VAULT_ACQUISITIONS.includes(acquisitionText as VaultAcquisition)) {
-      return fail(`How acquired "${get('acquisition')}" is not purchase, gift, pull, trade or other.`);
+      return fail(
+        `How acquired "${get('acquisition')}" is not purchase, gift, pull, trade or other.`
+      );
     }
     const acquiredAt = get('acquiredAt');
-    if (acquiredAt && !validIsoDate(acquiredAt)) return fail(`Date "${acquiredAt}" is not YYYY-MM-DD.`);
+    if (acquiredAt && !validIsoDate(acquiredAt))
+      return fail(`Date "${acquiredAt}" is not YYYY-MM-DD.`);
     const company = get('gradeCompany');
     const gradeText = get('grade');
-    if (Boolean(company) !== Boolean(gradeText)) return fail('A graded copy needs both the company and the grade.');
+    if (Boolean(company) !== Boolean(gradeText))
+      return fail('A graded copy needs both the company and the grade.');
     const grade: VaultGrade | null = company
       ? { company, grade: gradeText, certNumber: get('certNumber') || null }
       : null;
@@ -412,11 +427,22 @@ export function buildImportPlan(
     const image = get('imageUrl');
     const card: Record<string, unknown> = { id: cardId, name: cardName };
     if (number) card.number = number;
-    if (setId || setName) card.set = { ...(setId ? { id: setId } : {}), ...(setName ? { name: setName } : {}) };
+    if (setId || setName)
+      card.set = { ...(setId ? { id: setId } : {}), ...(setName ? { name: setName } : {}) };
     if (image) card.images = { small: image, large: image };
 
     const explicitId = get('lotId');
-    const key = acquisitionKey({ game, cardId, variant, condition, quantity: held, cost, acquiredAt: acquiredAt || null, notes, grade });
+    const key = acquisitionKey({
+      game,
+      cardId,
+      variant,
+      condition,
+      quantity: held,
+      cost,
+      acquiredAt: acquiredAt || null,
+      notes,
+      grade,
+    });
     if (explicitId) {
       if (existingIds.has(explicitId)) {
         plan.existing += 1;
@@ -472,7 +498,10 @@ export function buildImportPlan(
     if (skippedLotIds.has(s.lotId)) continue; // part of a lot already in the vault
     const pending = lots.get(s.lotId);
     if (!pending) {
-      plan.errors.push({ line: s.line, message: `Sale for lot ${s.lotId}, which is not in this file.` });
+      plan.errors.push({
+        line: s.line,
+        message: `Sale for lot ${s.lotId}, which is not in this file.`,
+      });
       continue;
     }
     const list = salesByLot.get(s.lotId) ?? [];
@@ -481,10 +510,16 @@ export function buildImportPlan(
   }
 
   for (const pending of lots.values()) {
-    const sold = (salesByLot.get(pending.input.lotId) ?? []).reduce((n, s) => n + s.sale.quantity, 0);
+    const sold = (salesByLot.get(pending.input.lotId) ?? []).reduce(
+      (n, s) => n + s.sale.quantity,
+      0
+    );
     const quantity = pending.held + sold;
     if (quantity < 1) {
-      plan.errors.push({ line: pending.line, message: 'No copies held and no sales: nothing to record.' });
+      plan.errors.push({
+        line: pending.line,
+        message: 'No copies held and no sales: nothing to record.',
+      });
       continue;
     }
     const input = { ...pending.input, quantity };
@@ -502,7 +537,9 @@ export function buildImportPlan(
   }
   plan.ops = [
     ...plan.creates.map((lot): VaultLotOperation => ({ type: 'lot.create', lot })),
-    ...plan.sales.map((s): VaultLotOperation => ({ type: 'lot.sell', lotId: s.lotId, sale: s.sale })),
+    ...plan.sales.map(
+      (s): VaultLotOperation => ({ type: 'lot.sell', lotId: s.lotId, sale: s.sale })
+    ),
   ];
   if (plan.ops.length > VAULT_LIMITS.opsPerMutation) {
     plan.fatal = `This file makes ${plan.ops.length.toLocaleString()} changes; one import can make at most ${VAULT_LIMITS.opsPerMutation.toLocaleString()}. Split it into smaller files.`;
@@ -517,11 +554,9 @@ export function canApply(plan: ImportPlan): boolean {
 
 /** The part of the vault client an import needs. */
 export interface ImportTarget {
-  applyTransaction(input: {
-    ops: VaultLotOperation[];
-    kind?: 'import';
-    label?: string | null;
-  }): { mutationId: string };
+  applyTransaction(input: { ops: VaultLotOperation[]; kind?: 'import'; label?: string | null }): {
+    mutationId: string;
+  };
 }
 
 /**
@@ -530,10 +565,10 @@ export interface ImportTarget {
  */
 export function applyImportPlan(target: ImportTarget, plan: ImportPlan, label: string): string {
   if (!canApply(plan)) {
-    throw new Error(plan.fatal ?? (plan.errors.length ? 'Fix the rows listed before importing.' : 'Nothing to import.'));
+    throw new Error(
+      plan.fatal ??
+        (plan.errors.length ? 'Fix the rows listed before importing.' : 'Nothing to import.')
+    );
   }
   return target.applyTransaction({ ops: plan.ops, kind: 'import', label }).mutationId;
 }
-
-/** Same cost, used by callers comparing an imported lot with its source. */
-export { costEquals };

@@ -15,6 +15,7 @@
  *
  * Pure: no DB, no network. `service.ts` builds the panel.
  */
+import { cost } from '@tcgtracker/shared';
 import {
   DEFAULT_LABEL_POLICY,
   LabelPolicy,
@@ -25,6 +26,11 @@ import {
 
 export type MarketKind = 'raw' | 'psa10';
 
+/**
+ * The selling and buying terms of a round trip, in dollars as the strategy
+ * report publishes them. The arithmetic is the shared cost engine's
+ * (`cost.netSale`, integer cents), so these agree with every other screen.
+ */
 export interface CostModel {
   /** Marketplace + payment fee taken from the sale price (0.1325 = 13.25%). */
   sellFeePct: number;
@@ -36,31 +42,71 @@ export interface CostModel {
   buyShipping: number;
 }
 
-export const COST_MODELS: Record<MarketKind, CostModel> = {
-  // TCGplayer/eBay seller fees on a raw card shipped in a tracked envelope.
-  raw: { sellFeePct: 0.1325, sellFixedFee: 0.3, sellShipping: 1, buyShipping: 1 },
-  // eBay fees on a slab shipped with tracking + insurance.
-  psa10: { sellFeePct: 0.1325, sellFixedFee: 0.3, sellShipping: 5, buyShipping: 5 },
-};
-
-export function buyCost(price: number, costs: CostModel): number {
-  return price + costs.buyShipping;
+function costModelFrom(sale: cost.SaleTerms, buyShippingCents: number): CostModel {
+  return {
+    sellFeePct: (sale.marketplaceFeePpm + sale.paymentFeePpm) / cost.PPM,
+    sellFixedFee: cost.fromCents(sale.fixedFeeCents),
+    sellShipping: cost.fromCents(sale.sellerShippingCents),
+    buyShipping: cost.fromCents(buyShippingCents),
+  };
 }
 
+/** The shared engine's default terms: a raw card in a tracked envelope, a slab with insurance. */
+export const COST_MODELS: Record<MarketKind, CostModel> = {
+  raw: costModelFrom(
+    cost.DEFAULT_COST_ASSUMPTIONS.rawSale,
+    cost.DEFAULT_COST_ASSUMPTIONS.rawPurchaseShippingCents
+  ),
+  psa10: costModelFrom(
+    cost.DEFAULT_COST_ASSUMPTIONS.slabSale,
+    cost.DEFAULT_COST_ASSUMPTIONS.slabPurchaseShippingCents
+  ),
+};
+
+export function saleTermsFor(costs: CostModel): cost.SaleTerms {
+  return {
+    marketplaceFeePpm: cost.rateFromFraction(costs.sellFeePct),
+    paymentFeePpm: 0,
+    fixedFeeCents: cost.toCents(costs.sellFixedFee),
+    sellerShippingCents: cost.toCents(costs.sellShipping),
+  };
+}
+
+function buyCostCents(price: number, costs: CostModel): number {
+  return cost.toCents(price) + cost.toCents(costs.buyShipping);
+}
+
+function saleProceedsCents(price: number, costs: CostModel): number {
+  return cost.netSale(cost.toCents(price), saleTermsFor(costs)).netCents;
+}
+
+export function buyCost(price: number, costs: CostModel): number {
+  return cost.fromCents(buyCostCents(price, costs));
+}
+
+/** `cost.netSale`: the sale price less the fee (billed to the cent), fixed fee and postage. */
 export function saleProceeds(price: number, costs: CostModel): number {
-  return price * (1 - costs.sellFeePct) - costs.sellFixedFee - costs.sellShipping;
+  return cost.fromCents(saleProceedsCents(price, costs));
 }
 
 /** Round-trip return after fees: what you keep relative to what you paid. */
 export function netReturn(buyPrice: number, sellPrice: number, costs: CostModel): number {
-  return saleProceeds(sellPrice, costs) / buyCost(buyPrice, costs) - 1;
+  return saleProceedsCents(sellPrice, costs) / buyCostCents(buyPrice, costs) - 1;
 }
 
-/** Price a card must reach for a round trip to break even. */
+/** Lowest sale price, in whole cents, whose proceeds cover what the card cost. */
 export function breakEvenPrice(buyPrice: number, costs: CostModel): number {
-  return (
-    (buyCost(buyPrice, costs) + costs.sellFixedFee + costs.sellShipping) / (1 - costs.sellFeePct)
-  );
+  const terms = saleTermsFor(costs);
+  const hurdle = buyCostCents(buyPrice, costs);
+  const covers = (cents: number) => cost.netSale(cents, terms).netCents >= hurdle;
+  const keep = cost.PPM - terms.marketplaceFeePpm - terms.paymentFeePpm;
+  const needed = hurdle + terms.fixedFeeCents + terms.sellerShippingCents;
+  // The closed form lands within a cent of the answer; the fee is billed to
+  // the cent, so step to the exact lowest price that covers the hurdle.
+  let cents = Math.max(0, Math.ceil((needed * cost.PPM) / keep));
+  while (cents > 0 && covers(cents - 1)) cents--;
+  while (!covers(cents)) cents++;
+  return cost.fromCents(cents);
 }
 
 export interface PanelSeries {

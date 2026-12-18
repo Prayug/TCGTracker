@@ -33,6 +33,33 @@ interface OPTCGCardResponse {
   card_image: string;
 }
 
+/** One printing a caller can choose when an id names several (the shape /api/quotes uses). */
+export interface OnePiecePrintCandidate {
+  catalogId: string;
+  cardImageId: string;
+  cardSetId: string;
+  cardName: string;
+  setId: string;
+  setName: string;
+}
+
+/**
+ * An image id or card number shared by several printings. The server answers 409
+ * with the candidates; the caller asks again by catalog id. Price never picks one.
+ */
+export class OnePieceAmbiguousIdError extends Error {
+  constructor(
+    readonly requestedId: string,
+    readonly candidates: OnePiecePrintCandidate[]
+  ) {
+    super(`${candidates.length} printings carry ${requestedId}; choose one by catalog id.`);
+    this.name = 'OnePieceAmbiguousIdError';
+  }
+}
+
+/** Server errors worth asking OPTCG directly about; a 404 or 409 is the catalog's answer. */
+class BackendUnavailable extends Error {}
+
 function buildCatalogId(
   raw: Pick<OPTCGCardResponse, 'set_id' | 'card_image_id' | 'card_name'>
 ): string {
@@ -214,39 +241,77 @@ class OnePieceApiService {
     }
   }
 
+  /**
+   * One printing by catalog id, image id or card number. An id several printings
+   * share throws OnePieceAmbiguousIdError with the candidates (from the server's
+   * 409, or from OPTCG when the server is down); it never picks by price.
+   */
   async getCardById(cardSetId: string): Promise<OnePieceCard | null> {
     const cacheKey = `op_card_${cardSetId}`;
     const cached = cacheService.get<OnePieceCard>(cacheKey);
     if (cached) return cached;
 
+    let card: OnePieceCard | null;
     try {
-      const response = await fetchBackend<{ data?: OnePieceCard }>(
-        `/api/cards/onepiece/card/${encodeURIComponent(cardSetId)}`
-      );
-      const card = response.data ?? null;
-      if (card) {
-        cacheService.set(cacheKey, card, 30 * 60 * 1000);
-      }
-      return card;
+      card = await this.fetchCardFromBackend(cardSetId);
     } catch (err) {
+      if (!(err instanceof BackendUnavailable)) throw err;
       console.error(`Backend card fetch failed for ${cardSetId}, trying OPTCG:`, err);
-      try {
-        const raw = await fetchOptcgFallback<OPTCGCardResponse | OPTCGCardResponse[]>(
-          `/sets/card/${encodeURIComponent(cardSetId)}/`
-        );
-        const variants = Array.isArray(raw) ? raw : [raw];
-        if (!variants.length) return null;
+      card = await this.fetchCardFromOptcg(cardSetId);
+    }
+    if (card) cacheService.set(cacheKey, card, 30 * 60 * 1000);
+    return card;
+  }
 
-        const best = variants.reduce((a, b) =>
-          (b.market_price ?? 0) >= (a.market_price ?? 0) ? b : a
-        );
-        const card = mapCard(best);
-        cacheService.set(cacheKey, card, 30 * 60 * 1000);
-        return card;
-      } catch {
-        return null;
+  private async fetchCardFromBackend(id: string): Promise<OnePieceCard | null> {
+    let response: Response;
+    try {
+      response = await fetch(buildApiUrl(`/api/cards/onepiece/card/${encodeURIComponent(id)}`), {
+        headers: { Accept: 'application/json' },
+      });
+    } catch (err) {
+      throw new BackendUnavailable((err as Error).message);
+    }
+    if (response.status === 404) return null;
+    if (response.status === 409) {
+      const body = (await response.json().catch(() => null)) as {
+        ambiguous?: boolean;
+        candidates?: OnePiecePrintCandidate[];
+      } | null;
+      if (body?.ambiguous && Array.isArray(body.candidates)) {
+        throw new OnePieceAmbiguousIdError(id, body.candidates);
       }
     }
+    if (!response.ok) throw new BackendUnavailable(`API ${response.status}`);
+    const body = (await response.json()) as { data?: OnePieceCard };
+    return body.data ?? null;
+  }
+
+  private async fetchCardFromOptcg(id: string): Promise<OnePieceCard | null> {
+    let variants: OPTCGCardResponse[];
+    try {
+      const raw = await fetchOptcgFallback<OPTCGCardResponse | OPTCGCardResponse[]>(
+        `/sets/card/${encodeURIComponent(id)}/`
+      );
+      variants = Array.isArray(raw) ? raw : [raw];
+    } catch {
+      return null;
+    }
+    const exact = variants.filter((v) => v.card_image_id === id || buildCatalogId(v) === id);
+    const pick = exact.length === 1 ? exact[0] : variants.length === 1 ? variants[0] : null;
+    if (pick) return mapCard(pick);
+    if (variants.length === 0) return null;
+    throw new OnePieceAmbiguousIdError(
+      id,
+      (exact.length > 1 ? exact : variants).map((v) => ({
+        catalogId: buildCatalogId(v),
+        cardImageId: v.card_image_id,
+        cardSetId: v.card_set_id,
+        cardName: v.card_name,
+        setId: v.set_id,
+        setName: v.set_name,
+      }))
+    );
   }
 
   extractCardPrice(card: OnePieceCard): number {

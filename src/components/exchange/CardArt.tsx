@@ -66,7 +66,7 @@ export function CardArt({
           width={size === 'large' ? 734 : 245}
           height={size === 'large' ? 1024 : 342}
           className={cn(
-            'h-full w-full object-cover transition-opacity duration-300',
+            'h-full w-full object-cover transition-opacity duration-200',
             state.loaded ? 'opacity-100' : 'opacity-0',
             imgClassName
           )}
