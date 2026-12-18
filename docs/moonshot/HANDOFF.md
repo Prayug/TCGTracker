@@ -68,25 +68,25 @@ Chosen after the final visual review. Each was verified locally on the seed (mov
 
 ## 4. Tests: passed, failed, skipped
 
-Final run in the cloud on Fri Dec 18 2026, 18:59 to 19:25 UTC (`scripts/verify.sh`, every step). Rule kept throughout: no disabled checks, no skipped tests, no blanket suppressions. A search for `.skip`, `.only`, `fixme` and expected-failure markers in every suite finds none.
+Final run on the committed tree (`c7525c39`) in the cloud on Fri Dec 18 2026, 19:31 to 19:38 UTC (`scripts/verify.sh`, every step, as two parallel streams); the same steps had passed in the runs before it. Rule kept throughout: no disabled checks, no skipped tests, no blanket suppressions. A search for `.skip`, `.only`, `fixme` and expected-failure markers in every suite finds none.
 
-| Step                                           | Result                                          | On `main` (Mac baseline) |
-| ---------------------------------------------- | ----------------------------------------------- | ------------------------ |
-| Shared package build                           | pass                                            | pass                     |
-| Frontend and e2e type-check                    | pass                                            | pass                     |
-| Frontend eslint                                | pass: 0 errors, 61 warnings                     | 0 errors, 62 warnings    |
-| Prettier                                       | pass                                            | pass                     |
-| Frontend and shared unit tests (vitest)        | 1,750 passed in 209 files; 0 failed, 0 skipped  | 277 in 48 files          |
-| Production build                               | pass (bundle sizes in section 3)                | pass                     |
-| Browser stories (Playwright, production build) | E2E_RESULT                                      | not present              |
-| Backend eslint and format check (as in CI)     | pass: 0 errors, 51 warnings; formatting clean   | pass                     |
-| Backend tests (jest, in band)                  | 1,785 passed in 187 suites; 0 failed, 0 skipped | 443 in 60 suites         |
-| Backend compile                                | pass                                            | pass                     |
-| Python (vision service; dataset tools)         | 222 passed; 41 passed                           | not recorded             |
+| Step                                           | Result                                                                   | On `main` (Mac baseline) |
+| ---------------------------------------------- | ------------------------------------------------------------------------ | ------------------------ |
+| Shared package build                           | pass                                                                     | pass                     |
+| Frontend and e2e type-check                    | pass                                                                     | pass                     |
+| Frontend eslint                                | pass: 0 errors, 61 warnings                                              | 0 errors, 62 warnings    |
+| Prettier                                       | pass                                                                     | pass                     |
+| Frontend and shared unit tests (vitest)        | 1,750 passed in 209 files; 0 failed, 0 skipped                           | 277 in 48 files          |
+| Production build                               | pass (bundle sizes in section 3)                                         | pass                     |
+| Browser stories (Playwright, production build) | 74 passed (37 desktop, 37 phone, Chromium); 0 failed, 0 skipped, 0 flaky | not present              |
+| Backend eslint and format check (as in CI)     | pass: 0 errors, 51 warnings; formatting clean                            | pass                     |
+| Backend tests (jest, in band)                  | 1,785 passed in 187 suites; 0 failed, 0 skipped                          | 443 in 60 suites         |
+| Backend compile                                | pass                                                                     | pass                     |
+| Python (vision service; dataset tools)         | 222 passed; 41 passed                                                    | not recorded             |
 
 - The first final run of the backend tests passed every test but Jest never exited: a 15-minute cache-eviction timer in `backend/src/services/cardCache.ts` (older than this build) kept the process alive once this branch's catalog tests imported it. The timer is now `unref()`ed; the rerun passed and exited in 69 s. CI runs Jest with parallel workers, which Jest force-stops in this situation, so CI would probably not have hung; CI never ran on this branch, so that is not verified.
 - WebKit was not run: its browser build is not installed in the cloud machine (`playwright.config.ts` adds the WebKit projects wherever it is).
-- Fixes made without a test of their own: the serving-only guard on the stale-price catch-up (`maybeRecoverStalePrices`), the Docker health-check URL, the cache timer above and the light-theme gain and loss colours (measured with axe, section 3).
+- Fixes made without a test of their own: the serving-only guard on the stale-price catch-up (`maybeRecoverStalePrices`), the Docker health-check URL, the cache timer above, and the light-theme contrast fixes (gain, loss and gold colours, faded labels, underlined links), which were measured with axe instead (section 3).
 
 ## 5. Experimental
 
