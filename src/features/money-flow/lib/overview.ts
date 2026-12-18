@@ -361,8 +361,9 @@ export function printScopeKeys(entry: {
   grade?: { company: string; grade: string } | null;
 }): string[] {
   if (entry.grade) {
-    const psa10 =
-      entry.grade.company.trim().toUpperCase() === 'PSA' && Number(entry.grade.grade) === 10;
+    // "10" and "GEM MT 10" are both a 10; "8.5" is not.
+    const grade = Number(/\d+(?:\.\d+)?/.exec(entry.grade.grade)?.[0]);
+    const psa10 = entry.grade.company.trim().toUpperCase() === 'PSA' && grade === 10;
     return psa10 ? [`psa10:${entry.cardId}`] : [];
   }
   const f = finishKey(entry.finish);

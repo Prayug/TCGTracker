@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Check, Download, Search } from 'lucide-react';
 import { cardWishlistService, type WishlistItem } from '../../../services/cardWishlistService';
@@ -49,7 +49,7 @@ const PAGE = 120;
 
 const snapshotCents = (item: WishlistItem) => getCardQuote(item.card, item.finish ?? null).cents;
 
-export const WishlistView: React.FC = () => {
+export const WishlistView: React.FC<{ pageSize?: number }> = ({ pageSize = PAGE }) => {
   const { game, isPokemon, setGame } = useGame();
   const { showToast } = useToast();
   const [params, setParams] = useSearchParams();
@@ -63,7 +63,7 @@ export const WishlistView: React.FC = () => {
   const [buying, setBuying] = useState<Want | null>(null);
   const [resolving, setResolving] = useState<{ want: Want; matches: Want[] } | null>(null);
   const [alertBusy, setAlertBusy] = useState<string | null>(null);
-  const [limit, setLimit] = useState(PAGE);
+  const [limit, setLimit] = useState(pageSize);
 
   const setParam = (k: string, v: string | null) =>
     setParams(
@@ -77,12 +77,16 @@ export const WishlistView: React.FC = () => {
     );
 
   // A hand-off names its game; show that game's wishlist so the added prints are in view.
+  // Once per link: switching game by hand afterwards is respected.
+  const handoffKey = handoffOpen ? `${handoffGame}|${params.getAll('print').join(',')}` : null;
+  const switchedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!handoffOpen) return;
+    if (!handoffKey || switchedFor.current === handoffKey) return;
+    switchedFor.current = handoffKey;
     if ((handoffGame === 'onepiece' || handoffGame === 'pokemon') && handoffGame !== game) {
       setGame(handoffGame);
     }
-  }, [handoffOpen, handoffGame, game, setGame]);
+  }, [handoffKey, handoffGame, game, setGame]);
 
   const closeHandoff = (message: string | null) => {
     setParams((prev) => withoutHandoff(prev), { replace: true });
@@ -117,7 +121,7 @@ export const WishlistView: React.FC = () => {
     () => sortWantRows(filterWantRows(rows, show, q), sort),
     [rows, show, q, sort]
   );
-  useEffect(() => setLimit(PAGE), [show, q, sort, view, game]);
+  useEffect(() => setLimit(pageSize), [pageSize, show, q, sort, view, game]);
   const shown = visible.length > limit ? visible.slice(0, limit) : visible;
 
   const handleExport = () => {
@@ -191,7 +195,10 @@ export const WishlistView: React.FC = () => {
   };
 
   const resolve = (ids: string[]) => {
-    const n = cardWishlistService.markAcquired(ids, game, { via: 'vault' });
+    // The bought want's own game, not whichever game the page shows by now.
+    const n = cardWishlistService.markAcquired(ids, resolving?.want.game ?? game, {
+      via: 'vault',
+    });
     setResolving(null);
     showToast(
       `${n === 1 ? 'One want' : `${n} wants`} marked acquired. Find them under Acquired.`,
@@ -200,6 +207,31 @@ export const WishlistView: React.FC = () => {
   };
 
   const hasOpen = summary.open > 0;
+
+  const pricesNote = (
+    <>
+      {checking ? (
+        'Checking today’s prices…'
+      ) : quoteStatus === 'failed' ? (
+        <>
+          Today’s prices could not be checked; rows show the card record saved with each want.{' '}
+          <button type="button" onClick={retry} className="text-accent hover:underline">
+            Try again
+          </button>
+        </>
+      ) : openCount === 0 ? (
+        'Nothing to price.'
+      ) : liveCount === openCount ? (
+        `Every wanted print was checked against the shared quote for its own finish${
+          summary.unpriced
+            ? `; ${summary.unpriced} ${summary.unpriced === 1 ? 'has' : 'have'} no price on file, shown as unknown`
+            : ''
+        }.`
+      ) : (
+        `${liveCount} of ${openCount} priced from the shared quote; the rest show the card record saved with the want.`
+      )}
+    </>
+  );
 
   return (
     <PageShell>
@@ -284,30 +316,11 @@ export const WishlistView: React.FC = () => {
                 </p>
               </dd>
             </div>
-            <div className="col-span-2 sm:col-span-1">
+            {/* On a phone this note moves under the filters so the first want is on the first screen. */}
+            <div className="hidden sm:block">
               <dt className="text-meta text-ink-muted">Today’s prices</dt>
               <dd className="mt-1 text-[13px] text-ink-secondary" aria-live="polite">
-                {checking ? (
-                  'Checking today’s prices…'
-                ) : quoteStatus === 'failed' ? (
-                  <>
-                    Today’s prices could not be checked; rows show the card record saved with each
-                    want.{' '}
-                    <button type="button" onClick={retry} className="text-accent hover:underline">
-                      Try again
-                    </button>
-                  </>
-                ) : openCount === 0 ? (
-                  'Nothing to price.'
-                ) : liveCount === openCount ? (
-                  `Every wanted print was checked against the shared quote for its own finish${
-                    summary.unpriced
-                      ? `; ${summary.unpriced} ${summary.unpriced === 1 ? 'has' : 'have'} no price on file, shown as unknown`
-                      : ''
-                  }.`
-                ) : (
-                  `${liveCount} of ${openCount} priced from the shared quote; the rest show the card record saved with the want.`
-                )}
+                {pricesNote}
               </dd>
             </div>
           </dl>
@@ -382,6 +395,9 @@ export const WishlistView: React.FC = () => {
                 </FilterChip>
               ))}
             </div>
+            <p className="text-[12.5px] text-ink-muted sm:hidden" aria-live="polite">
+              {pricesNote}
+            </p>
           </div>
 
           {visible.length === 0 ? (
@@ -473,9 +489,9 @@ export const WishlistView: React.FC = () => {
               <button
                 type="button"
                 className="btn-secondary h-11 sm:h-10"
-                onClick={() => setLimit((n) => n + PAGE)}
+                onClick={() => setLimit((n) => n + pageSize)}
               >
-                Show {Math.min(PAGE, visible.length - shown.length)} more
+                Show {Math.min(pageSize, visible.length - shown.length)} more
               </button>
             </div>
           ) : null}

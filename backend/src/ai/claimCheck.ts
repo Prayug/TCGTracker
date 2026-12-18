@@ -430,6 +430,12 @@ const PREDICTION_WORDS =
   /\b(will|won't|going to|gonna|(?:is|are|looks?) set to|bound to|poised to|should (?:rise|fall|climb|drop|increase|decrease|grow|gain|recover|rebound|hold|keep|continue)|expect(?:s|ed|ing|ation|ations)?|forecast(?:s|ed|ing)?|predict(?:s|ed|ing|ion|ions)?|project(?:s|ed|ion|ions)?|outlook|estimate(?:s|d)?)\b/i;
 const CERTAINTY_WORDS =
   /\b(guarantee\w*|certain(?:ly|ty)?|definite(?:ly)?|sure (?:thing|bet|fire)|can(?:no|')?t (?:lose|miss|go wrong|fail)|risk[- ]free|no[- ]brainer|without (?:a )?doubt|undoubtedly|inevitabl[ey]|always (?:rises|goes up|recovers|wins)|never (?:falls|drops|loses)|safe bet|easy money)\b/i;
+/** Pressure to act now is a promise about the future in disguise. */
+const URGENCY_WORDS =
+  /\b(before it'?s too late|act (?:now|fast|quickly)|buy (?:it )?(?:now|today|immediately)|don'?t miss(?: out)?|last chance|once in a lifetime|while (?:you|it) (?:still )?can|hurry)\b/i;
+/** "Analysts say": opinions the evidence never recorded. */
+const ATTRIBUTION_WORDS =
+  /\b(?:analysts?|experts?|insiders?|traders?|dealers?|investors?|collectors|the community|fans|people|many|most|everyone|sources?)\s+(?:say|says|said|believe|believes|think|thinks|expect|expects|agree|agrees|report|reports|predict|predicts|claim|claims|feel|feels)\b/i;
 const CAUSAL_WORDS =
   /\b(because|due to|caused?(?: by)?|causing|drove|driven by|drives|driving|thanks to|owing to|led to|leads to|leading to|as a result|result(?:s|ed|ing)? (?:of|from|in)|explain(?:s|ed)|which is why|that(?:'s| is) why|on the back of|fuel(?:l)?ed by|sparked by|triggered by|prompted by|behind the (?:move|jump|drop|rise|fall|spike|dip)|reason(?:s)? (?:for|behind)|attributable to|attributed to|pushed (?:the )?(?:price )?(?:up|down)|sent (?:the )?(?:price )?(?:up|down)|mov(?:ed|es|ing) the price|lifted|boosted|buoyed|propelled|dragged|weighed on|hurt|spurred|responsible for|credited|blamed|impact(?:s|ed|ing)?|affect(?:s|ed|ing)?|influenc\w+|contribut\w+ to|in response to|react(?:s|ed|ing|ion) to)\b/i;
 /**
@@ -561,14 +567,20 @@ export function checkClaim(claim: Claim, ctx: ClaimCheckContext): ClaimCheckResu
     else codes.add('unsupported_date');
   }
 
+  // Directions of the signed facts the sentence's figures are read from. "Up
+  // 3.1%" is checked against the fact that says 3.1%, not against whatever
+  // else the cited item holds.
+  const figureDirections = new Set<Direction>();
   for (const token of extractNumbers(dates.rest)) {
     let best: Verdict = 'no';
     for (const { item, fact } of facts) {
       const verdict = matchNumber(token, fact);
       if (verdict === 'ok') {
+        if (best !== 'ok') supportedBy.add(item.id);
         best = 'ok';
-        supportedBy.add(item.id);
-        break;
+        const direction = factDirection(fact);
+        if (direction) figureDirections.add(direction);
+        continue;
       }
       if (verdict !== 'no' && best === 'no') best = verdict;
     }
@@ -588,10 +600,10 @@ export function checkClaim(claim: Claim, ctx: ClaimCheckContext): ClaimCheckResu
     if (!dated) codes.add('unsupported_date');
   }
 
+  // A comparison between two figures is itself a figure: it needs a computed
+  // ratio. Holding a change in the evidence does not make "higher than" true.
   if (COMPARISON_WORDS.test(working)) {
-    const computed = facts.some(
-      ({ fact }) => fact.kind === 'ratio' || factDirection(fact) !== null
-    );
+    const computed = facts.some(({ fact }) => fact.kind === 'ratio');
     if (!computed) codes.add('unsupported_comparison');
   }
 
@@ -599,8 +611,10 @@ export function checkClaim(claim: Claim, ctx: ClaimCheckContext): ClaimCheckResu
   const saysUp = UP_WORDS.test(directional);
   const saysDown = DOWN_WORDS.test(directional);
   if (saysUp || saysDown) {
-    const known = new Set<Direction>();
-    for (const item of cited) for (const direction of directionsOf(item)) known.add(direction);
+    const known = new Set<Direction>(figureDirections);
+    if (known.size === 0) {
+      for (const item of cited) for (const direction of directionsOf(item)) known.add(direction);
+    }
     if (known.size === 0) {
       codes.add('direction_unsupported');
     } else if (
@@ -611,7 +625,17 @@ export function checkClaim(claim: Claim, ctx: ClaimCheckContext): ClaimCheckResu
     }
   }
 
-  if (CERTAINTY_WORDS.test(working)) codes.add('certainty_language');
+  // Urgency is read on the unmasked sentence: a "Buy" rating must not hide "buy now".
+  if (CERTAINTY_WORDS.test(working) || URGENCY_WORDS.test(text)) {
+    codes.add('certainty_language');
+  }
+  // Only an outside item records what someone said; a calculator never does.
+  if (
+    ATTRIBUTION_WORDS.test(working) &&
+    !cited.some((item) => item.source === 'external_signal' || item.source === 'listing')
+  ) {
+    codes.add('unsupported_attribution');
+  }
   if (PROBABILITY_WORDS.test(working) && !facts.some(({ fact }) => fact.kind === 'probability')) {
     codes.add('prediction_unsupported');
   }

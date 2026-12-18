@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   SAVED_MEMBER_LIMIT,
+  SAVED_PERCENT_LEADERS,
   deviceMoneyFlowCache,
   type MoneyFlowMember,
   type MoneyFlowPayload,
@@ -124,5 +125,47 @@ describe('device copy of the overview', () => {
     expect(Math.min(...sizes)).toBe(800 - SAVED_MEMBER_LIMIT + 2);
     // Equal moves list in key order, whatever order they arrived in.
     expect(saved.members!.slice(0, 2).map((m) => m.key)).toEqual(['raw:a-tie', 'raw:p0800']);
+  });
+
+  it('keeps the largest percent moves of a long read even when their dollars are small', () => {
+    const member = (key: string, previousCents: number, currentCents: number): MoneyFlowMember => ({
+      key,
+      cardId: key,
+      name: key,
+      setId: 'swsh7',
+      setName: 'Evolving Skies',
+      finish: 'raw',
+      variant: 'Holofoil',
+      era: 'modern',
+      specials: [],
+      previousCents,
+      currentCents,
+      moveCents: currentCents - previousCents,
+      changePercent: Math.round(((currentCents - previousCents) / previousCents) * 10000) / 100,
+    });
+    // Enough $20 moves on $200 cards to fill the cap, then cheap cards that doubled or halved.
+    const members = [
+      ...Array.from({ length: SAVED_MEMBER_LIMIT + 10 }, (_, i) =>
+        member(`raw:m${String(i).padStart(4, '0')}`, 20_000, i % 2 ? 22_000 : 18_000)
+      ),
+      ...Array.from({ length: SAVED_PERCENT_LEADERS + 5 }, (_, i) =>
+        member(`raw:cheap-up-${String(i).padStart(3, '0')}`, 800, 1_600 + i)
+      ),
+      member('raw:cheap-down', 1_000, 400),
+    ];
+    deviceMoneyFlowCache.write('pokemon:7', {
+      data: { ...payload('https://images.example/a.png'), members, membersTotal: members.length },
+      market: null,
+      savedAt: '2026-12-18T17:00:00Z',
+    });
+    const keys = new Set(deviceMoneyFlowCache.read('pokemon:7')!.data.members!.map((m) => m.key));
+    const cheapUp = [...keys].filter((k) => k.startsWith('raw:cheap-up-'));
+    expect(cheapUp).toHaveLength(SAVED_PERCENT_LEADERS);
+    // The five smallest of the cheap doubles are the ones left out.
+    expect(keys.has('raw:cheap-up-000')).toBe(false);
+    expect(keys.has(`raw:cheap-up-${String(SAVED_PERCENT_LEADERS + 4).padStart(3, '0')}`)).toBe(
+      true
+    );
+    expect(keys.has('raw:cheap-down')).toBe(true);
   });
 });

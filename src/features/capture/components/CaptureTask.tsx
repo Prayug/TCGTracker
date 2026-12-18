@@ -181,7 +181,7 @@ export function CaptureTask({
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {front && back && (
-          <button type="button" onClick={onSwap} disabled={busy} className="btn-ghost h-8">
+          <button type="button" onClick={onSwap} disabled={busy} className="btn-ghost h-11 sm:h-8">
             <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden />
             Swap front and back
           </button>
@@ -191,7 +191,7 @@ export function CaptureTask({
             type="button"
             onClick={() => setPhoneOpen(true)}
             disabled={busy}
-            className="btn-ghost h-8"
+            className="btn-ghost h-11 sm:h-8"
           >
             <Smartphone className="h-3.5 w-3.5" aria-hidden />
             Use your phone’s camera
@@ -350,10 +350,20 @@ function PhotoSlot({
 
       {photo ? (
         <div className="mt-1 flex flex-wrap gap-2">
-          <button type="button" onClick={pick} disabled={disabled} className="btn-secondary h-8">
+          <button
+            type="button"
+            onClick={pick}
+            disabled={disabled}
+            className="btn-secondary h-11 sm:h-8"
+          >
             Retake
           </button>
-          <button type="button" onClick={onRemove} disabled={disabled} className="btn-ghost h-8">
+          <button
+            type="button"
+            onClick={onRemove}
+            disabled={disabled}
+            className="btn-ghost h-11 sm:h-8"
+          >
             Remove
           </button>
         </div>

@@ -133,16 +133,25 @@ export function toWant(item: WishlistItem, snapshotCents?: number | null): Want 
   };
 }
 
+/**
+ * Today's figure when it is a real price. A zero, negative or non-numeric
+ * figure from any caller is unknown, never a $0 card that every target beats.
+ */
+function knownQuote(quote: WantQuote | null): (WantQuote & { cents: number }) | null {
+  return quote && isMinorUnits(quote.cents) ? (quote as WantQuote & { cents: number }) : null;
+}
+
 /** Status against the target. A missing price is never at target. */
 export function wantStatus(want: Want, quote: WantQuote | null): WantStatus {
   if (want.acquired) return 'acquired';
   if (!want.target) return 'no-target';
-  if (!quote || quote.cents == null || quote.currency !== want.target.currency) return 'no-price';
-  return quote.cents <= want.target.cents ? 'at-target' : 'above';
+  const today = knownQuote(quote);
+  if (!today || today.currency !== want.target.currency) return 'no-price';
+  return today.cents <= want.target.cents ? 'at-target' : 'above';
 }
 
 export function buildWantRow(want: Want, quote: WantQuote | null): WantRow {
-  const today = quote && quote.cents != null ? quote : null;
+  const today = knownQuote(quote);
   const gapCents =
     today && want.target && today.currency === want.target.currency
       ? (today.cents as number) - want.target.cents
@@ -221,14 +230,15 @@ export function summarizeWants(rows: WantRow[]): WantSummary {
       continue;
     }
     s.open += 1;
-    if (r.quote?.cents != null) {
+    const today = knownQuote(r.quote);
+    if (today) {
       s.priced += 1;
-      s.knownCostCents += r.quote.cents;
+      s.knownCostCents += today.cents;
     } else s.unpriced += 1;
     if (r.want.target) s.withTarget += 1;
-    if (r.status === 'at-target') {
+    if (r.status === 'at-target' && today) {
       s.atTarget += 1;
-      s.atTargetCostCents += r.quote?.cents ?? 0;
+      s.atTargetCostCents += today.cents;
     }
   }
   return s;
@@ -275,7 +285,10 @@ export function sortWantRows(rows: WantRow[], sort: WantSort): WantRow[] {
       case 'gap':
         return unknownLast(a.gapCents, b.gapCents, 1) || byName(a, b);
       case 'price':
-        return unknownLast(a.quote?.cents ?? null, b.quote?.cents ?? null, -1) || byName(a, b);
+        return (
+          unknownLast(knownQuote(a.quote)?.cents ?? null, knownQuote(b.quote)?.cents ?? null, -1) ||
+          byName(a, b)
+        );
       case 'since':
         return unknownLast(a.sinceAdded?.pct ?? null, b.sinceAdded?.pct ?? null, 1) || byName(a, b);
       case 'added':
@@ -306,8 +319,8 @@ export function parseTargetCents(
 }
 
 export function formatMinor(cents: number, currency: WantCurrency = 'USD'): string {
-  if (currency === 'JPY') return `¥${cents.toLocaleString('en-US')}`;
   const sign = cents < 0 ? '-' : '';
+  if (currency === 'JPY') return `${sign}¥${Math.abs(cents).toLocaleString('en-US')}`;
   const abs = Math.abs(cents);
   return `${sign}$${Math.floor(abs / 100).toLocaleString('en-US')}.${String(abs % 100).padStart(2, '0')}`;
 }

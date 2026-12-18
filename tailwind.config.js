@@ -1,10 +1,30 @@
+/**
+ * Theme colours are CSS variables, which Tailwind cannot fade by itself: an
+ * opacity modifier such as `bg-accent/15` or `border-loss/30` generated no CSS
+ * at all, so those tints and borders silently rendered transparent. Each
+ * variable colour is therefore a function: the plain variable without a
+ * modifier, and the variable mixed with transparent when one is asked for.
+ */
+const fade = (variable) => (options) => {
+  const amount = options?.opacityValue;
+  if (amount === undefined || String(amount).startsWith('var(')) return `var(${variable})`;
+  const share = String(amount).endsWith('%') ? amount : `calc(${amount} * 100%)`;
+  return `color-mix(in srgb, var(${variable}) ${share}, transparent)`;
+};
+const fadeable = (node) =>
+  typeof node === 'string'
+    ? /^var\(--[\w-]+\)$/.test(node)
+      ? fade(node.slice(4, -1))
+      : node
+    : Object.fromEntries(Object.entries(node).map(([key, value]) => [key, fadeable(value)]));
+
 /** @type {import('tailwindcss').Config} */
 export default {
   darkMode: ['selector', '[data-theme="dark"]'],
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
-      colors: {
+      colors: fadeable({
         background: 'var(--background)',
         foreground: 'var(--foreground)',
         card: {
@@ -117,7 +137,7 @@ export default {
           DEFAULT: 'var(--rule)',
           strong: 'var(--rule-strong)',
         },
-      },
+      }),
       borderRadius: {
         // Compressed scale: the old UI was 16px everywhere. Controls 6px,
         // sheets 8–10px, nothing pill-shaped unless it is a filter token.
@@ -129,21 +149,21 @@ export default {
         xl: '9px',
         full: '9999px',
       },
-      borderColor: {
+      borderColor: fadeable({
         DEFAULT: 'var(--border-default)',
         border: 'var(--border)',
         subtle: 'var(--border-subtle)',
         strong: 'var(--border-strong)',
         neon: 'var(--border-neon)',
         input: 'var(--input)',
-      },
-      outlineColor: {
+      }),
+      outlineColor: fadeable({
         ring: 'var(--ring)',
-      },
-      ringColor: {
+      }),
+      ringColor: fadeable({
         DEFAULT: 'var(--ring)',
         ring: 'var(--ring)',
-      },
+      }),
       boxShadow: {
         xs: '0 1px 2px 0 rgb(var(--shadow-color) / 0.04)',
         sm: '0 1px 3px 0 rgb(var(--shadow-color) / 0.08), 0 1px 2px -1px rgb(var(--shadow-color) / 0.06)',

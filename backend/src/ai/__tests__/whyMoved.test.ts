@@ -4,7 +4,12 @@
  * explains the move. Figures are invented.
  */
 import { createAiRuntime } from '../runner';
-import { buildWhyMovedTask, explainMove, PriceMoveInput, WHY_MOVED_SCHEMA } from '../tasks/whyMoved';
+import {
+  buildWhyMovedTask,
+  explainMove,
+  PriceMoveInput,
+  WHY_MOVED_SCHEMA,
+} from '../tasks/whyMoved';
 import { createFakeProvider, FakeStep } from '../testing/fakeProvider';
 
 const NOW = Date.parse('2026-03-02T08:00:00Z');
@@ -193,12 +198,12 @@ describe('contemporaneous events and "we don\'t know"', () => {
 
 describe('inputs', () => {
   it('rejects a window that ends before it starts, or prices that are not whole cents', () => {
-    expect(() =>
-      buildWhyMovedTask(move({ from: { date: '2026-03-02', cents: 100 } }))
-    ).toThrow(RangeError);
-    expect(() =>
-      buildWhyMovedTask(move({ to: { date: '2026-03-01', cents: 120.5 } }))
-    ).toThrow(RangeError);
+    expect(() => buildWhyMovedTask(move({ from: { date: '2026-03-02', cents: 100 } }))).toThrow(
+      RangeError
+    );
+    expect(() => buildWhyMovedTask(move({ to: { date: '2026-03-01', cents: 120.5 } }))).toThrow(
+      RangeError
+    );
   });
 
   it('a flat window has no drivers and says so', async () => {
@@ -213,5 +218,35 @@ describe('inputs', () => {
     expect(result.direction).toBe('flat');
     expect(result.verdict).toBe('unknown');
     expect(result.text).toContain('a change of $0.00 (0.0%) over 28 days.');
+  });
+});
+
+describe('contradictory outside items', () => {
+  it('items leaning opposite ways are reported as disagreeing, and neither is a cause', async () => {
+    const result = await explainMove(
+      move({
+        events: [
+          {
+            label: 'Tournament item',
+            title: 'Charizard decks top a regional',
+            occurredAt: '2026-02-10',
+            stance: 'positive',
+          },
+          {
+            label: 'Reprint item',
+            title: 'Reprint of the set announced',
+            occurredAt: '2026-02-12',
+            stance: 'negative',
+          },
+        ],
+      }),
+      deterministic()
+    );
+    expect(result.verdict).toBe('contemporaneous_only');
+    expect(result.contemporaneous).toHaveLength(2);
+    expect(result.notes).toEqual([
+      'No measured driver was found, so the cause is not known.',
+      'The outside items lean in different directions.',
+    ]);
   });
 });

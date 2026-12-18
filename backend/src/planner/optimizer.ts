@@ -134,7 +134,11 @@ export function buildPool(
     if (seen.has(candidate.cardId)) continue;
     seen.add(candidate.cardId);
     if (opts.pinnedCardIds.has(candidate.cardId)) continue;
-    if (bans.has(lower(candidate.cardId)) || bans.has(lower(candidate.character))) {
+    if (
+      bans.has(lower(candidate.cardId)) ||
+      bans.has(lower(candidate.character)) ||
+      bans.has(lower(candidate.name))
+    ) {
       excluded.push({ cardId: candidate.cardId, name: candidate.name, reason: 'Banned' });
       continue;
     }

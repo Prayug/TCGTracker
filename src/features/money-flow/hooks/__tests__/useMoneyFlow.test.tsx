@@ -206,6 +206,9 @@ describe('useMoneyFlow', () => {
     await flush();
     expect(result.current.data?.date).toBe('2026-03-19');
     expect(result.current.failure?.kind).toBe('rate_limited');
+    expect(result.current.error).toBe(
+      'The price service is limiting requests; try again in about 30 seconds.'
+    );
     expect(result.current.refreshing).toBe(false);
 
     // The same date refetched after a repair replaces what was on screen.

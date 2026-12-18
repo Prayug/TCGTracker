@@ -102,7 +102,7 @@ export function WithheldReportView({
         )}
 
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={onRetake} className="btn-primary">
+          <button type="button" onClick={onRetake} className="btn-primary h-11 sm:h-9">
             Retake the photos
           </button>
         </div>

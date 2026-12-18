@@ -25,7 +25,7 @@ import { PullCardView } from './PullCardView';
 import { SetChaseStrip } from './SetChaseStrip';
 import { SpineBand } from '../../../components/exchange/PrintStrip';
 import { formatCurrency } from '../../../utils/cardDisplay';
-import { fanCardsForPack } from '../services/packOdds';
+import { fanCardsForPack, valueOfCards } from '../services/packOdds';
 
 const SELECTED_SET_KEY = 'op_sim_selected_set';
 /** After this long a rip says it is slow, so waiting is a choice. */
@@ -304,17 +304,8 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
     }
     return [...counts.values()];
   }, [sessionCards]);
-  // Only priced cards count toward the value; unpriced ones are reported, not zeroed.
-  const sessionValue = useMemo(() => {
-    let sum = 0;
-    let unpriced = 0;
-    for (const c of sessionCards) {
-      if (c.marketPrice != null && Number.isFinite(c.marketPrice) && c.marketPrice > 0)
-        sum += c.marketPrice;
-      else unpriced += 1;
-    }
-    return { sum, unpriced };
-  }, [sessionCards]);
+  // Whole cents over the priced cards; with none priced the total is unknown, not $0.00.
+  const sessionValue = useMemo(() => valueOfCards(sessionCards), [sessionCards]);
 
   return (
     <PageShell>
@@ -599,7 +590,9 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
                 {sessionCards.length} cards
               </span>
               <span className="whitespace-nowrap tabular-nums text-ink-secondary">
-                {formatCurrency(sessionValue.sum)} market
+                {sessionValue.cents != null
+                  ? `${formatCurrency(sessionValue.cents / 100)} market`
+                  : 'No market price yet'}
                 {sessionValue.unpriced ? (
                   <span className="text-ink-muted"> · {sessionValue.unpriced} unpriced</span>
                 ) : null}

@@ -13,6 +13,7 @@ import {
   CheckSquare,
   Link2,
   Lock,
+  PenLine,
   Printer,
   Redo2,
   Trash2,
@@ -20,6 +21,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { Modal } from '../../../components/common/Modal';
+import { AlbumDetailsDialog } from './AlbumDetailsDialog';
 import { CardArt } from '../../../components/exchange/CardArt';
 import { CardSpotlight } from '../../../components/collectible/CardSpotlight';
 import { PageHeader } from '../../../components/layout/PageShell';
@@ -954,6 +956,7 @@ export function AlbumEditor({
   const [filling, setFilling] = useState<Pocket | null>(null);
   const [zoom, setZoom] = useState<Pocket | null>(null);
   const [layoutTarget, setLayoutTarget] = useState<AlbumLayout | null>(null);
+  const [editingDetails, setEditingDetails] = useState(false);
   const [coverId, setCoverId] = useState(() => coverFor(binder.id, binder.cover).id);
   useEffect(() => {
     setCoverId(coverFor(binder.id, binder.cover).id);
@@ -1046,6 +1049,14 @@ export function AlbumEditor({
           description={binder.themeDescription ?? undefined}
           actions={
             <>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setEditingDetails(true)}
+              >
+                <PenLine className="h-4 w-4" aria-hidden />
+                Details
+              </button>
               <button type="button" className="btn-secondary" onClick={() => window.print()}>
                 <Printer className="h-4 w-4" aria-hidden />
                 Print checklist
@@ -1319,6 +1330,15 @@ export function AlbumEditor({
         pocket={filling}
         onClose={() => setFilling(null)}
         onFilled={(b, label) => editor.replace(b, label)}
+      />
+      <AlbumDetailsDialog
+        binder={binder}
+        isOpen={editingDetails}
+        onClose={() => setEditingDetails(false)}
+        onSaved={(b) => {
+          editor.replace(b, 'Details');
+          onChanged();
+        }}
       />
       <LayoutDialog
         binder={binder}

@@ -1,5 +1,5 @@
 import type { AnyCard } from '../../utils/cardPrice';
-import { getCardQuote } from '../../utils/cardPrice';
+import { getCardQuote, sameFinish } from '../../utils/cardPrice';
 import { finishLabel } from '../sets/scope/setScope';
 
 /**
@@ -54,6 +54,22 @@ function markOf(card: AnyCard): ResultMark | null {
   };
 }
 
+const NAMES_EDITION = /^(unlimited|1st|first)/i;
+
+/**
+ * The record's own key for the mark's finish, preferring one that names its edition:
+ * a mark on `holofoil` reads "Unlimited Holofoil" when the record also lists
+ * `unlimitedHolofoil`, as the card page labels the same print.
+ */
+function editionKey(card: AnyCard, variantKey: string | null): string | null {
+  if (!variantKey || NAMES_EDITION.test(variantKey)) return variantKey;
+  const prices = (card as { tcgplayer?: { prices?: Record<string, unknown> } }).tcgplayer?.prices;
+  const named = Object.keys(prices ?? {}).find(
+    (key) => NAMES_EDITION.test(key) && sameFinish(key, variantKey)
+  );
+  return named ?? variantKey;
+}
+
 function basisLine(finish: string | null, day: string | null, stale: boolean): string | null {
   const parts = [finish ? (finishLabel(finish) ?? finish) : null, 'NM'].filter(Boolean);
   if (parts.length < 2) return null;
@@ -74,7 +90,7 @@ export function resultQuote(card: AnyCard): ResultQuote {
     const stale = mark.freshness === 'stale';
     return {
       price: mark.price,
-      basis: basisLine(mark.variantKey, mark.observedDay, stale),
+      basis: basisLine(editionKey(card, mark.variantKey), mark.observedDay, stale),
       traceRef: mark.traceRef,
       stale,
     };

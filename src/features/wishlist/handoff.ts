@@ -67,7 +67,10 @@ export function parseHandoff(search: URLSearchParams): Handoff | null {
     prints.push({ cardId, finish });
   }
   if (prints.length === 0) return null;
-  const kind = FROM_KIND[(search.get('from') ?? '').toLowerCase()] ?? 'import';
+  // Own keys only: `from=constructor` must not read Object.prototype and leave a
+  // want with no kind (the server refuses such a want, failing every later sync).
+  const from = (search.get('from') ?? '').toLowerCase();
+  const kind = Object.prototype.hasOwnProperty.call(FROM_KIND, from) ? FROM_KIND[from] : 'import';
   const setId = search.get('set')?.trim() || undefined;
   const scope = search.get('scope')?.trim() || undefined;
   return {
@@ -84,4 +87,28 @@ export function withoutHandoff(search: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(search);
   for (const k of HANDOFF_PARAMS) next.delete(k);
   return next;
+}
+
+/**
+ * A link that proposes exact prints to the wishlist (the set checklist builds
+ * the same shape). Opening it shows the prints and adds nothing until the
+ * collector confirms. `from` names the sending surface ('sets', 'binder',
+ * 'deals', 'show', 'search', 'market').
+ */
+export function wantPrintsPath(input: {
+  from: string;
+  game: 'pokemon' | 'onepiece';
+  prints: Array<{ cardId: string; finish?: string | null }>;
+  setId?: string;
+  scope?: string;
+}): string {
+  const params = new URLSearchParams();
+  params.set('from', input.from);
+  if (input.setId) params.set('set', input.setId);
+  params.set('game', input.game);
+  if (input.scope) params.set('scope', input.scope);
+  for (const p of input.prints) {
+    params.append('print', p.finish ? `${p.cardId}|${p.finish}` : p.cardId);
+  }
+  return `/wishlist?${params.toString()}`;
 }

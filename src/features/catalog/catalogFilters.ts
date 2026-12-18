@@ -2,11 +2,11 @@ import type { PokemonCard } from '../../types/pokemon';
 import {
   type AnyCard,
   getCardDeltaPct,
-  getCardPrice,
   isOnePieceCard,
   isPokemonCard,
 } from '../../utils/cardPrice';
 import { finishOf, type Finish } from '../../components/collectible/finish';
+import { resultQuote } from './resultQuote';
 
 /**
  * Catalog view state lives in the URL so a filtered view can be shared,
@@ -156,10 +156,12 @@ export const QUICK_FILTERS: {
   { value: 'below-avg', label: 'Down over 30 days', pokemonOnly: true },
 ];
 
-/** A price only counts if it is a real positive quote. Unpriced is not "under $10". */
+/**
+ * The price the result row shows (its market mark when it carries one). A price only
+ * counts if it is a real positive quote. Unpriced is not "under $10".
+ */
 export function knownPrice(card: AnyCard): number | null {
-  const p = getCardPrice(card);
-  return Number.isFinite(p) && p > 0 ? p : null;
+  return resultQuote(card).price;
 }
 
 export function inPriceBand(price: number | null, band: PriceBand): boolean {

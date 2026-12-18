@@ -99,11 +99,13 @@ export function createOpsRouter(options: OpsRouterOptions): Router {
         return;
       }
       const requested = await requestCancel(db, runId);
-      res.status(requested ? 202 : 409).json(
-        requested
-          ? { cancelRequested: true, note: 'The job stops at its next step boundary.' }
-          : { cancelRequested: false, error: 'That run is not running or waiting to retry.' }
-      );
+      res
+        .status(requested ? 202 : 409)
+        .json(
+          requested
+            ? { cancelRequested: true, note: 'The job stops at its next step boundary.' }
+            : { cancelRequested: false, error: 'That run is not running or waiting to retry.' }
+        );
     } catch {
       res.status(500).json({ error: 'Could not request cancel' });
     }

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { X } from 'lucide-react';
 
 interface ZoomModalProps {
@@ -20,6 +20,16 @@ export function ZoomModal({ imageSrc, label, onClose }: ZoomModalProps) {
   const dragStart = useRef({ x: 0, y: 0 });
   const posStart = useRef({ x: 0, y: 0 });
   const viewportRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const reduceMotion = useReducedMotion();
+
+  // Focus moves into the dialog on open and back to whatever opened it on close.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    return () => opener?.focus?.();
+  }, []);
 
   useEffect(() => {
     const prev = document.body.style.overflow;
@@ -46,6 +56,23 @@ export function ZoomModal({ imageSrc, label, onClose }: ZoomModalProps) {
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
+      if (e.key === 'Tab') {
+        // Keep Tab inside the dialog: it holds only its own buttons.
+        const items = Array.from(
+          dialogRef.current?.querySelectorAll<HTMLElement>('button') ?? []
+        ).filter((el) => !el.hasAttribute('disabled'));
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey && (active === first || !dialogRef.current?.contains(active))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (active === last || !dialogRef.current?.contains(active))) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
       if (e.key === '+' || e.key === '=') setScale((s) => Math.min(8, s + 0.25));
       if (e.key === '-') setScale((s) => Math.max(0.5, s - 0.25));
       if (e.key === '0') {
@@ -92,22 +119,20 @@ export function ZoomModal({ imageSrc, label, onClose }: ZoomModalProps) {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.18 }}
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 p-2 backdrop-blur-sm sm:p-4"
-      style={{ perspective: 1200 }}
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 p-2 sm:p-4"
       onClick={onClose}
       role="presentation"
     >
-      {}
       <motion.div
-        initial={{ opacity: 0, scale: 0.72, filter: 'blur(10px)', rotateX: 12 }}
-        animate={{ opacity: 1, scale: 1, filter: 'blur(0px)', rotateX: 0 }}
-        transition={{ type: 'spring', stiffness: 340, damping: 28 }}
-        className="relative flex w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-foil/35 bg-surface-overlay shadow-2xl shadow-glow-foil"
+        ref={dialogRef}
+        initial={reduceMotion ? false : { opacity: 0, scale: 0.97 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+        className="relative flex w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border-strong bg-surface-overlay shadow-xl"
         style={{
           height: 'min(calc(100dvh - 1rem), 52rem)',
           maxHeight: 'calc(100dvh - 1rem)',
           width: 'min(56rem, calc(100vw - 1rem))',
-          transformStyle: 'preserve-3d',
         }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
@@ -123,14 +148,15 @@ export function ZoomModal({ imageSrc, label, onClose }: ZoomModalProps) {
             <button
               type="button"
               onClick={resetView}
-              className="cursor-pointer rounded-md px-2 py-1 text-xs text-ink-muted hover:bg-surface-inset hover:text-ink-primary"
+              className="inline-flex h-11 cursor-pointer items-center rounded-md px-3 text-xs text-ink-muted hover:bg-surface-inset hover:text-ink-primary sm:h-8 sm:px-2"
             >
               Reset
             </button>
             <button
+              ref={closeRef}
               type="button"
               onClick={onClose}
-              className="cursor-pointer rounded-md p-1 text-ink-muted hover:bg-surface-inset hover:text-ink-primary"
+              className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-md text-ink-muted hover:bg-surface-inset hover:text-ink-primary sm:h-8 sm:w-8"
               aria-label="Close"
             >
               <X className="h-4 w-4" />

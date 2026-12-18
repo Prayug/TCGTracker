@@ -17,3 +17,5 @@ export {
   type WantRow,
   type WantStatus,
 } from './wantModel';
+export { parseHandoff, wantPrintsPath, type Handoff, type HandoffPrint } from './handoff';
+export { finishLabel } from './finishLabel';

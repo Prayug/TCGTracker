@@ -434,12 +434,21 @@ export const PackShop: React.FC<PackShopProps> = ({
           <>
             <p className="text-[13.5px] text-ink-secondary">
               <span className="font-mono tabular-nums">{totals.cards}</span> simulated{' '}
-              {totals.cards === 1 ? 'pull' : 'pulls'} worth{' '}
-              <span className="font-mono tabular-nums">
-                {formatCurrency(totals.valueCents / 100)}
-              </span>{' '}
-              when pulled
-              {totals.unpriced > 0 ? `, ${totals.unpriced} with no price` : ''}.
+              {totals.cards === 1 ? 'pull' : 'pulls'}
+              {totals.unpriced < totals.cards ? (
+                <>
+                  {' '}
+                  worth{' '}
+                  <span className="font-mono tabular-nums">
+                    {formatCurrency(totals.valueCents / 100)}
+                  </span>{' '}
+                  when pulled
+                  {totals.unpriced > 0 ? `, ${totals.unpriced} with no price` : ''}.
+                </>
+              ) : (
+                // Nothing priced: the total is unknown, not $0.00.
+                ', none with a price yet.'
+              )}
             </p>
             <table className="ledger ledger-tight">
               <caption className="sr-only">Simulated collection</caption>

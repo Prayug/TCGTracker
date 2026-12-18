@@ -13,19 +13,42 @@ import {
 
 const router = Router();
 
+// A trade link is public, so a stored line keeps only the fields the trade
+// screen shares (src/features/trade/shareCodec.ts); anything else a client
+// sends, such as what it paid or private notes, is dropped before storage.
+const text = (max: number) => z.string().max(max);
+const lineSchema = z.object({
+  i: text(200),
+  u: text(300).nullish(),
+  n: text(300),
+  s: text(300),
+  si: text(200).nullish(),
+  no: text(40).nullish(),
+  img: text(4096)
+    .refine(
+      (value) => value === '' || /^(https?:\/\/|data:image\/|\/(?!\/))/i.test(value),
+      'must be an image URL'
+    )
+    .nullish(),
+  r: text(120).nullish(),
+  q: z.number().int().min(0).max(10_000),
+  p: z.number().min(0).max(10_000_000).nullable(),
+  o: z.number().min(0).max(10_000_000).nullable().optional(),
+});
+
 const payloadSchema = z.object({
   v: z.literal(1),
   g: z.enum(['pokemon', 'onepiece']),
   t: z.string().max(120).optional(),
-  a: z.array(z.unknown()).max(40),
-  b: z.array(z.unknown()).max(40),
+  a: z.array(lineSchema).max(40),
+  b: z.array(lineSchema).max(40),
   ca: z.number().min(0).max(1_000_000),
   cb: z.number().min(0).max(1_000_000),
 });
 
 const upsertSchema = z.object({
   body: z.object({
-    id: z.string().optional(),
+    id: z.string().max(100).optional(),
     title: z.string().max(120).optional(),
     game: z.enum(['pokemon', 'onepiece']),
     payload: payloadSchema,
@@ -62,7 +85,7 @@ router.post('/', authenticate, validate(upsertSchema), async (req: AuthRequest, 
       id: req.body.id,
       title: req.body.title,
       game: req.body.game,
-      payload: req.body.payload,
+      payload: payloadSchema.parse(req.body.payload),
       giveTotal: req.body.giveTotal,
       getTotal: req.body.getTotal,
     });

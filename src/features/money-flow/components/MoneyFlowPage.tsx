@@ -35,6 +35,14 @@ import {
 } from '../lib/rows';
 
 const WINDOWS: MoneyFlowWindowDays[] = [7, 30, 90];
+
+/** Where each collector view's cards live, as the next step from an empty view. */
+const SCOPE_HOME: Record<Scope, { to: string; label: string }> = {
+  all: { to: '/', label: 'Search for a card' },
+  holdings: { to: '/vault', label: 'Open your collection' },
+  wishlist: { to: '/wishlist', label: 'Open your wishlist' },
+  missing: { to: '/sets', label: 'Browse your sets' },
+};
 const SCOPES: Scope[] = ['all', 'holdings', 'wishlist', 'missing'];
 
 /**
@@ -207,7 +215,24 @@ function Overview({
     return Math.abs(down.moveCents) > up.moveCents ? down : up;
   }, [rows]);
 
-  const raw = exclusions.bases.find((b) => b.basis === 'raw') ?? exclusions.bases[0];
+  const scopeActions = (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+      <Link
+        to={`/money-flow${days === 7 ? '' : `?days=${days}`}`}
+        className="inline-flex min-h-[44px] items-center text-accent hover:underline sm:min-h-0"
+      >
+        See all tracked prints
+      </Link>
+      <Link
+        to={SCOPE_HOME[scope].to}
+        className="inline-flex min-h-[44px] items-center text-accent hover:underline sm:min-h-0"
+      >
+        {SCOPE_HOME[scope].label}
+      </Link>
+    </div>
+  );
+  const raw = exclusions.bases.find((b) => b.basis === 'raw') ?? null;
+  const psa10 = exclusions.bases.find((b) => b.basis === 'psa10') ?? null;
   const scopeEmpty = scope !== 'all' && rows.length === 0;
 
   return (
@@ -217,9 +242,12 @@ function Overview({
           featured={featured}
           breadth={breadth}
           days={days}
-          baselineDate={raw?.baselineDate ?? null}
-          asOfDate={raw?.asOfDate ?? data.date}
-          elapsedDays={raw?.elapsedDays ?? null}
+          raw={raw}
+          psa10={psa10}
+          partial={scope !== 'all' && !all.complete}
+          showPsa10Span={
+            serverTotals ? data.headline.slabSampleSize > 0 : rows.some((r) => r.finish === 'psa10')
+          }
           scope={scope}
           images={images}
           scale={scale}
@@ -227,11 +255,18 @@ function Overview({
           targeted={targeted}
         />
       )}
-      {scopeEmpty ? (
-        <Unavailable title={`No ${SCOPE_PRINTS[scope]} are in this read`}>
+      {scopeEmpty && !all.complete ? (
+        <Unavailable
+          title={`No ${SCOPE_PRINTS[scope]} are among the moves listed here`}
+          action={scopeActions}
+        >
+          {`This read covers ${all.total.toLocaleString()} prints and lists its ${all.rows.length.toLocaleString()} largest moves one by one. Yours may be among the smaller moves it counts but does not list.`}
+        </Unavailable>
+      ) : scopeEmpty ? (
+        <Unavailable title={`No ${SCOPE_PRINTS[scope]} are in this read`} action={scopeActions}>
           {scope === 'missing'
             ? 'Missing means cards from sets you have started that you do not own yet. None of them had comparable prices at both ends of the window, or you have not started a set in this game.'
-            : `The read tracks raw prints at $8 or more and PSA 10s at $25 or more with comparable prices at both ends of the window; none of ${scope === 'holdings' ? 'your cards' : 'your wishlist'} qualified.`}
+            : `The read tracks raw prints at $8 or more and PSA 10s at $25 or more with comparable prices at both ends of the window, matched by their own finish or grade; none of ${scope === 'holdings' ? 'your cards' : 'your wishlist'} qualified.`}
         </Unavailable>
       ) : (
         <>
@@ -247,6 +282,7 @@ function Overview({
           />
           <MoveList
             rows={rows}
+            totals={serverTotals ? { up: breadth.rising, down: breadth.falling } : undefined}
             images={images}
             scale={scale}
             onTarget={onTarget}

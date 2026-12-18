@@ -493,3 +493,21 @@ describe('set page: a set id this game’s catalog does not have', () => {
     expect(screen.getAllByText(/asks for nothing/).length).toBeGreaterThan(0);
   });
 });
+
+describe('set page: keyboard focus follows a hand-off to the checklist', () => {
+  it('lands on the checklist heading, and again after going back to the whole checklist', async () => {
+    vi.spyOn(setTrackerService, 'getSetCards').mockResolvedValue({
+      set: SET,
+      cards: pokemonCards(),
+    });
+    renderPage('/sets/tst?view=list');
+    await screen.findByTestId('scope-reconcile');
+    const panel = screen.getByRole('heading', { name: 'Rarest gaps' }).parentElement!;
+    fireEvent.click(within(panel).getAllByRole('button', { name: 'Show it' })[0]);
+    const heading = screen.getByRole('heading', { name: 'Checklist' });
+    expect(document.activeElement).toBe(heading);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to the whole checklist' }));
+    expect(document.activeElement).toBe(heading);
+  });
+});

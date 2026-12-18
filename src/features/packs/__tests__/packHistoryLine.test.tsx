@@ -3,7 +3,8 @@ import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PackShop } from '../components/PackShop';
-import { SimulatedCollection } from '../simulatedCollection';
+import { fromResolvedPull, SimulatedCollection } from '../simulatedCollection';
+import type { SimulatedPullInput } from '../simulatedCollection';
 import {
   PACK_HISTORY_LIMIT,
   TieredPackService,
@@ -16,7 +17,7 @@ import { catalogOf, drawOf, memoryStorage, resolvedPull } from './fixtures';
 
 vi.mock('../components/PackOpeningModal', () => ({ PackOpeningModal: () => null }));
 
-function renderWithHistory(entries: number) {
+function renderWithHistory(entries: number, saved: SimulatedPullInput[] = []) {
   const storage = memoryStorage();
   const pulls = Array.from({ length: entries }, (_, i) =>
     toPackPull(resolvedPull(drawOf(`history-${i}`), 2000))
@@ -39,6 +40,7 @@ function renderWithHistory(entries: number) {
     storage: () => collectionStorage,
     account: () => null,
   });
+  collection.add(saved);
   render(
     <MemoryRouter initialEntries={['/packs']}>
       <PackShop service={service} collection={collection} />
@@ -73,5 +75,34 @@ describe('the opening history line', () => {
     const line = screen.getByText(/^\d+ simulated packs$/).closest('p');
     expect(line).toHaveTextContent(`Your last ${PACK_HISTORY_LIMIT} simulated packs`);
     expect(line).not.toHaveTextContent('You’ve opened');
+  });
+});
+
+describe('the simulated collection total', () => {
+  it('stays unknown, never $0.00, when no saved pull has a price', async () => {
+    const unpriced = ['a', 'b'].map((id) => ({
+      ...fromResolvedPull(resolvedPull(drawOf(`unpriced-${id}`))),
+      valueCents: null,
+    }));
+    renderWithHistory(0, unpriced);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const line = screen.getByText(/^2$/).closest('p');
+    expect(line).not.toHaveTextContent('$0.00');
+    expect(line).toHaveTextContent('2 simulated pulls, none with a price yet.');
+  });
+
+  it('adds the priced ones and counts the rest apart', async () => {
+    const pulls = [
+      fromResolvedPull(resolvedPull(drawOf('priced-a'), 3125)),
+      { ...fromResolvedPull(resolvedPull(drawOf('priced-b'))), valueCents: null },
+    ];
+    renderWithHistory(0, pulls);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const line = screen.getByText(/^2$/).closest('p');
+    expect(line).toHaveTextContent('2 simulated pulls worth $31.25 when pulled, 1 with no price.');
   });
 });

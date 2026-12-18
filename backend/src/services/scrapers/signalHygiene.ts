@@ -345,24 +345,3 @@ export function clusterSignals(signals: LinkedSignal[]): SignalStory[] {
   });
   return clusters.map((cluster) => buildStory(cluster.members));
 }
-
-export interface DisagreementSummary {
-  positive: number;
-  negative: number;
-  neutral: number;
-  /** True when at least one story leans each way. */
-  contested: boolean;
-}
-
-/** How a set of stories about one entity leans. Each story counts once. */
-export function summarizeDisagreement(sentiments: number[]): DisagreementSummary {
-  let positive = 0;
-  let negative = 0;
-  let neutral = 0;
-  for (const sentiment of sentiments) {
-    if (sentiment >= LEAN_THRESHOLD) positive += 1;
-    else if (sentiment <= -LEAN_THRESHOLD) negative += 1;
-    else neutral += 1;
-  }
-  return { positive, negative, neutral, contested: positive > 0 && negative > 0 };
-}

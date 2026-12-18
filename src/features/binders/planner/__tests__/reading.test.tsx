@@ -52,7 +52,13 @@ const responseFor = (c: PlanConstraints): PlanResponse =>
       pockets: [],
       subtotals: { pockets: 9, filled: 0, empty: 9 },
       basis: { cutoffDay: '2026-12-18', label: 'Market mark' },
-      explanation: { feasible: true, binding: null, message: '', emptyPockets: [], relaxations: [] },
+      explanation: {
+        feasible: true,
+        binding: null,
+        message: '',
+        emptyPockets: [],
+        relaxations: [],
+      },
       score: { algorithm: 'greedy' },
       excluded: [],
       candidatesConsidered: 0,
@@ -125,16 +131,27 @@ describe('the planner reading', () => {
     });
     expect(screen.getByRole('button', { name: 'Remove Straw Hat Crew' })).toBeTruthy();
 
+    // Leaving a card out becomes a ban; the same name twice is kept once.
+    const leaveOut = screen.getByLabelText('Leave out a card or character');
+    fireEvent.change(leaveOut, { target: { value: 'Rob Lucci' } });
+    fireEvent.keyDown(leaveOut, { key: 'Enter' });
+    fireEvent.change(leaveOut, { target: { value: 'rob lucci ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Leave out' }));
+    expect(screen.getByRole('button', { name: 'Remove Rob Lucci' })).toBeTruthy();
+
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Plan with these settings' }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(plan).toHaveBeenCalledTimes(2);
+    // The new reading keeps the settings open, as the person left them.
+    expect(screen.getByRole('button', { name: 'Hide the settings' })).toBeTruthy();
     expect(plan.mock.calls[1][0].constraints).toMatchObject({
       game: 'onepiece',
       treatments: ['parallel'],
       sets: ['OP-05'],
       crews: ['Straw Hat Crew'],
+      bans: ['Rob Lucci'],
       budgetCents: 6000,
     });
   });

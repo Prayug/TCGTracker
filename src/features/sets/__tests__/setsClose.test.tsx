@@ -9,11 +9,15 @@ import {
 import {
   MASTER_SCOPE,
   NUMBERED_SCOPE,
+  stableBasketHistory,
   summarizeScope,
   type BasketHistory,
   type ScopeSlot,
+  type SetScope,
+  type SlotObservation,
 } from '../scope/setScope';
 import { buildPokemonSlotViews, scopePriceSource } from '../scope/setView';
+import { FROZEN_EVOLVING_SKIES, frozenEvolvingSkiesPayload } from './evolvingSkiesFrozen';
 
 // The chart has its own tests; here it only says what it was asked to draw.
 vi.mock('../../../components/exchange/StepPriceChart', () => ({
@@ -28,7 +32,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const slot = (cardId: string, role: 'primary' | 'reverse', priceCents: number | null): ScopeSlot => ({
+const slot = (
+  cardId: string,
+  role: 'primary' | 'reverse',
+  priceCents: number | null
+): ScopeSlot => ({
   slotId: `${cardId}::${role}`,
   cardId,
   pocket: cardId,
@@ -94,7 +102,9 @@ describe('price history never draws one scope or set under another', () => {
     await act(async () => numberedAnswer.resolve(history(30)));
     expect(screen.getByTestId('chart').textContent).toContain('Set value (numbered checklist)');
 
-    view.rerender(<ScopeHistory setId="tst" setName="Test Harbor" game="pokemon" summary={master} />);
+    view.rerender(
+      <ScopeHistory setId="tst" setName="Test Harbor" game="pokemon" summary={master} />
+    );
     expect(spy).toHaveBeenCalledTimes(2);
     // The numbered line is not relabelled as the master set while the master set loads.
     expect(screen.queryByTestId('chart')).toBeNull();
@@ -294,4 +304,87 @@ describe('a line that follows part of its basket', () => {
       'Set value (master set, 3 of 4 slots)'
     );
   });
+});
+
+describe('price history across a change in holdings', () => {
+  it('keeps the scope’s line and drops the old missing-slots line until the new basket answers', async () => {
+    const before = deferred<SetScopeHistory>();
+    const after = deferred<SetScopeHistory>();
+    vi.spyOn(setTrackerService, 'getScopeHistory').mockImplementation(
+      (_set, _range, _scope, basketSlotIds) =>
+        basketSlotIds && basketSlotIds.length === 3 ? before.promise : after.promise
+    );
+    const withCompletion = (value: number, missing: number): SetScopeHistory => ({
+      ...history(value),
+      completion: { ...basket(missing), basketCount: 3, stableCount: 3 },
+    });
+    const one = summarizeScope(
+      SLOTS,
+      [{ cardId: 'tst-1', finish: 'normal', quantity: 1 }],
+      MASTER_SCOPE
+    );
+    const two = summarizeScope(
+      SLOTS,
+      [
+        { cardId: 'tst-1', finish: 'normal', quantity: 1 },
+        { cardId: 'tst-2', finish: 'normal', quantity: 1 },
+      ],
+      MASTER_SCOPE
+    );
+    const view = render(<ScopeHistory setId="tst" setName="T" game="pokemon" summary={one} />);
+    await act(async () => before.resolve(withCompletion(85, 75)));
+    expect(screen.getByTestId('chart').textContent).toContain("Today's missing slots");
+
+    view.rerender(<ScopeHistory setId="tst" setName="T" game="pokemon" summary={two} />);
+    const chart = screen.getByTestId('chart').textContent ?? '';
+    expect(chart).toContain('Set value (master set)');
+    expect(chart).not.toContain("Today's missing slots");
+
+    await act(async () => after.resolve(withCompletion(85, 55)));
+    expect(screen.getByTestId('chart').textContent).toContain("Today's missing slots");
+  });
+});
+
+describe('reproduction 4 in the chart: Evolving Skies, zero owned, full coverage', () => {
+  const payload = frozenEvolvingSkiesPayload() as unknown as SetTrackerCard[];
+  const slots = buildPokemonSlotViews(payload).views.map((v) => v.slot);
+  const cases: [string, SetScope, number][] = [
+    ['Numbered checklist', NUMBERED_SCOPE, FROZEN_EVOLVING_SKIES.primaryCents],
+    ['Master set', MASTER_SCOPE, FROZEN_EVOLVING_SKIES.masterCents],
+  ];
+
+  it.each(cases)(
+    '%s: one line, ending on the value and the cost to complete to the cent',
+    async (label, scope, cents) => {
+      const summary = summarizeScope(slots, [], scope);
+      expect(summary.valueCents).toBe(cents);
+      expect(summary.missingCostCents).toBe(cents);
+
+      // Every slot priced on both days; today's archive price is today's figure.
+      const inScope = summary.statuses.map((st) => st.slot);
+      const observations: SlotObservation[] = inScope.flatMap((sl) => [
+        { slotId: sl.slotId, date: '2026-12-17', priceCents: sl.priceCents! + 1 },
+        { slotId: sl.slotId, date: '2026-12-18', priceCents: sl.priceCents! },
+      ]);
+      const value = stableBasketHistory(inScope, observations);
+      expect(value.stableCount).toBe(summary.required);
+      expect(value.points.at(-1)).toEqual({ date: '2026-12-18', valueCents: cents });
+
+      const spy = vi.spyOn(setTrackerService, 'getScopeHistory').mockResolvedValue({
+        range: '90d',
+        requiredCount: summary.required,
+        value,
+        completion: null,
+      });
+      render(
+        <ScopeHistory setId="swsh7" setName="Evolving Skies" game="pokemon" summary={summary} />
+      );
+      const chart = await screen.findByTestId('chart');
+      // Nothing owned: the missing basket is the whole scope, so no second line is asked for.
+      expect(spy.mock.calls[0][3]).toBeNull();
+      expect(chart.textContent).toBe(
+        `Evolving Skies price history, ${label} | Set value (${label.toLowerCase()})`
+      );
+    }
+  );
 });

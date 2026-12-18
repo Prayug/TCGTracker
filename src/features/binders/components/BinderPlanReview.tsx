@@ -33,7 +33,7 @@ export const BinderPlanReview: React.FC<BinderPlanReviewProps> = ({ plan, onSave
     <div className="space-y-5">
       <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 className="font-display text-[26px] leading-tight text-ink-primary">The page</h2>
-        <span className="font-mono text-[12.5px] tabular-nums text-ink-muted">
+        <span className="font-mono text-[12.5px] tabular-nums text-ink-muted" aria-live="polite">
           {s.filled} of {s.pockets} pockets filled
         </span>
       </header>

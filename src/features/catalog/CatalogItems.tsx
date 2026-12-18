@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Heart, Plus } from 'lucide-react';
 import type { PokemonCard } from '../../types/pokemon';
 import type { AnyCard } from '../../utils/cardPrice';
@@ -36,18 +36,38 @@ function useWishlisted(card: AnyCard, game: Game) {
 const ACTION =
   'grid h-8 w-8 place-items-center rounded-md hover:bg-surface-hover [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11';
 
-/** The basis line under a result's price; the receipt reference rides along for the detail page to match. */
-function QuoteBasis({ quote, className }: { quote: ResultQuote; className?: string }) {
+/**
+ * The basis line under a result's price; the receipt reference rides along for the detail
+ * page to match. `wrap` lets it take a second line in a narrow column so the date is never cut.
+ */
+function QuoteBasis({
+  quote,
+  className,
+  wrap = false,
+}: {
+  quote: ResultQuote;
+  className?: string;
+  wrap?: boolean;
+}) {
   if (!quote.basis) return null;
   return (
     <span
       className={cn(
-        'block truncate font-sans text-[11.5px] leading-tight text-ink-muted',
+        'block font-sans text-[11.5px] leading-tight text-ink-muted',
+        wrap ? 'whitespace-normal' : 'truncate',
         className
       )}
       title={quote.traceRef ? `${quote.basis}. Receipt ${quote.traceRef}` : quote.basis}
     >
-      {quote.basis}
+      {wrap
+        ? // Wrap only between parts, so "Dec 18" or "Unlimited holo" never splits.
+          quote.basis.split(' · ').map((part, i) => (
+            <Fragment key={i}>
+              {i > 0 ? ' · ' : ''}
+              <span className="whitespace-nowrap">{part}</span>
+            </Fragment>
+          ))
+        : quote.basis}
     </span>
   );
 }
@@ -68,15 +88,38 @@ function subtitle(card: AnyCard): string {
   return [card.set?.name, code ? `No. ${code}` : null].filter(Boolean).join(' · ');
 }
 
-/** Set and number on one line; a long set name gives way so the number is never cut. */
-function Subtitle({ card, className }: { card: AnyCard; className?: string }) {
+/**
+ * Set and number on one line; a long set name gives way so the number is never cut.
+ * `numberFirst` leads with the number, for columns too narrow to show any of the set.
+ */
+function Subtitle({
+  card,
+  className,
+  numberFirst = false,
+}: {
+  card: AnyCard;
+  className?: string;
+  numberFirst?: boolean;
+}) {
   const code = printCode(card);
+  const set = card.set?.name;
+  if (numberFirst && code) {
+    return (
+      <span
+        className={cn('flex min-w-0 text-meta text-ink-muted', className)}
+        title={subtitle(card)}
+      >
+        <span className="shrink-0 whitespace-nowrap">No. {code}</span>
+        {set ? <span className="truncate">{`\u00a0· ${set}`}</span> : null}
+      </span>
+    );
+  }
   return (
     <span className={cn('flex min-w-0 text-meta text-ink-muted', className)} title={subtitle(card)}>
-      {card.set?.name ? <span className="truncate">{card.set.name}</span> : null}
+      {set ? <span className="truncate">{set}</span> : null}
       {code ? (
         <span className="shrink-0 whitespace-nowrap">
-          {card.set?.name ? '\u00a0· ' : ''}No. {code}
+          {set ? '\u00a0· ' : ''}No. {code}
         </span>
       ) : null}
     </span>
@@ -225,7 +268,7 @@ function TableRow({
         >
           {card.name}
         </button>
-        <Subtitle card={card} className="max-w-[30vw] sm:max-w-[18rem] md:hidden" />
+        <Subtitle card={card} numberFirst className="max-w-[30vw] sm:max-w-[18rem] md:hidden" />
       </td>
       <td className="hidden max-w-[14rem] truncate text-ink-secondary md:table-cell">
         {card.set?.name}
@@ -236,7 +279,7 @@ function TableRow({
       </td>
       <td className="num" data-receipt={quote.traceRef ?? undefined}>
         <Price value={quote.price} size="sm" />
-        <QuoteBasis quote={quote} className="max-w-[9rem] sm:max-w-none" />
+        <QuoteBasis quote={quote} wrap className="ml-auto max-w-[9rem] sm:max-w-none" />
         {/* The 7-day column is hidden on a phone; its change stays with the price. */}
         {d7 != null ? (
           <span className="block sm:hidden">

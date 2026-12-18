@@ -88,10 +88,7 @@ export async function checkReadiness(options: ReadinessOptions): Promise<Readine
     try {
       const applied = new Set(
         (
-          await withTimeout(
-            allDbRows<{ id: number }>(db, 'SELECT id FROM migrations'),
-            timeoutMs
-          )
+          await withTimeout(allDbRows<{ id: number }>(db, 'SELECT id FROM migrations'), timeoutMs)
         ).map((row) => row.id)
       );
       const missing = expectedMigrationIds.filter((id) => !applied.has(id));

@@ -103,7 +103,12 @@ describe('reproduction 4: Evolving Skies, zero owned, full coverage', () => {
       });
 
       it('the export carries the same value and cost under the same scope label', () => {
-        const rows = scopeExportRows({ summary, statuses: summary.statuses, viewBySlot, wished: new Set() });
+        const rows = scopeExportRows({
+          summary,
+          statuses: summary.statuses,
+          viewBySlot,
+          wished: new Set(),
+        });
         expect(exportValue(rows, 'Set value')).toBe(centsText(valueCents));
         expect(exportValue(rows, 'Cost to complete')).toBe(centsText(valueCents));
         expect(exportValue(rows, 'Missing')).toBe(String(required));
@@ -186,7 +191,12 @@ describe('reproduction 4 with one unpriced reverse holo: unknown is never free',
   });
 
   it('the export leaves its price blank and says the cost is a floor', () => {
-    const rows = scopeExportRows({ summary, statuses: summary.statuses, viewBySlot, wished: new Set() });
+    const rows = scopeExportRows({
+      summary,
+      statuses: summary.statuses,
+      viewBySlot,
+      wished: new Set(),
+    });
     const row = rows.find((r) => r[1] === card.name && r[3] === 'Reverse holo')!;
     expect(row[7]).toBe('');
     expect(rows.find((r) => r[0] === 'Cost to complete')).toEqual([
@@ -276,7 +286,13 @@ describe('a One Piece set with parallels, zero owned, full coverage', () => {
     card('OP-91::OP91-001_p1::Captain (Parallel)', 'OP91-001', 'Captain (Parallel)', 'L', 60),
     card('OP-91::OP91-002::Navigator', 'OP91-002', 'Navigator', 'SR', 4),
     card('OP-91::OP91-002_p1::Navigator (Parallel)', 'OP91-002', 'Navigator (Parallel)', 'SR', 25),
-    card('OP-91::OP91-002_p2::Navigator (Parallel)', 'OP91-002', 'Navigator (Parallel)', 'SR', 31.07),
+    card(
+      'OP-91::OP91-002_p2::Navigator (Parallel)',
+      'OP91-002',
+      'Navigator (Parallel)',
+      'SR',
+      31.07
+    ),
     card('OP-91::OP91-003::Cook', 'OP91-003', 'Cook', 'C', 0.1),
   ];
   const { views } = buildOnePieceSlotViews(prints);

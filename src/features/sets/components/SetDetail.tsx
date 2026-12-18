@@ -296,6 +296,14 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
     next.delete('picked');
   };
 
+  /** Bring the checklist into view and put keyboard focus on its heading. */
+  const toChecklist = () => {
+    const heading = document.getElementById('list-h');
+    if (!heading) return;
+    if (typeof heading.scrollIntoView === 'function') heading.scrollIntoView({ block: 'start' });
+    heading.focus({ preventScroll: true });
+  };
+
   const showMissing = () => {
     setParams(
       (prev) => {
@@ -306,7 +314,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
       },
       { replace: true, preventScrollReset: true }
     );
-    document.getElementById('list-h')?.scrollIntoView({ block: 'start' });
+    toChecklist();
   };
 
   const showSlots = (slotIds: string[], what: string) => {
@@ -321,10 +329,10 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
       },
       { replace: false, preventScrollReset: true }
     );
-    document.getElementById('list-h')?.scrollIntoView({ block: 'start' });
+    toChecklist();
   };
 
-  const showAllAgain = () =>
+  const showAllAgain = () => {
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -333,6 +341,9 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
       },
       { replace: true, preventScrollReset: true }
     );
+    // The control that was pressed goes away; focus stays on the checklist it led back to.
+    document.getElementById('list-h')?.focus({ preventScroll: true });
+  };
 
   if (loading && cards.length === 0) {
     return (
@@ -456,7 +467,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
       <section aria-labelledby="list-h">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule-strong pb-2">
           <div>
-            <h2 id="list-h" className="scroll-mt-24 text-h2">
+            <h2 id="list-h" tabIndex={-1} className="scroll-mt-24 text-h2">
               Checklist
             </h2>
             <p className="mt-0.5 text-meta text-ink-muted">

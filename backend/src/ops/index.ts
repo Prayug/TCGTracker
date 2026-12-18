@@ -9,6 +9,8 @@ import { migrations } from '../db/migrations';
 import { createOpsRouter } from './router';
 import { getActiveScheduler, readJobsRole } from './runtime';
 
+export { createDeviceHistoryLimiter } from './computeLimiter';
+
 const jobsRole = (): string => {
   try {
     return readJobsRole();

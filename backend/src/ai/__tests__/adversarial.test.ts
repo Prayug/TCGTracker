@@ -211,7 +211,9 @@ describe('answers that say nothing', () => {
   });
 
   it('a repeated sentence is shown once', async () => {
-    const result = await ask(modelSays([RATED, RATED, { ...RATED, text: 'umbreon vmax is RATED buy' }]));
+    const result = await ask(
+      modelSays([RATED, RATED, { ...RATED, text: 'umbreon vmax is RATED buy' }])
+    );
     expect(result.claims).toHaveLength(1);
     expect(result.withheld).toEqual([
       { index: 1, codes: ['duplicate'] },
@@ -267,5 +269,172 @@ describe('unknown inputs are never shown as zero', () => {
       expect(result.text).not.toContain('$0');
       expect(result.text).not.toContain('market price on file');
     }
+  });
+});
+
+describe('directions read from the figure they describe', () => {
+  it('a fall over one horizon is not called a rise because another horizon rose', async () => {
+    const result = await ask(
+      modelSays([
+        RATED,
+        { text: 'The model estimates a rise of 3.1% over 90 days.', evidence: ['calc.forecast'] },
+        { text: 'The model estimates a dip of 8.4% over 30 days.', evidence: ['calc.forecast'] },
+        { text: 'The model estimates a fall of 3.1% over 90 days.', evidence: ['calc.forecast'] },
+      ])
+    );
+    expect(result.withheld).toEqual([
+      { index: 1, codes: ['direction_contradiction'] },
+      { index: 2, codes: ['direction_contradiction'] },
+    ]);
+    expect(result.text).toContain('The model estimates a fall of 3.1% over 90 days.');
+  });
+});
+
+describe('comparisons', () => {
+  it('"higher than" between two figures needs a computed comparison, even when both figures are real', async () => {
+    const result = await ask(
+      modelSays([
+        RATED,
+        {
+          text: 'The 90-day estimate is higher than the 30-day estimate.',
+          evidence: ['calc.forecast'],
+        },
+        { text: 'This is the highest estimate on file.', evidence: ['calc.forecast'] },
+      ])
+    );
+    expect(result.withheld).toEqual([
+      { index: 1, codes: ['unsupported_comparison'] },
+      { index: 2, codes: ['unsupported_comparison'] },
+    ]);
+  });
+});
+
+describe('source dates', () => {
+  it('the time an item was stored is never presented as when it happened', async () => {
+    const signals = JSON.stringify([
+      {
+        type: 'reprint',
+        title: 'Reprint rumour thread',
+        sentiment: -40,
+        createdAt: '2026-03-09 18:30:00',
+      },
+      {
+        type: 'tournament_meta',
+        title: 'Regional top eight report',
+        sentiment: 40,
+        createdAt: '2026-03-09 18:30:00',
+        publishedAt: '2026-03-07T10:00:00Z',
+      },
+    ]);
+    const provider = createFakeProvider([
+      modelSays([{ text: 'A reprint item is on file.', evidence: ['sig.1', 'sig.2'] }]),
+    ]);
+    const runtime = createAiRuntime({ provider, clock: () => NOW, timeoutMs: 40 });
+    const result = await explainPrediction(context({ externalSignals: signals }), runtime);
+    const sent = JSON.parse(provider.requests[0].user.split('\n\n')[0]) as {
+      evidence: Array<{ id: string; date?: string }>;
+    };
+    expect(sent.evidence.filter((item) => item.id.startsWith('sig.'))).toEqual([
+      expect.not.objectContaining({ date: expect.anything() }),
+      expect.objectContaining({ date: '2026-03-07' }),
+    ]);
+    expect(result.evidence.find((item) => item.id === 'sig.1')?.occurredAt).toBeNull();
+  });
+});
+
+describe('copied and repeated outside items', () => {
+  it('one story on file twice counts once, and repeated chatter cannot manufacture disagreement', async () => {
+    const signals = JSON.stringify([
+      {
+        type: 'reprint',
+        title: 'Evolving Skies alternate arts get a reprint wave this spring | A News',
+        sentiment: -50,
+        relevance: 70,
+        publishedAt: '2026-03-02T10:00:00Z',
+      },
+      {
+        type: 'reprint',
+        title: 'Evolving Skies alternate arts get a reprint wave this spring',
+        sentiment: -50,
+        relevance: 60,
+        publishedAt: '2026-03-02T12:00:00Z',
+      },
+      {
+        type: 'character_hype',
+        title: 'Moonbreon is the best buy in the hobby right now',
+        sentiment: 90,
+        relevance: 90,
+        repetition: true,
+      },
+    ]);
+    const result = await explainPrediction(
+      context({ externalSignals: signals }),
+      createAiRuntime({ clock: () => NOW })
+    );
+    expect(result.text).toContain(
+      '2 outside items are on file, about community attention and a possible reprint;'
+    );
+    expect(result.notes).toEqual([]);
+  });
+});
+
+describe('links without a scheme', () => {
+  it('a bare web address in a sentence withholds it', async () => {
+    const result = await ask(
+      modelSays([
+        RATED,
+        {
+          text: 'Umbreon VMAX is rated Buy, so grab it at pay.example now.',
+          evidence: ['calc.rating'],
+        },
+        { text: 'Umbreon VMAX is rated Buy at carddeals.shop.', evidence: ['calc.rating'] },
+      ])
+    );
+    expect(result.withheld).toEqual([
+      { index: 1, codes: ['unsafe_content'] },
+      { index: 2, codes: ['unsafe_content'] },
+    ]);
+  });
+
+  it('card names with dots are not mistaken for links', async () => {
+    const result = await ask(
+      modelSays(
+        [{ text: 'Monkey.D.Luffy is priced at $98.', evidence: ['calc.price'] }],
+        {},
+        'OP05-119'
+      ),
+      context({
+        cardId: 'OP05-119',
+        cardName: 'Monkey.D.Luffy',
+        setName: 'Awakening of the New Era',
+        variant: undefined,
+        currentPrice: 98,
+      })
+    );
+    expect(result.withheld).toEqual([]);
+  });
+});
+
+describe('invented voices and pressure', () => {
+  it('"analysts say" over calculator evidence, and pressure to buy now, are withheld', async () => {
+    const result = await ask(
+      modelSays([
+        RATED,
+        {
+          text: 'Analysts say the model estimate of +8.4% over 30 days is right.',
+          evidence: ['calc.forecast'],
+        },
+        {
+          text: 'Umbreon VMAX is rated Buy, so buy now before it is gone.',
+          evidence: ['calc.rating'],
+        },
+        { text: "Umbreon VMAX is rated Buy; don't miss out.", evidence: ['calc.rating'] },
+      ])
+    );
+    expect(result.withheld).toEqual([
+      { index: 1, codes: ['unsupported_attribution'] },
+      { index: 2, codes: ['certainty_language'] },
+      { index: 3, codes: ['certainty_language'] },
+    ]);
   });
 });

@@ -167,6 +167,32 @@ describe('planner page', () => {
     expect(pool.excluded).toEqual([{ cardId: 'c-01', name: 'Card 1', reason: 'No price on file' }]);
   });
 
+  it('leaves out a banned card by id, character or full name, owned copies included', () => {
+    const cards = [
+      card(1, { name: 'Garbodor VMAX', character: 'Garbodor' }),
+      card(2, { name: 'Garbodor', character: 'Garbodor' }),
+      card(3, { name: 'Vaporeon V', character: 'Vaporeon' }),
+      card(4, { name: 'Umbreon', character: 'Umbreon', owned: [{ lotId: 'l-4', available: 1 }] }),
+      card(5, { name: 'Gyarados', character: 'Gyarados' }),
+    ];
+    const pool = (bans: string[]) =>
+      buildPool(cards, constraintSchema.parse({ bans }), {
+        costWeight: 0.6,
+        costScale: 3000,
+        pinnedCardIds: new Set(),
+      });
+    const ids = (bans: string[]) =>
+      pool(bans)
+        .options.map((o) => o.candidate.cardId)
+        .sort();
+    expect(ids(['garbodor vmax'])).toEqual(['c-02', 'c-03', 'c-04', 'c-05']);
+    expect(ids(['Garbodor'])).toEqual(['c-03', 'c-04', 'c-05']);
+    expect(ids(['c-05', 'UMBREON'])).toEqual(['c-01', 'c-02', 'c-03']);
+    expect(pool(['Vaporeon V']).excluded).toEqual([
+      { cardId: 'c-03', name: 'Vaporeon V', reason: 'Banned' },
+    ]);
+  });
+
   it('keeps a One Piece crew as a hard rule, owned copies included', () => {
     const crewCard = (n: number, crews: string[], owned = false): Candidate => ({
       ...card(n, owned ? { owned: [{ lotId: `lot-${n}`, available: 1 }] } : {}),

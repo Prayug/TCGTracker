@@ -120,7 +120,11 @@ describe('job scheduler', () => {
     it('catches up once, late, inside the window', async () => {
       // Down from 01:00 to 09:00 New York time: 02:00 was missed by 7 hours.
       const s = await boot(
-        [job('predictions', [nightly('02:00')], { catchUp: { policy: 'once', maxLatenessMs: 12 * HOUR } })],
+        [
+          job('predictions', [nightly('02:00')], {
+            catchUp: { policy: 'once', maxLatenessMs: 12 * HOUR },
+          }),
+        ],
         '2026-06-10T05:00:00Z',
         '2026-06-10T13:00:00Z'
       );
@@ -133,7 +137,11 @@ describe('job scheduler', () => {
 
     it('runs one catch-up after several missed days, for the newest occurrence only', async () => {
       await boot(
-        [job('predictions', [nightly('02:00')], { catchUp: { policy: 'once', maxLatenessMs: 12 * HOUR } })],
+        [
+          job('predictions', [nightly('02:00')], {
+            catchUp: { policy: 'once', maxLatenessMs: 12 * HOUR },
+          }),
+        ],
         '2026-06-10T05:00:00Z',
         '2026-06-13T08:00:00Z' // three nights missed; the last by two hours
       );
@@ -142,7 +150,11 @@ describe('job scheduler', () => {
 
     it('records a miss instead of running late when the window has passed', async () => {
       await boot(
-        [job('predictions', [nightly('02:00')], { catchUp: { policy: 'once', maxLatenessMs: 2 * HOUR } })],
+        [
+          job('predictions', [nightly('02:00')], {
+            catchUp: { policy: 'once', maxLatenessMs: 2 * HOUR },
+          }),
+        ],
         '2026-06-10T05:00:00Z',
         '2026-06-10T13:00:00Z'
       );
@@ -151,7 +163,11 @@ describe('job scheduler', () => {
     });
 
     it('records a miss for a job that is never run late', async () => {
-      await boot([job('long-scrape', [nightly('02:30')])], '2026-06-10T05:00:00Z', '2026-06-10T13:00:00Z');
+      await boot(
+        [job('long-scrape', [nightly('02:30')])],
+        '2026-06-10T05:00:00Z',
+        '2026-06-10T13:00:00Z'
+      );
       expect(ran).toEqual([]);
       const [missed] = await listRuns(db);
       expect(missed).toMatchObject({ status: 'missed', occurrenceKey: '2026-06-10T02:30' });
@@ -175,7 +191,11 @@ describe('job scheduler', () => {
         });
       // Declared out of order on purpose.
       await boot(
-        [tracked('predictions', '03:00'), tracked('catalog-sync', '01:30'), tracked('price-update', '02:00')],
+        [
+          tracked('predictions', '03:00'),
+          tracked('catalog-sync', '01:30'),
+          tracked('price-update', '02:00'),
+        ],
         '2026-06-10T05:00:00Z',
         '2026-06-10T13:00:00Z'
       );
@@ -259,7 +279,12 @@ describe('job scheduler', () => {
     /** A run left 'running' by a process that died after finishing its first step. */
     const leaveHalfDone = async () => {
       const startedAt = clock.now();
-      await acquireLease(db, { jobName: 'price-update', holder: 'dead/1', ttlMs: 30 * MINUTE, now: startedAt });
+      await acquireLease(db, {
+        jobName: 'price-update',
+        holder: 'dead/1',
+        ttlMs: 30 * MINUTE,
+        now: startedAt,
+      });
       const runId = await beginRun(db, {
         jobName: 'price-update',
         occurrenceKey: '2026-06-10T02:00',
@@ -281,7 +306,10 @@ describe('job scheduler', () => {
 
     it('is marked abandoned once its lease expires and resumed from its checkpoint', async () => {
       const deadRunId = await leaveHalfDone();
-      const s = scheduler([stepped({ policy: 'once', maxLatenessMs: 12 * HOUR })], 'worker-restarted');
+      const s = scheduler(
+        [stepped({ policy: 'once', maxLatenessMs: 12 * HOUR })],
+        'worker-restarted'
+      );
 
       await clock.advance(10 * MINUTE); // the dead worker's lease is still live
       await s.tick();
@@ -323,7 +351,10 @@ describe('job scheduler', () => {
       await s.idle();
       expect(steps).toEqual([]);
       const [dead] = (await listRuns(db)).filter((r) => r.id === deadRunId);
-      expect(dead).toMatchObject({ status: 'abandoned', note: expect.stringContaining('Not resumed') });
+      expect(dead).toMatchObject({
+        status: 'abandoned',
+        note: expect.stringContaining('Not resumed'),
+      });
     });
   });
 

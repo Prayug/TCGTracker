@@ -58,6 +58,11 @@ interface GradingResultViewProps {
   onReview?: (input: ReviewInput) => void;
   /** This estimate already became a vault lot; saving again would add a second copy. */
   savedToVault?: boolean;
+  /**
+   * The stored id names several printings: the chooser is shown where prices
+   * would be, and nothing is priced until the collector picks one.
+   */
+  printChoice?: React.ReactNode;
 }
 
 const ease = [0.16, 1, 0.3, 1] as const;
@@ -101,10 +106,12 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
   onQueueChange,
   onReview,
   savedToVault = false,
+  printChoice,
 }) => {
   const rows = useMemo(() => rankedCategories(result), [result]);
   // A name the collector has not confirmed is not a print: no prices, no outcome chart.
-  const unidentified = isUnidentifiedCard(result.cardName) || result.cardConfirmed === false;
+  const unidentified =
+    isUnidentifiedCard(result.cardName) || result.cardConfirmed === false || Boolean(printChoice);
   const initialRow = rows.find((r) => r.limiting) ?? rows[0];
   const [side, setSide] = useState<'front' | 'back'>('front');
   const [category, setCategory] = useState<CategoryKey>(initialRow?.key ?? 'surface');
@@ -243,7 +250,9 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2, ease }}
-      className="relative overflow-hidden rounded-md border border-border-strong bg-surface-raised"
+      // clip, not hidden: a hidden overflow becomes the sticky aside's scroll box,
+      // which pushed the aside down by its top offset and cut off its bottom.
+      className="relative overflow-clip rounded-md border border-border-strong bg-surface-raised"
     >
       <div className="grid gap-0 lg:grid-cols-[minmax(280px,1.15fr)_minmax(300px,0.85fr)]">
         <div className="border-b border-border-subtle p-4 sm:p-6 lg:border-b-0 lg:border-r">
@@ -329,7 +338,11 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
             ) : null}
           </div>
 
-          {unidentified && (
+          {printChoice ? (
+            <div className="border-l-2 border-warn py-1 pl-3">{printChoice}</div>
+          ) : null}
+
+          {unidentified && !printChoice && (
             <div className="border-l-2 border-border-strong py-1 pl-3">
               <p className="text-sm font-medium text-ink-primary">
                 Confirm which print this is to see prices
@@ -363,8 +376,8 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
             </p>
             {decision.userAdjusted && (
               <p className="mt-2 text-sm text-neon-amber">
-                User-adjusted view — you marked a detection as not damage. The model estimate is
-                unchanged and this click is stored as training evidence, not a new official grade.
+                Adjusted view: you marked a detection as not damage. The photo estimate itself is
+                unchanged; your call is saved beside it as feedback on the model.
               </p>
             )}
           </div>
@@ -475,7 +488,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
 
           <div className="flex flex-wrap gap-2">
             {primaryIsRetake && (
-              <button type="button" onClick={onRetake} className="btn-primary">
+              <button type="button" onClick={onRetake} className="btn-primary h-11 sm:h-9">
                 <Camera className="h-4 w-4" />
                 Retake photos
               </button>
@@ -484,13 +497,17 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
               <button
                 type="button"
                 onClick={() => onIdentifyCard?.(result)}
-                className="btn-primary"
+                className="btn-primary h-11 sm:h-9"
               >
                 <Search className="h-4 w-4" />
                 Identify card
               </button>
             )}
-            <button type="button" onClick={() => void handleCopy()} className="btn-secondary">
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              className="btn-secondary h-11 sm:h-9"
+            >
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
               {copied ? 'Copied' : 'Copy listing notes'}
             </button>
@@ -500,7 +517,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
                 data-saved-to-vault
               >
                 <Check className="h-4 w-4 text-gain" aria-hidden />
-                In your vault from this estimate
+                This copy is in your vault
               </p>
             ) : null}
             {onAddToVault && !primaryIsRetake && !savedToVault && (
@@ -509,8 +526,8 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
                 onClick={() => onAddToVault(result)}
                 className={
                   primaryIsIdentify || decision.recommendation === 'list'
-                    ? 'btn-secondary'
-                    : 'btn-primary'
+                    ? 'btn-secondary h-11 sm:h-9'
+                    : 'btn-primary h-11 sm:h-9'
                 }
               >
                 <Vault className="h-4 w-4" />
@@ -522,14 +539,14 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
                 type="button"
                 onClick={handleQueue}
                 disabled={inQueue}
-                className="btn-secondary"
+                className="btn-secondary h-11 sm:h-9"
               >
                 <ListPlus className="h-4 w-4" />
                 {inQueue ? 'In submission queue' : 'Add to submission queue'}
               </button>
             )}
             {onGradeAnother && (
-              <button type="button" onClick={onGradeAnother} className="btn-secondary">
+              <button type="button" onClick={onGradeAnother} className="btn-secondary h-11 sm:h-9">
                 <RefreshCw className="h-4 w-4" />
                 Grade another
               </button>
@@ -538,7 +555,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
               <button
                 type="button"
                 onClick={() => setMoreOpen((v) => !v)}
-                className="btn-ghost"
+                className="btn-ghost h-11 sm:h-9"
                 aria-expanded={moreOpen}
                 aria-haspopup="menu"
               >
@@ -583,7 +600,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
             <button
               type="button"
               onClick={() => setAdvancedOpen((v) => !v)}
-              className="inline-flex cursor-pointer items-center gap-1 text-sm font-medium text-ink-secondary hover:text-ink-primary"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1 text-sm font-medium text-ink-secondary hover:text-ink-primary sm:min-h-0"
               aria-expanded={advancedOpen}
             >
               Advanced details
@@ -635,7 +652,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
                           >
                             {row.withheld
                               ? row.scoreLow != null && row.scoreHigh != null
-                                ? `${row.scoreLow}–${row.scoreHigh}`
+                                ? `Not measured (${row.scoreLow}–${row.scoreHigh})`
                                 : 'Not measured'
                               : formatScore(row.score)}
                           </span>

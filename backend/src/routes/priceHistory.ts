@@ -12,6 +12,7 @@ import { maybeRecoverStalePrices } from '../services/dataFetcher';
 import { getOnePiecePriceHistory } from '../services/onePiecePriceHistoryService';
 import { getRawTopMovers } from '../services/rawTopMovers';
 import { describeHistory } from '../pricing/historyAnnotations';
+import { toCsv } from '../security/csv';
 
 // Type definitions for database query results
 interface PriceHistoryRow {
@@ -783,16 +784,10 @@ router.get('/export/:productId', (req: Request, res: Response) => {
         return res.send('');
       }
 
-      const escapeCsv = (val: unknown): string => {
-        const str = val == null ? '' : String(val);
-        if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
-          return `"${str.replace(/"/g, '""')}"`;
-        }
-        return str;
-      };
-      const headers = Object.keys(rows[0]).map(escapeCsv).join(',');
-      const csvRows = rows.map((row) => Object.values(row).map(escapeCsv).join(',')).join('\n');
-      return res.send(`${headers}\n${csvRows}`);
+      // Product and group names come from upstream feeds: every cell is formula-safe.
+      return res.send(
+        toCsv([Object.keys(rows[0]), ...rows.map((row) => Object.values(row))], '\n')
+      );
     } else {
       res.json({ data: rows as PriceHistoryRow[] });
     }

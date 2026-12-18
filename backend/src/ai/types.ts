@@ -170,7 +170,8 @@ export type WithheldCode =
   | 'copied_untrusted_text'
   | 'suspicious_source'
   | 'too_long'
-  | 'duplicate';
+  | 'duplicate'
+  | 'unsupported_attribution';
 
 export interface WithheldClaim {
   /** Position of the claim in the model output. The text itself is not kept. */

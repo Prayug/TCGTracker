@@ -329,6 +329,8 @@ export function useDeals() {
     emptyView,
     now,
     pausedHidden: poll?.pausedHidden ?? false,
+    /** TCGTracker asked us to wait until then (429 with Retry-After); Refresh waits too. */
+    holdUntil: poll?.holdUntil ?? null,
     taxRate,
     setTaxRate,
     refresh: () => poller.current?.refresh(true),

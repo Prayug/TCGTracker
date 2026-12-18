@@ -62,7 +62,8 @@ vi.mock('../../../services/gradedPricesApi', () => ({
   fetchAllGradedPriceHistory: () => new Promise(() => undefined),
 }));
 vi.mock('../../../services/buyThesisApi', () => ({
-  fetchBuyThesis: (id: string) => slot(pending.thesis, id).promise,
+  fetchBuyThesis: (id: string, o?: { finish?: string | null }) =>
+    slot(pending.thesis, `${id}|${o?.finish ?? 'normal'}`).promise,
 }));
 vi.mock('../quote', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../quote')>()),
@@ -139,7 +140,7 @@ describe('useCardResearch: nothing of the old identity under the new one', () =>
     await flush();
     slot(pending.history, 'a-1|holofoil').resolve(points(111));
     slot(pending.graded, 'a-1|holofoil').resolve(gradedFor('a-1', 5000));
-    slot(pending.thesis, 'a-1').resolve(thesisFor('a-1', 111));
+    slot(pending.thesis, 'a-1|holofoil').resolve(thesisFor('a-1', 111));
     slot(pending.quote, 'a-1|holofoil').resolve(quoteFor('a-1', 'holofoil'));
     await flush();
     expect(result.current.history).toEqual(points(111));
@@ -163,12 +164,12 @@ describe('useCardResearch: nothing of the old identity under the new one', () =>
     slot(pending.card, 'c-3').resolve(pokemon('c-3', 'Card C'));
     await flush();
     slot(pending.history, 'c-3|holofoil').resolve(points(333));
-    slot(pending.thesis, 'c-3').resolve(thesisFor('c-3', 333));
+    slot(pending.thesis, 'c-3|holofoil').resolve(thesisFor('c-3', 333));
     slot(pending.quote, 'c-3|holofoil').resolve(quoteFor('c-3', 'holofoil'));
     await flush();
     // B's responses arrive after C's.
     slot(pending.card, 'b-2').resolve(pokemon('b-2', 'Card B'));
-    slot(pending.thesis, 'b-2').resolve(thesisFor('b-2', 222));
+    slot(pending.thesis, 'b-2|holofoil').resolve(thesisFor('b-2', 222));
     slot(pending.history, 'b-2|holofoil').resolve(points(222));
     await flush();
 
@@ -218,6 +219,29 @@ describe('useCardResearch: nothing of the old identity under the new one', () =>
     });
   });
 
+  it('the analysis follows the finish on the page, and a late answer for the old finish is dropped', async () => {
+    const { result } = renderHook(({ id }) => useCardResearch(id, undefined), {
+      initialProps: { id: 'a-1' },
+    });
+    slot(pending.card, 'a-1').resolve(pokemon('a-1', 'Card A'));
+    await flush();
+    expect(pending.thesis.has('a-1|holofoil')).toBe(true);
+    expect(result.current.thesisLoading).toBe(true);
+
+    act(() => result.current.setFinish('reverseHolofoil'));
+    expect(pending.thesis.has('a-1|reverseHolofoil')).toBe(true);
+    slot(pending.thesis, 'a-1|reverseHolofoil').resolve(thesisFor('a-1', 900));
+    await flush();
+    slot(pending.thesis, 'a-1|holofoil').resolve(thesisFor('a-1', 10)); // late, finish left behind
+    await flush();
+
+    expect(result.current.thesis).toMatchObject({ currentPrice: 900 });
+    expect(result.current.thesisLoading).toBe(false);
+    act(() => result.current.setFinish('holofoil'));
+    expect(result.current.thesis).toBeNull();
+    expect(result.current.thesisLoading).toBe(true);
+  });
+
   it('a finish chosen on one card does not carry to the next card', async () => {
     const { result, rerender } = renderHook(({ id }) => useCardResearch(id, undefined), {
       initialProps: { id: 'a-1' },
@@ -236,7 +260,7 @@ describe('useCardResearch: nothing of the old identity under the new one', () =>
       initialProps: { id: 'a-1' },
     });
     slot(pending.card, 'a-1').resolve(pokemon('a-1', 'Card A'));
-    slot(pending.thesis, 'a-1').resolve(thesisFor('a-1', 111));
+    slot(pending.thesis, 'a-1|holofoil').resolve(thesisFor('a-1', 111));
     await flush();
     expect(result.current.thesis).not.toBeNull();
     rerender({ id: 'OP01-001' });

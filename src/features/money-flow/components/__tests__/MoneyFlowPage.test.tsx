@@ -290,12 +290,22 @@ describe('MoneyFlowPage', () => {
       )
     ).toBeInTheDocument();
     expect(screen.getByText(/5 of the 400 prints are listed here/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Risers · 3 listed of 190/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Fallers · 2 listed of 170/ })).toBeInTheDocument();
   });
 
   it('explains an empty collector scope instead of showing a flat market', () => {
     renderAt('/money-flow?days=30&scope=holdings');
     expect(screen.getByText('No prints in your collection are in this read')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    expect(screen.getByRole('link', { name: 'See all tracked prints' })).toHaveAttribute(
+      'href',
+      '/money-flow?days=30'
+    );
+    expect(screen.getByRole('link', { name: 'Open your collection' })).toHaveAttribute(
+      'href',
+      '/vault'
+    );
   });
 
   it('reads the missing-cards scope as the unowned prints of started sets', () => {
@@ -311,6 +321,48 @@ describe('MoneyFlowPage', () => {
     } finally {
       vault.mockRestore();
     }
+  });
+
+  it('does not call a collector view empty when the list holds only the largest moves', () => {
+    serve({ data: { ...PAYLOAD, membersTotal: 400 } });
+    renderAt('/money-flow?days=30&scope=wishlist');
+    expect(
+      screen.getByText('No prints on your wishlist are among the moves listed here')
+    ).toBeInTheDocument();
+    expect(screen.getByText(/covers 400 prints and lists its 5 largest moves/)).toBeInTheDocument();
+    expect(screen.queryByText(/are in this read/)).toBeNull();
+  });
+
+  it('dates a PSA 10 row by the PSA 10 guide’s own start day, and names both spans', () => {
+    const basis = (baselineDate: string, elapsedDays: number) => ({
+      status: 'healthy',
+      coverage: 'complete',
+      window: { requestedDays: 30, baselineDate, elapsedDays },
+      freshness: { state: 'current', asOfDate: '2026-12-18' },
+      counts: { universe: 10, denominator: 5, excluded: {} },
+      floor: { minPrice: 1 },
+      snapshots: [],
+    });
+    serve({
+      market: {
+        status: 'healthy',
+        bases: { raw: basis('2026-11-18', 30), psa10: basis('2026-11-20', 28) },
+        dataVersion: 'v',
+        computedAt: '2026-12-18T16:00:00.000Z',
+        computeMs: 5,
+        refresh: { inProgress: false, retryAfterMs: null },
+      } as never,
+    });
+    renderAt('/money-flow?days=30');
+    expect(
+      screen.getByText(
+        /5 tracked prints, Nov 18 to Dec 18 \(30 days\); PSA 10 Nov 20 to Dec 18 \(28 days\)/
+      )
+    ).toBeInTheDocument();
+    // The largest dollar move is the PSA 10 Charizard fall: its start price is from Nov 20.
+    expect(screen.getByText(/Largest dollar fall in this view/)).toBeInTheDocument();
+    expect(screen.getByText(/\$14,750 on Nov 20/)).toBeInTheDocument();
+    expect(screen.queryByText(/\$14,750 on Nov 18/)).toBeNull();
   });
 
   it('shows the saved copy with its date while the service is slow', () => {

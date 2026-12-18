@@ -10,6 +10,10 @@ import { GameProvider, useGame } from '../../../contexts/GameContext';
 import type { PackCatalog, PackDraw, PackGame, PackMode } from '../types';
 import { catalogOf, drawResponse, memoryStorage, resolvedPull } from './fixtures';
 
+// These render whole pages with fake timers; the time limit only guards against a
+// hang, and a machine shared by many test runs can take more than 5 s to render.
+vi.setConfig({ testTimeout: 20_000 });
+
 // The shared modal shell brings a focus trap and a 3D backdrop; neither is what
 // these tests are about.
 vi.mock('../../../components/common/Modal', () => ({

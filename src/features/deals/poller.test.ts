@@ -329,6 +329,33 @@ describe('deal poller', () => {
 });
 
 describe('no reconnect storm', () => {
+  it('a pressed Refresh waits out a Retry-After from our own server', async () => {
+    const h = harness();
+    h.poller.start();
+    await h.answer(0, new Failure(429, 120_000));
+    expect(h.poller.getState().holdUntil).toBe(START + 120_000);
+    h.poller.refresh(true);
+    h.poller.refresh('full');
+    h.poller.reload();
+    expect(h.calls).toHaveLength(1);
+    await h.advance(120_000);
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1].refresh).toBe(false);
+    await h.answer(1, result());
+    expect(h.poller.getState().holdUntil).toBeNull();
+    h.poller.refresh(true);
+    expect(h.calls).toHaveLength(3);
+  });
+
+  it('a server fault without Retry-After lets a pressed Refresh try at once', async () => {
+    const h = harness();
+    h.poller.start();
+    await h.answer(0, new Failure(500));
+    expect(h.poller.getState().holdUntil).toBeNull();
+    h.poller.refresh(true);
+    expect(h.calls).toHaveLength(2);
+  });
+
   it('switching tabs does not jump a Retry-After from our own server', async () => {
     const h = harness();
     h.poller.start();

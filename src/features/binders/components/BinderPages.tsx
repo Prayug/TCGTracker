@@ -444,7 +444,7 @@ export function BinderPages({
         'flex items-center justify-between gap-3',
         where === 'top' && 'mb-4 hidden lg:flex',
         where === 'thumb' &&
-          'sticky bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-20 mt-4 rounded-full border border-border-subtle bg-surface-raised p-1.5 shadow-sm lg:hidden'
+          'sticky bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-20 mt-4 md:bottom-[calc(env(safe-area-inset-bottom)+1rem)] rounded-full border border-border-subtle bg-surface-raised p-1.5 shadow-sm lg:hidden'
       )}
     >
       <button

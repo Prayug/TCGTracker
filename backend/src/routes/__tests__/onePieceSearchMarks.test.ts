@@ -3,6 +3,9 @@ import request from 'supertest';
 import { getDb } from '../../db/database';
 import type { OPTCGCardResponse } from '../../services/providers/onePieceOptcgClient';
 import router from '../onePieceCards';
+import { pricingMigrations } from '../../db/migrationModules/pricing';
+import { getCardQuote, summarize } from '../../pricing/quoteService';
+import { notifyMarketDataChanged } from '../../services/moverSummaryService';
 
 /**
  * GET /api/cards/onepiece?query= rows must show the same price, basis and
@@ -51,6 +54,9 @@ const raw = (cardImageId: string, name: string, price: number): OPTCGCardRespons
     card_image_id: cardImageId,
   }) as OPTCGCardResponse;
 
+/** Yesterday (UTC) for whoever runs this, so the quote policy always sees a one-day-old mark. */
+const OBSERVED = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
 const BASE_ID = 'OP-90::OP90-119::Fixture Captain';
 const ALT_ID = 'OP-90::OP90-119_p1::Fixture Captain (Parallel)';
 const UNPRICED_ID = 'OP-90::OP90-119_p2::Fixture Captain (Parallel)';
@@ -67,6 +73,13 @@ beforeAll(async () => {
   await run(`CREATE TABLE onepiece_price_history (
     catalogId TEXT NOT NULL, date TEXT NOT NULL, marketPrice REAL, inventoryPrice REAL,
     source TEXT NOT NULL, PRIMARY KEY (catalogId, date, source))`);
+  await run('DROP TABLE IF EXISTS graded_prices');
+  await run(`CREATE TABLE graded_prices (id INTEGER PRIMARY KEY AUTOINCREMENT, cardId TEXT NOT NULL,
+    variantKey TEXT NOT NULL DEFAULT 'normal', grader TEXT NOT NULL, grade TEXT NOT NULL,
+    price REAL, soldListings INTEGER, fetchedAt TEXT, productId TEXT, verified INTEGER DEFAULT 0,
+    sourceUrl TEXT, lastSoldDate TEXT, lastSoldPrice REAL, listedLow REAL, listedAvg REAL,
+    listedCount INTEGER, listedFetchedAt TEXT)`);
+  for (const migration of pricingMigrations) await migration.up(getDb());
   for (const [catalogId, imageId, name] of [
     [BASE_ID, 'OP90-119', 'Fixture Captain'],
     [ALT_ID, 'OP90-119_p1', 'Fixture Captain (Parallel)'],
@@ -90,8 +103,8 @@ beforeAll(async () => {
   ] as const) {
     await run(
       `INSERT INTO onepiece_price_history (catalogId, date, marketPrice, inventoryPrice, source)
-       VALUES (?, '2026-12-17', ?, ?, 'optcg')`,
-      [catalogId, price, price]
+       VALUES (?, ?, ?, ?, 'optcg')`,
+      [catalogId, OBSERVED, price, price]
     );
   }
 });
@@ -109,8 +122,9 @@ type Row = {
 };
 
 afterAll(async () => {
-  await run('DROP TABLE IF EXISTS onepiece_catalog');
-  await run('DROP TABLE IF EXISTS onepiece_price_history');
+  for (const table of ['onepiece_catalog', 'onepiece_price_history', 'graded_prices']) {
+    await run(`DROP TABLE IF EXISTS ${table}`);
+  }
 });
 
 describe('GET /api/cards/onepiece result marks', () => {
@@ -122,11 +136,24 @@ describe('GET /api/cards/onepiece result marks', () => {
     expect(rows.every((r) => r.searchMatch.exact)).toBe(true);
 
     const base = rows[0].marketQuote;
-    expect(base).toMatchObject({ price: 45.63, observedDay: '2026-12-17' });
+    expect(base).toMatchObject({ price: 45.63, observedDay: OBSERVED });
     expect(base?.traceRef).toMatch(/^qt1-/);
-    expect(rows[1].marketQuote).toMatchObject({ price: 319.38, observedDay: '2026-12-17' });
+    expect(rows[1].marketQuote).toMatchObject({ price: 319.38, observedDay: OBSERVED });
     // Distinct prints, distinct receipts.
     expect(rows[1].marketQuote?.traceRef).not.toBe(base?.traceRef);
+
+    // The card page's headline for the same print: same amount, same receipt.
+    const page = await getCardQuote(
+      { game: 'onepiece', cardId: ALT_ID, purpose: 'market_mark' },
+      { now: () => new Date() }
+    );
+    expect(page).not.toBeNull();
+    const headline = summarize(page!);
+    expect(rows[1].marketQuote).toMatchObject({
+      price: headline.price,
+      traceRef: headline.traceRef,
+      variantKey: headline.finish,
+    });
   });
 
   it('keeps an art with no observation unknown instead of borrowing a figure', async () => {
@@ -134,15 +161,32 @@ describe('GET /api/cards/onepiece result marks', () => {
     const rows = res.body.data as Row[];
     expect(rows.map((r) => r.id)).toEqual([UNPRICED_ID]);
     // The provider's listing figure stays on the record; the mark says nothing is observed.
-    expect(rows[0].marketQuote?.price ?? null).toBeNull();
-    expect(rows[0].marketQuote?.price).not.toBe(0);
+    expect(rows[0].marketQuote).toBeDefined();
+    expect(rows[0].marketQuote?.price).toBeNull();
+  });
+
+  it('shows a price import on the next search instead of the cached mark', async () => {
+    const before = await request(app).get('/api/cards/onepiece').query({ query: 'OP90-119' });
+    expect(before.body.data[0].marketQuote.price).toBe(45.63);
+    await run(
+      `UPDATE onepiece_price_history SET marketPrice = 52.1, inventoryPrice = 52.1 WHERE catalogId = ?`,
+      [BASE_ID]
+    );
+    notifyMarketDataChanged();
+    const after = await request(app).get('/api/cards/onepiece').query({ query: 'OP90-119' });
+    expect(after.body.data[0].marketQuote.price).toBe(52.1);
+    const page = summarize(
+      (await getCardQuote(
+        { game: 'onepiece', cardId: BASE_ID, purpose: 'market_mark' },
+        { now: () => new Date() }
+      ))!
+    );
+    expect(after.body.data[0].marketQuote.traceRef).toBe(page.traceRef);
   });
 
   it('answers the same receipt twice in one day', async () => {
     const first = await request(app).get('/api/cards/onepiece').query({ query: 'OP90-119_p1' });
     const second = await request(app).get('/api/cards/onepiece').query({ query: 'OP90-119_p1' });
-    expect(first.body.data[0].marketQuote.traceRef).toBe(
-      second.body.data[0].marketQuote.traceRef
-    );
+    expect(first.body.data[0].marketQuote.traceRef).toBe(second.body.data[0].marketQuote.traceRef);
   });
 });

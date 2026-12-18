@@ -18,6 +18,7 @@ import { contestedGroups } from '../claimCheck';
 import type { AiTaskSpec } from '../runner';
 import type { Claim, EvidenceItem, Fact, Stance } from '../types';
 import { sanitizeUntrusted } from '../untrusted';
+import { sameStory } from '../../services/scrapers/signalHygiene';
 
 export const PREDICTION_EXPLANATION_SCHEMA = 'prediction_explanation.v1';
 const PROMPT_VERSION = 'prediction-explanation-1';
@@ -111,9 +112,10 @@ interface RawSignal {
   title?: unknown;
   sentiment?: unknown;
   relevance?: unknown;
-  createdAt?: unknown;
   publishedAt?: unknown;
   sourceUrl?: unknown;
+  /** Set by ingestion when the story is copied chatter or one account repeating itself. */
+  repetition?: unknown;
 }
 
 function parseSignals(raw: string): RawSignal[] {
@@ -156,18 +158,24 @@ function signalEvidence(raw: string): EvidenceItem[] {
       relevance: typeof signal.relevance === 'number' ? signal.relevance : 0,
     }))
     .sort((a, b) => b.relevance - a.relevance || a.order - b.order)
+    // The same story on file twice (older rows predate deduplication) is one item.
+    .filter(({ signal }, i, all) => {
+      const title = typeof signal.title === 'string' ? signal.title : '';
+      return !all
+        .slice(0, i)
+        .some(
+          (earlier) =>
+            typeof earlier.signal.title === 'string' && sameStory(earlier.signal.title, title)
+        );
+    })
     .slice(0, MAX_SIGNALS);
 
   return ranked.map(({ signal }, index) => {
     const type = typeof signal.type === 'string' ? signal.type : '';
     const kind = SIGNAL_KINDS[type] ?? OTHER_SIGNAL;
     const text = sanitizeUntrusted(signal.title, 200);
-    const occurredAt =
-      typeof signal.publishedAt === 'string'
-        ? signal.publishedAt
-        : typeof signal.createdAt === 'string'
-          ? signal.createdAt
-          : null;
+    // Only a date the source gave. When we stored the item is not when it happened.
+    const occurredAt = typeof signal.publishedAt === 'string' ? signal.publishedAt : null;
     return {
       id: `sig.${index + 1}`,
       source: 'external_signal',
@@ -175,7 +183,8 @@ function signalEvidence(raw: string): EvidenceItem[] {
       title: kind.title,
       facts: [],
       topics: kind.topics,
-      stance: stanceOf(signal.sentiment),
+      // Repeated or copied chatter is not a voice, so it cannot lean either way.
+      stance: signal.repetition === true ? 'neutral' : stanceOf(signal.sentiment),
       disagreementGroup: 'outside_signals',
       untrustedText: text.text || undefined,
       suspicious: text.suspicious,

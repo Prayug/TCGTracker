@@ -19,6 +19,10 @@ vi.mock('../../../services/watchlistSyncService', () => ({
   syncLocalListsToServer: vi.fn(async () => undefined),
   syncListTypeWipe: vi.fn(async () => undefined),
 }));
+// Load the service's module graph while collecting, outside any test's 5 s budget;
+// the tests below import it again (from the module cache) after clearing storage.
+import '../../../services/cardWishlistService';
+
 
 const card = (id: string, extra: Record<string, unknown> = {}) =>
   ({

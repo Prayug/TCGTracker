@@ -106,9 +106,14 @@ export function containsBinaryPayload(value: string): boolean {
   return /[A-Za-z0-9+/]{400,}={0,2}/.test(value);
 }
 
+/** A bare web address with no scheme, e.g. "pay.example/now" or "carddeals.shop". */
+const BARE_DOMAIN =
+  /\b[a-z0-9][a-z0-9-]*\.(?:com|net|org|io|co|shop|store|app|xyz|gg|me|ly|link|site|online|info|biz|us|uk|ca|au|de|jp|example)\b/i;
+
 export const UNSAFE_OUTPUT_PATTERNS: RegExp[] = [
   URL,
   EMAIL,
+  BARE_DOMAIN,
   /<[a-z/][^>]*>/i,
   /\]\(/,
   /```/,

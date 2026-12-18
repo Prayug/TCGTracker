@@ -148,12 +148,10 @@ function occurrencesOn(
   const weekday = new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay();
   if (schedule.weekdays && !schedule.weekdays.includes(weekday)) return [];
   const dateKey = `${date.year}-${pad(date.month)}-${pad(date.day)}`;
-  return [...schedule.times]
-    .sort()
-    .map((time) => ({
-      key: `${dateKey}T${time}`,
-      at: wallTimeToInstant(schedule.timeZone, { ...date, ...parseTime(time) }),
-    }));
+  return [...schedule.times].sort().map((time) => ({
+    key: `${dateKey}T${time}`,
+    at: wallTimeToInstant(schedule.timeZone, { ...date, ...parseTime(time) }),
+  }));
 }
 
 const shiftDate = (date: { year: number; month: number; day: number }, days: number) => {

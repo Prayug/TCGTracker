@@ -65,7 +65,7 @@ export function OwnCall({
                 </td>
                 <td className="py-1.5">
                   <select
-                    className="input h-8 w-24 py-0 font-mono tabular-nums"
+                    className="input h-11 w-24 py-0 font-mono tabular-nums sm:h-8"
                     aria-label={`Your ${label.toLowerCase()} call`}
                     value={overrides[axis]?.value ?? ''}
                     onChange={(e) =>

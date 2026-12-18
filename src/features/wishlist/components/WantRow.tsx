@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Bell, Check, ChevronDown, RotateCcw, Trash2 } from 'lucide-react';
 import { Artwork } from '../../../components/exchange/Artwork';
 import { finishLabel } from '../finishLabel';
+import { SinceAddedSeries } from './SinceAddedSeries';
 import { Delta, Price } from '../../../components/exchange/Price';
 import { PriceReceipt } from '../../../components/exchange/PriceReceipt';
 import { cardPath } from '../../../components/exchange/paths';
@@ -82,15 +83,20 @@ export function StatusLine({ row }: { row: Row }) {
           <Check className="mr-1 inline h-3.5 w-3.5 align-[-2px]" aria-hidden />
           At target
           {row.gapCents != null && row.gapCents < 0 ? (
-            <span className="font-normal"> · {formatMinor(-row.gapCents)} under</span>
+            <span className="font-normal">
+              {' '}
+              · {formatMinor(-row.gapCents, row.want.target?.currency)} under
+            </span>
           ) : null}
         </span>
       );
     case 'above':
       return (
         <span className="text-ink-secondary">
-          <span className="font-mono tabular-nums">{formatMinor(row.gapCents ?? 0)}</span> above
-          target
+          <span className="font-mono tabular-nums">
+            {formatMinor(row.gapCents ?? 0, row.want.target?.currency)}
+          </span>{' '}
+          above target
         </span>
       );
     case 'no-price':
@@ -281,12 +287,22 @@ export function WantRow({
               </span>
             ) : null
           ) : row.sinceAdded && !acquired ? (
-            <Delta
-              pct={row.sinceAdded.pct}
-              amount={row.sinceAdded.deltaCents / 100}
-              period="since added"
-              size="sm"
-            />
+            <>
+              {/* The narrow phone column reads the change under "When added"; wider rows name it. */}
+              <Delta
+                pct={row.sinceAdded.pct}
+                amount={row.sinceAdded.deltaCents / 100}
+                size="sm"
+                className="md:hidden"
+              />
+              <Delta
+                pct={row.sinceAdded.pct}
+                amount={row.sinceAdded.deltaCents / 100}
+                period="since added"
+                size="sm"
+                className="hidden md:inline-flex"
+              />
+            </>
           ) : null}
         </div>
         <div className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 md:col-span-1 md:col-start-auto md:block">
@@ -366,6 +382,7 @@ export function WantRow({
                 price.
               </p>
             ) : null}
+            {acquired ? null : <SinceAddedSeries want={w} />}
           </div>
           <div className="space-y-3">
             {acquired ? null : (

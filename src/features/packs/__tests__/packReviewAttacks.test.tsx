@@ -6,6 +6,11 @@ import { SimulatedCollection } from '../simulatedCollection';
 import { PackRequestError } from '../types';
 import type { CatalogPack, PackDraw, PackGame, PackMode, ResolvedPull } from '../types';
 import { catalogOf, memoryStorage, resolvedPull, starterPack } from './fixtures';
+import { formatChance } from '../packPresentation';
+
+// These render whole pages with fake timers; the time limit only guards against a
+// hang, and a machine shared by many test runs can take more than 5 s to render.
+vi.setConfig({ testTimeout: 20_000 });
 
 // Reviewer's attacks on the play-money pack dialog: what a screen reader hears,
 // what a refused save says, phone-sized controls on a failed rip, and a slow rip
@@ -231,5 +236,21 @@ describe('a slow rip that is skipped and then cancelled', () => {
     expect(service.createDraw).toHaveBeenCalledTimes(2);
     expect(service.requests[1].draw.drawId).not.toBe(first.draw.drawId);
     expect(screen.getByRole('button', { name: 'Skip animation' })).toBeEnabled();
+  });
+});
+
+describe('rounding a chance for display', () => {
+  it('never shows a possible pull as impossible, or an uncertain one as certain', () => {
+    // One card in a thousand inside a 3% bracket beats the price: 0.003%.
+    expect(formatChance(0.003)).toBe('<0.01%');
+    expect(formatChance(99.97)).toBe('>99.9%');
+    expect(formatChance(0)).toBe('0%');
+    expect(formatChance(100)).toBe('100%');
+    expect(formatChance(0.04)).toBe('0.04%');
+    expect(formatChance(28.75)).toBe('28.8%');
+  });
+
+  it('treats a negative chance as broken input, not as zero', () => {
+    expect(formatChance(-0.5)).toBe('—');
   });
 });

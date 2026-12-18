@@ -14,13 +14,7 @@ import {
 import { pokemonApi } from '../../../services/pokemonApi';
 import { setWishlistService } from '../../../services/setWishlistService';
 import { PokemonCard } from '../../../types/pokemon';
-import {
-  AnyCard,
-  defaultFinishKey,
-  getCardQuote,
-  isPokemonCard,
-  orderedFinishKeys,
-} from '../../../utils/cardPrice';
+import { AnyCard, getCardQuote, isPokemonCard, orderedFinishKeys } from '../../../utils/cardPrice';
 import { PrintingChoice } from '../../capture/components/PrintingChoice';
 import { AddToVaultModal } from '../../vault/components/AddToVaultModal';
 import { finishName } from '../../vault/lots/lotModel';
@@ -54,6 +48,10 @@ export function ConfirmedPrint({
   onResolve,
   onEstimate,
   onScanAnother,
+  savedToVault,
+  onSaved,
+  finish,
+  onFinish,
 }: {
   candidate: IdentifyCandidate;
   photo: string | null;
@@ -62,26 +60,26 @@ export function ConfirmedPrint({
   onResolve: (next: IdentifyCandidate) => void;
   onEstimate: () => void;
   onScanAnother: () => void;
+  /** These photos are already a vault lot: one photographed copy is saved once. */
+  savedToVault: boolean;
+  onSaved: () => void;
+  /** The finish picked for this print (kept on the capture draft); null: the card's default. */
+  finish: string | null;
+  onFinish: (finish: string) => void;
 }) {
   const [catalog, setCatalog] = useState<Catalog>({ state: 'loading' });
-  const [finish, setFinish] = useState<string | null>(null);
   const [vaultOpen, setVaultOpen] = useState(false);
-  const [savedToVault, setSavedToVault] = useState(false);
   const [wishlisted, setWishlisted] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setCatalog({ state: 'loading' });
-    setFinish(null);
-    // A different print is a different copy: it has not been saved yet.
-    setSavedToVault(false);
     setMessage(null);
     exactCard(candidate).then(
       (card) => {
         if (cancelled) return;
         setCatalog(card ? { state: 'found', card } : { state: 'missing' });
-        if (card && isPokemonCard(card)) setFinish(defaultFinishKey(card));
         if (card) markOnboardingStep('scan');
       },
       (err: unknown) => {
@@ -118,7 +116,7 @@ export function ConfirmedPrint({
   return (
     <section data-confirmed-print={candidate.cardId} className="space-y-4">
       <div className="border-b border-rule pb-2">
-        <h2 className="text-h2 text-ink-primary">{candidate.name}</h2>
+        <h2 className="font-display text-h2 text-ink-primary">{candidate.name}</h2>
         <p className="mt-0.5 text-[13px] text-ink-secondary">{candidateLine(candidate)}</p>
         <p className="mt-0.5 text-meta text-ink-muted">You confirmed this print.</p>
       </div>
@@ -151,7 +149,11 @@ export function ConfirmedPrint({
               {catalog.state === 'loading' ? (
                 <span className="skeleton mt-1 block h-6 w-24 rounded-sm" />
               ) : card ? (
-                <Price value={quote?.value ?? null} size="lg" unavailableLabel="No price on record" />
+                <Price
+                  value={quote?.value ?? null}
+                  size="lg"
+                  unavailableLabel="No price on record"
+                />
               ) : (
                 <p className="text-[13px] text-ink-secondary">
                   {catalog.state === 'missing'
@@ -182,7 +184,7 @@ export function ConfirmedPrint({
                       className="sr-only"
                       checked={vaultFinish === key}
                       disabled={savedToVault}
-                      onChange={() => setFinish(key)}
+                      onChange={() => onFinish(key)}
                     />
                     {finishName(key)}
                   </label>
@@ -196,7 +198,7 @@ export function ConfirmedPrint({
               type="button"
               disabled={!card || savedToVault}
               onClick={() => setVaultOpen(true)}
-              className="btn-primary"
+              className="btn-primary h-11 sm:h-9"
             >
               {savedToVault ? (
                 <Check className="h-4 w-4" aria-hidden />
@@ -215,12 +217,17 @@ export function ConfirmedPrint({
                 setWishlisted(now);
                 setMessage(now ? 'Added to your wishlist' : 'Removed from your wishlist');
               }}
-              className="btn-secondary"
+              className="btn-secondary h-11 sm:h-9"
             >
               <Heart className={`h-4 w-4 ${wishlisted ? 'fill-current' : ''}`} aria-hidden />
               {wishlisted ? 'On your wishlist' : 'Add to wishlist'}
             </button>
-            <button type="button" onClick={onEstimate} disabled={!photo} className="btn-secondary">
+            <button
+              type="button"
+              onClick={onEstimate}
+              disabled={!photo}
+              className="btn-secondary h-11 sm:h-9"
+            >
               Estimate condition
             </button>
           </div>
@@ -257,7 +264,7 @@ export function ConfirmedPrint({
         onSuccess={() => {
           setVaultOpen(false);
           // This photo is one copy: it is saved once. Scan another card to add more.
-          setSavedToVault(true);
+          onSaved();
           setMessage('Added to vault');
           markOnboardingStep('vault');
           if (card && 'set' in card && card.set?.id) {

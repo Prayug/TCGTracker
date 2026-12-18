@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -91,8 +92,11 @@ const pikachuCard = {
 } as unknown as PokemonCard;
 
 function renderPrint(candidate: IdentifyCandidate, onResolve = vi.fn()) {
-  render(
-    <MemoryRouter>
+  // The saved state lives on the capture draft in the app; a small holder stands in here.
+  function Holder() {
+    const [saved, setSaved] = useState(false);
+    const [finish, setFinish] = useState<string | null>(null);
+    return (
       <ConfirmedPrint
         candidate={candidate}
         photo="data:image/jpeg;base64,AAAA"
@@ -100,7 +104,16 @@ function renderPrint(candidate: IdentifyCandidate, onResolve = vi.fn()) {
         onResolve={onResolve}
         onEstimate={vi.fn()}
         onScanAnother={vi.fn()}
+        savedToVault={saved}
+        onSaved={() => setSaved(true)}
+        finish={finish}
+        onFinish={setFinish}
       />
+    );
+  }
+  render(
+    <MemoryRouter>
+      <Holder />
     </MemoryRouter>
   );
   return onResolve;
@@ -117,12 +130,14 @@ describe('a confirmed print with several One Piece printings behind its id', () 
     getOnePiece.mockRejectedValue(new OnePieceAmbiguousIdError('OP05-119_p1', printings));
     const onResolve = renderPrint(luffy);
 
-    expect(await screen.findByText('2 printings carry OP05-119_p1. Which one is yours?')).toBeTruthy();
+    expect(
+      await screen.findByText('2 printings carry OP05-119_p1. Which one is yours?')
+    ).toBeTruthy();
     expect(screen.queryByText('Market price, ungraded')).toBeNull();
     expect(screen.queryByText(/did not answer/)).toBeNull();
-    expect((screen.getByRole('button', { name: /Add to vault/ }) as HTMLButtonElement).disabled).toBe(
-      true
-    );
+    expect(
+      (screen.getByRole('button', { name: /Add to vault/ }) as HTMLButtonElement).disabled
+    ).toBe(true);
 
     fireEvent.click(screen.getByText('Monkey.D.Luffy (Parallel 2)'));
     expect(onResolve).toHaveBeenCalledWith(
@@ -192,5 +207,29 @@ describe('a confirmed Pokémon print with more than one finish', () => {
     fireEvent.click(done);
     expect(screen.queryByText('Save lot')).toBeNull();
     expect((screen.getByLabelText('Reverse Holofoil') as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it('reads as saved when the draft says these photos are already a vault lot', async () => {
+    getPokemon.mockResolvedValue(pikachuCard);
+    render(
+      <MemoryRouter>
+        <ConfirmedPrint
+          candidate={pikachu}
+          photo="data:image/jpeg;base64,AAAA"
+          onChange={vi.fn()}
+          onResolve={vi.fn()}
+          onEstimate={vi.fn()}
+          onScanAnother={vi.fn()}
+          savedToVault
+          onSaved={vi.fn()}
+          finish={null}
+          onFinish={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    await screen.findByText('Market price, ungraded · Normal');
+    expect(
+      (screen.getByRole('button', { name: /In your vault/ }) as HTMLButtonElement).disabled
+    ).toBe(true);
   });
 });

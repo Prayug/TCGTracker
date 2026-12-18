@@ -2,17 +2,16 @@
 
 Small working log for the long autonomous build. Refreshed at each checkpoint and re-read after every context compaction. The brief is `docs/moonshot/brief.txt`: it is the spec.
 
-## Where things stand (Fri Dec 18 2026, 08:55 PT / 16:55 UTC)
+## Where things stand (Fri Dec 18 2026, 10:15 PT / 18:15 UTC)
 
-- The build moved from the owner's Mac to a cloud session at 05:00 PT (13:00 UTC). The cloud session works on the branch `moonshot/collectors-annual-3hc5kv` (covered by the `moonshot/*` Vercel rule below). The cloud machine was suspended from 13:02 to 15:00 UTC; no work was lost.
-- Wave 1 foundations finished and independently reviewed: vault (solid after fixes), cost (solid after fixes), price (gaps remain, then closed by a price closer: list price equals the research headline, One Piece shared image ids answer 409 with candidates, the quarantine list is admin only), movers (gaps remain; `notifyMarketDataChanged` is now called once per committed import batch).
-- Design: direction C, "the contact sheet", chosen by the build owner from screenshots of three compositions, with grafts from A and B. The kit is in `src/components/exchange`, shown at `/dev/specimen`; `docs/design/collectors-exchange.md` describes it. Compositions A and B are deleted.
-- At 15:55 UTC the model the session used reached its usage limit and every running engineer stopped mid-task. The session continued on another model from 16:05 UTC. Partial work was checked (both type-checks, targeted tests, Python suites) and handed to finishers.
-- Closed by an independent reviewer since then: alerts (solid after fixes), Card Show Mode (gaps remain: offline kit, camera start, pockets and declined-offer UI cut), Market Replay and Decision Journal (solid after fixes), shell and settings (gaps remain), sets UI first pass (gaps remain).
-- Running at 16:55 UTC: card research (continuation, then review), Home review, vault UI stage 2 then review, Discover search then review, labels review, pack pipeline and pack design then review, deals pipeline and deals design then review, sets UI continuation then review, Market Overview then review.
-- Checkpoints pushed (work in progress, formatting hook skipped while files were being edited): `aed96270` (15:42 UTC), `7e58498f` (16:30 UTC) and `04a3b95a` (16:50 UTC). None started a deployment or a CI run.
+- The build moved from the owner's Mac to a cloud session at 05:00 PT (13:00 UTC) and works on `moonshot/collectors-annual-3hc5kv` (covered by the `moonshot/*` Vercel rule below). The cloud machine was suspended from 13:02 to 15:00 UTC, and the container restarted at 17:37 UTC (every process stopped; files on disk survived, nothing was lost, running engineers were relaunched from their last result).
+- Design direction C, "the contact sheet", is the kit in `src/components/exchange` (specimen at `/dev/specimen`), described in `docs/design/collectors-exchange.md`.
+- Reviewed and closed: vault, cost, price, movers (wave 1); alerts; Card Show Mode; Market Replay and Decision Journal; shell and settings; card research (its open items were then fixed by the integration owner: scroll memory restores Back, the receipt names the finish, chart gaps use the 7-day contract); vault UI; vision service (solid after fixes); labels; Discover search (build).
+- Running at 18:15 UTC, each followed by an independent review: Discover search, packs, deals, sets, Market Overview, capture, binders (albums and planner), wishlist, a vault closer, an operations closer (writes `docs/moonshot/OPERATIONS.md`), a security pass and an AI closer.
+- Integration fixes since the move (all with tests): the add-to-vault dialog keeps a typed price on phones; Browse hands the dialog the finish and reference price; the Pokémon PSA 10 movers feed no longer reads One Piece slabs; the buy thesis analyses the finish on the page (`?finish=`); light-theme warning text meets contrast; the dialog close button is 44 px on phones; card research sections clear the phone nav when jumped to; the backtest panel no longer shows Sharpe and drawdown cards the engine never computes.
+- Checkpoints pushed (work in progress, formatting hook skipped while engineers edit files): latest `80535b1c` (17:59 UTC). None started a deployment or a CI run (CI only runs for main, develop and pull requests).
 - The live site: the Mac backend was down from 03:09 to 04:41 PT and was restarted at the owner's request. Nothing in this branch is deployed, and nothing here may be deployed without the owner.
-- The owner's window ends 13:00 PT (21:00 UTC). From about 20:00 UTC: integration, full verification, visual review and the handoff.
+- The owner's window ends 13:00 PT (21:00 UTC). Engineers stop by about 19:30 UTC; then integration, full verification, the after gallery and the handoff.
 
 ## Rules that still bind (from the brief, lines 15-24 and 221-233)
 
@@ -81,9 +80,9 @@ Known loose ends:
 If this session is interrupted, the next person or session should:
 
 1. `git status` and `git log --oneline -5` on `moonshot/collectors-annual-3hc5kv`; work after the last checkpoint is uncommitted in the cloud tree.
-2. Run the full verification once (below, or `scripts/verify.sh`) and record what fails here.
-3. Highest-value unfinished test: the add-to-vault finish story, `npx playwright test e2e/stories/vault-finish.spec.ts --trace off` (it is marked `test.fail()` until the card research and vault engineers land the fix: on `/card/base1-4` with Unlimited Holofoil selected, the vault must record that finish and its price, not 1st Edition).
-4. Then the end-to-end suite, `npm run e2e -- --trace off`, and the route gallery against the seed (`node scripts/gallery.mjs --base <url> --out <dir> --sizes phone,desktop --themes light,dark`).
+2. Run the full verification once: `scripts/verify.sh` (steps: shared, typecheck, lint, format, vitest, build, backend-lint, backend-test, backend-build, python, e2e; logs in `.isolated/verify`). The Python step passed at 17:55 UTC.
+3. Highest-value unfinished test: the end-to-end suite against servers that do not reload mid-test. Start an API with its own copy of the seed (`CORS_ORIGIN=http://127.0.0.1:5190 scripts/isolated-api.sh e2efinal 4190 $PWD/.isolated/seed/tcg-seed.db`), a Vite without a file watcher on 5190 (`VITE_API_URL=http://127.0.0.1:4190 npx vite --config <config with server.hmr false and server.watch null> --port 5190`), then `E2E_BASE_URL=http://127.0.0.1:5190 npx playwright test --trace off`. Against the shared dev server, which reloads on every edit, stories fail at random. The add-to-vault finish story passed on desktop and phone this way at 18:10 UTC.
+4. Then the route gallery against the seed (`node scripts/gallery.mjs --base <url> --out <dir> --sizes phone,desktop --themes light,dark`) and the comparison with the before captures.
 
 ## How to verify
 

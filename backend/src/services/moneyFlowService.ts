@@ -53,9 +53,10 @@ export type {
 } from './moneyFlowAggregate';
 export { buildMoneyFlowFromTagged } from './moneyFlowAggregate';
 
-// flow-4: member rows name their raw finish and the payload counts what the
-// overview itself left out; older stored payloads are rebuilt.
-const FLOW_VERSION = `flow-4/${MOVER_ALGO_VERSION}`;
+// flow-5: member rows name their raw finish, a capped list keeps each side's
+// percent leaders, and the payload counts what the overview itself left out;
+// older stored payloads are rebuilt.
+const FLOW_VERSION = `flow-5/${MOVER_ALGO_VERSION}`;
 const FIRST_WAIT_MS = 2500;
 const REFRESH_RETRY_MS = 60 * 1000;
 

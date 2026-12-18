@@ -391,6 +391,90 @@ describe('albums on the database', () => {
     expect(await service.commitToVault(a.id, user.id)).toBe(0);
   });
 
+  it('leaves pockets alone when a loose copy is sold, and counts a lot across albums', async () => {
+    await start();
+    await addLot(db, user.id, 'lot-loose', 'swsh7-95', 2);
+    const a = await service.createAlbum(user.id, {
+      name: 'A',
+      game: 'pokemon',
+      layout: '3x3',
+      pages: 1,
+    });
+    let album = await service.fillPocket(user.id, a.id, { index: 0, lotId: 'lot-loose' });
+    album = await service.fillPocket(user.id, a.id, { index: 1, lotId: 'lot-loose' });
+    // Copy 1 stays in pocket 2; copy 0 goes back to being loose.
+    album = await service.clearPockets(a.id, user.id, album.version, [album.slots[0].id]);
+    await sell(db, user.id, 'lot-loose', 1);
+    const kept = (await service.getAlbum(a.id, user.id))!;
+    expect(kept.slots).toHaveLength(1);
+    expect(kept.slots[0]).toMatchObject({ index: 1, kind: 'owned', copyIndex: 0 });
+    // One copy held, one placed: nothing else can be filled from the lot.
+    await expectAlbumError(
+      service.fillPocket(user.id, a.id, { index: 5, lotId: 'lot-loose' }),
+      409,
+      'copy_in_use'
+    );
+
+    // Two albums share a lot of two; selling one vacates exactly one pocket,
+    // even when only one album is opened.
+    await addLot(db, user.id, 'lot-shared', 'sv3-125', 2);
+    const b = await service.createAlbum(user.id, {
+      name: 'B',
+      game: 'pokemon',
+      layout: '2x2',
+      pages: 1,
+    });
+    await service.fillPocket(user.id, a.id, { index: 3, lotId: 'lot-shared' });
+    await service.fillPocket(user.id, b.id, { index: 0, lotId: 'lot-shared' });
+    await sell(db, user.id, 'lot-shared', 1);
+    const bAfter = (await service.getAlbum(b.id, user.id))!;
+    expect(bAfter.slots[0]).toMatchObject({ kind: 'vacant', vacancyReason: 'sold' });
+    const placed = await allDbRows<{ n: number }>(
+      db,
+      `SELECT COUNT(*) AS n FROM binder_slots WHERE vault_lot_id = 'lot-shared' AND copy_key IS NOT NULL`
+    );
+    expect(placed[0].n).toBe(1);
+    const aAfter = (await service.getAlbum(a.id, user.id))!;
+    expect(aAfter.slots.find((s) => s.index === 3)).toMatchObject({ kind: 'owned', copyIndex: 0 });
+  });
+
+  it('tells a stale tab about the newer album before refusing a lock it has not seen', async () => {
+    await start();
+    const a = await service.createAlbum(user.id, {
+      name: 'A',
+      game: 'pokemon',
+      layout: '3x3',
+      pages: 1,
+    });
+    let album = await service.planPocket(a.id, user.id, a.version, { index: 0, cardId: 'x' });
+    album = await service.planPocket(a.id, user.id, album.version, { index: 1, cardId: 'y' });
+    const stale = album.version;
+    const [x] = album.slots;
+    // The other tab locks pocket 1.
+    const locked = await service.setLocked(a.id, user.id, stale, [x.id], true);
+    const attempts: Promise<unknown>[] = [
+      service.clearPockets(a.id, user.id, stale, [x.id]),
+      service.arrange(a.id, user.id, stale, [{ slotId: x.id, index: 5 }]),
+      service.planPocket(a.id, user.id, stale, { index: 0, cardId: 'z' }),
+      service.updateAlbum(a.id, user.id, { expectedVersion: stale, name: 'Renamed' }),
+      service.changeLayout(a.id, user.id, {
+        layout: '3x4',
+        expectedVersion: stale,
+        resolution: 'keep-order',
+      }),
+    ];
+    for (const attempt of attempts) {
+      await expect(attempt).rejects.toMatchObject({
+        status: 409,
+        code: 'stale_version',
+        details: { binder: expect.objectContaining({ version: locked.version }) },
+      });
+    }
+    const unchanged = (await service.getAlbum(a.id, user.id))!;
+    expect(unchanged.version).toBe(locked.version);
+    expect(unchanged.name).toBe('A');
+  });
+
   it('detects a stale tab and returns the album as it now is', async () => {
     await start();
     const a = await service.createAlbum(user.id, {

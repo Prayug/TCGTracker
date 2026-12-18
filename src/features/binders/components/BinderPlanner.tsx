@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { MoneyField } from '../../../components/exchange/Fields';
 import { parseMoney } from '../../../components/exchange/rangeMath';
 import { useAuth } from '../../../hooks/useAuth';
@@ -91,6 +92,11 @@ export const BinderPlanner: React.FC<BinderPlannerProps> = ({
 }) => {
   const session = usePlannerSession();
   const { user } = useAuth();
+  // Wide screens show the settings at once; on a phone they fold under one line so the
+  // page stays close. Held here so the fold stays as the person left it across re-plans.
+  const [settingsOpen, setSettingsOpen] = useState(
+    () => typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 1024px)').matches
+  );
 
   useEffect(() => {
     void fetchConstraints();
@@ -164,6 +170,8 @@ export const BinderPlanner: React.FC<BinderPlannerProps> = ({
           key={JSON.stringify(session.constraints)}
           constraints={session.constraints}
           loading={loading}
+          open={settingsOpen}
+          onToggle={() => setSettingsOpen((v) => !v)}
         />
       ) : null}
 
@@ -173,18 +181,17 @@ export const BinderPlanner: React.FC<BinderPlannerProps> = ({
 };
 
 /** What the words became, every part editable. */
-const Reading: React.FC<{ constraints: PlanConstraints; loading: boolean }> = ({
-  constraints,
-  loading,
-}) => {
+const Reading: React.FC<{
+  constraints: PlanConstraints;
+  loading: boolean;
+  open: boolean;
+  onToggle: () => void;
+}> = ({ constraints, loading, open, onToggle }) => {
   const session = usePlannerSession();
   const [draft, setDraft] = useState<PlanConstraints>(constraints);
   const [budgetText, setBudgetText] = useState(centsText(constraints.budgetCents));
   const [capText, setCapText] = useState(centsText(constraints.maxCardCents));
-  // Wide screens show the settings at once; on a phone they fold under one line so the page stays close.
-  const [open, setOpen] = useState(
-    () => typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 1024px)').matches
-  );
+  const [banText, setBanText] = useState('');
   const items = session.interpretation?.items ?? [];
   const ignored = session.interpretation?.ignored ?? [];
   const palette = draft.game === 'onepiece' ? ONE_PIECE_PALETTE : PALETTE;
@@ -216,6 +223,14 @@ const Reading: React.FC<{ constraints: PlanConstraints; loading: boolean }> = ({
         ? draft.palette.filter((c) => c !== colour)
         : [...draft.palette, colour].slice(0, 6),
     });
+
+  /** A ban matches a card id, a character ("Garbodor") or a full card name ("Garbodor VMAX"). */
+  const addBan = () => {
+    const value = banText.trim();
+    setBanText('');
+    if (!value || draft.bans.some((b) => b.toLowerCase() === value.toLowerCase())) return;
+    patch({ bans: [...draft.bans, value].slice(0, 200) });
+  };
 
   const toggleTreatment = (treatment: Treatment) =>
     patch({
@@ -288,7 +303,7 @@ const Reading: React.FC<{ constraints: PlanConstraints; loading: boolean }> = ({
         className="btn-secondary min-h-[44px] sm:min-h-0"
         aria-expanded={open}
         aria-controls="planner-settings"
-        onClick={() => setOpen((v) => !v)}
+        onClick={onToggle}
       >
         {open ? 'Hide the settings' : 'Change budget, palette and rules'}
       </button>
@@ -410,7 +425,7 @@ const Reading: React.FC<{ constraints: PlanConstraints; loading: boolean }> = ({
               ))}
             </div>
             <p className="mt-1 text-[12px] text-ink-muted">
-              Preferred, not required: read from the rarity the catalog lists.
+              Preferred, not required: read from the rarity and print the catalog lists.
             </p>
           </div>
 
@@ -511,6 +526,35 @@ const Reading: React.FC<{ constraints: PlanConstraints; loading: boolean }> = ({
 
           {removable('characters', 'Featured characters')}
           {removable('types', 'Types')}
+
+          <div>
+            <label htmlFor="planner-ban" className="text-meta text-ink-secondary">
+              Leave out a card or character
+            </label>
+            <div className="mt-1 flex gap-2">
+              <input
+                id="planner-ban"
+                value={banText}
+                onChange={(e) => setBanText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addBan();
+                  }
+                }}
+                placeholder="Garbodor, or Garbodor VMAX"
+                className="input h-11 min-w-0 flex-1"
+              />
+              <button
+                type="button"
+                className="btn-secondary h-11"
+                disabled={!banText.trim() || draft.bans.length >= 200}
+                onClick={addBan}
+              >
+                Leave out
+              </button>
+            </div>
+          </div>
           {removable('bans', 'Never use')}
 
           <button
@@ -546,6 +590,7 @@ function summaryOf(c: PlanConstraints): string {
   if (c.crews?.length) parts.push(c.crews.join(' or '));
   if (c.sets.length)
     parts.push(c.sets.length === 1 ? `${c.sets[0]} only` : `${c.sets.length} sets`);
+  if (c.bans.length) parts.push(`${c.bans.length} left out`);
   if (c.pins.length) parts.push(`${c.pins.length} locked`);
   return parts.join(' · ');
 }
@@ -591,9 +636,18 @@ const SavedPlans: React.FC<{ lastSavedId: number | null }> = ({ lastSavedId }) =
         {rows.map(({ plan, verification }) => (
           <li key={plan.id} className="py-2 text-[13px]">
             <div className="flex items-baseline justify-between gap-3">
-              <span className="truncate font-display text-[16px] text-ink-primary">
-                {plan.name}
-              </span>
+              {plan.binderId ? (
+                <Link
+                  to={`/binders?b=${plan.binderId}`}
+                  className="truncate font-display text-[16px] text-ink-primary underline-offset-2 hover:underline"
+                >
+                  {plan.name}
+                </Link>
+              ) : (
+                <span className="truncate font-display text-[16px] text-ink-primary">
+                  {plan.name}
+                </span>
+              )}
               <span className="shrink-0 font-mono tabular-nums text-ink-primary">
                 {formatCents(plan.subtotals.purchaseCents)}
               </span>

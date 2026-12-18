@@ -1,8 +1,5 @@
 import type { AlbumLayout, Binder, BinderCard, BinderSlot, PocketKind } from './types';
 
-/** Nine-pocket pages: what every binder was before layouts. */
-export const POCKETS_PER_PAGE = 9;
-
 /** `3x4` is the twelve-pocket page: three across, four down. */
 export const ALBUM_LAYOUTS: Record<AlbumLayout, { rows: number; cols: number; perPage: number }> = {
   '2x2': { rows: 2, cols: 2, perPage: 4 },
@@ -51,6 +48,18 @@ export function slotIndex(slot: BinderSlot, perPage: number): number {
   );
 }
 
+/** Most pages an album can have (the server enforces the same limit). */
+export const MAX_ALBUM_PAGES = 200;
+
+/** The fewest pages an album can have without dropping a card: up to its last pocket in use. */
+export function minimumPages(
+  binder: Pick<Binder, 'slots' | 'slotsPerPage'> & { layout?: AlbumLayout }
+): number {
+  const { perPage } = dimsOf(binder);
+  const last = binder.slots.reduce((m, s) => Math.max(m, slotIndex(s, perPage)), -1);
+  return Math.max(1, Math.ceil((last + 1) / perPage));
+}
+
 export function pocketKind(slot: BinderSlot | null | undefined): PocketKind | 'empty' {
   if (!slot) return 'empty';
   return slot.kind ?? 'planned';
@@ -88,7 +97,7 @@ export function pocketPlace(index: number, perPage: number) {
 }
 
 /** Screen-reader and tooltip text for a pocket: where it is and what is in it. */
-export function pocketLabel(p: Pocket, perPage = 9): string {
+export function pocketLabel(p: Pocket, perPage: number): string {
   const { page, pocket } = pocketPlace(p.index, perPage);
   const where = `Page ${page}, pocket ${pocket}`;
   const name = p.card?.cardName ?? p.card?.cardId ?? 'card';

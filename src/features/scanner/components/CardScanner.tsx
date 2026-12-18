@@ -33,8 +33,17 @@ export const CardScanner: React.FC = () => {
   const navigate = useNavigate();
   const { result: readiness, checking, refresh } = useReadiness();
   const view = useMemo(() => describeReadiness(readiness, 'identify', game), [readiness, game]);
-  const { draft, persisted, setPhoto, swapSides, setCandidate, setDestination, reset } =
-    useCaptureDraft(game);
+  const {
+    draft,
+    persisted,
+    setPhoto,
+    swapSides,
+    setCandidate,
+    setDestination,
+    setFinish,
+    markSavedToVault,
+    reset,
+  } = useCaptureDraft(game);
 
   const [hints, setHints] = useState<IdentifyHints>({});
   const [identification, setIdentification] = useState<Identification | null>(null);
@@ -120,6 +129,10 @@ export const CardScanner: React.FC = () => {
             photo={draft.front}
             onChange={() => setCandidate(draft.candidate, false)}
             onResolve={(next) => setCandidate(next, true)}
+            savedToVault={draft.savedToVault != null}
+            onSaved={() => markSavedToVault(confirmed.cardId)}
+            finish={draft.finish}
+            onFinish={setFinish}
             onEstimate={toGrading}
             onScanAnother={startOver}
           />
@@ -177,7 +190,7 @@ export const CardScanner: React.FC = () => {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  className="btn-primary"
+                  className="btn-primary h-11 sm:h-9"
                   disabled={!canFind}
                   onClick={attempt.start}
                 >
@@ -185,14 +198,14 @@ export const CardScanner: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="btn-secondary h-11 sm:h-9"
                   disabled={!draft.front}
                   onClick={toGrading}
                 >
                   Estimate condition
                 </button>
                 {(draft.front || draft.back) && (
-                  <button type="button" className="btn-ghost" onClick={startOver}>
+                  <button type="button" className="btn-ghost h-11 sm:h-9" onClick={startOver}>
                     Start over
                   </button>
                 )}
@@ -220,7 +233,7 @@ export const CardScanner: React.FC = () => {
                 onCheck={attempt.check}
                 onSendAgain={attempt.sendAgain}
                 extra={
-                  <Link to="/browse" className="btn-ghost h-8">
+                  <Link to="/browse" className="btn-ghost h-11 sm:h-8">
                     Look up by name
                   </Link>
                 }

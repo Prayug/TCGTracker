@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { cardWishlistService, type WantCurrency } from '../../services/cardWishlistService';
 import { getCardQuote } from '../../utils/cardPrice';
 import { targetFor, toWant, type Want } from './wantModel';
@@ -79,11 +79,12 @@ function useWishlistVersion(): number {
 export function useWants(game?: Game, options: { includeAcquired?: boolean } = {}): Want[] {
   const version = useWishlistVersion();
   const includeAcquired = options.includeAcquired ?? false;
-  const [wants, setWants] = useState<Want[]>(() => listWants(game, { includeAcquired }));
-  useEffect(() => {
-    setWants(listWants(game, { includeAcquired }));
+  // Derived in render, not copied into state by an effect: after a game switch
+  // the very next render already reads the new game's wants.
+  return useMemo(() => {
+    void version; // bumped whenever storage changes: re-read
+    return listWants(game, { includeAcquired });
   }, [game, includeAcquired, version]);
-  return wants;
 }
 
 /** Live saved target for one exact print (see `getWantTarget`). */
@@ -94,11 +95,10 @@ export function useWantTarget(
   const cardId = print?.cardId ?? null;
   const game = print?.game ?? 'pokemon';
   const finish = print?.finish ?? null;
-  const [target, setTarget] = useState<WantTarget | null>(() =>
-    cardId ? getWantTarget({ cardId, game, finish }) : null
-  );
-  useEffect(() => {
-    setTarget(cardId ? getWantTarget({ cardId, game, finish }) : null);
+  // Derived in render: switching print or finish never shows the previous
+  // print's target for a frame.
+  return useMemo(() => {
+    void version; // bumped whenever storage changes: re-read
+    return cardId ? getWantTarget({ cardId, game, finish }) : null;
   }, [cardId, game, finish, version]);
-  return target;
 }

@@ -33,7 +33,8 @@ function sharedBrowser() {
         sent.push({ owner, path, method: init.method, body });
         const rows = server.get(owner) ?? [];
         if (init.method === 'POST') {
-          for (const input of body.pulls as SimulatedPullInput[]) rows.push({ ...input, id: ++ids });
+          for (const input of body.pulls as SimulatedPullInput[])
+            rows.push({ ...input, id: ++ids });
           server.set(owner, rows);
         }
         return { ok: true, json: async () => ({ pulls: rows }) } as Response;

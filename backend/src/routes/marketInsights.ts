@@ -735,7 +735,12 @@ router.get(
     if (!cardId || cardId.length > 200) {
       return res.status(400).json({ error: 'Invalid cardId' });
     }
-    const analysis = await getBuyThesisForCard(cardId);
+    // The finish the caller is looking at ("holofoil"); omitted means the card's default.
+    const finish = req.query.finish;
+    if (finish !== undefined && (typeof finish !== 'string' || finish.length > 64)) {
+      return res.status(400).json({ error: 'Invalid finish' });
+    }
+    const analysis = await getBuyThesisForCard(cardId, { variant: finish || null });
     if (!analysis) {
       return res.status(404).json({ error: 'Card not found or no market data' });
     }

@@ -59,7 +59,11 @@ export function addToSubmissionQueue(
   return write([next, ...current]);
 }
 
-const PSA_GRADES = new Set([1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+/** Grades PSA issues: whole grades 1-10, plus half points from 1.5 to 8.5. */
+export const PSA_RETURNED_GRADES = [
+  10, 9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5, 5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1,
+] as const;
+const PSA_GRADES = new Set<number>(PSA_RETURNED_GRADES);
 
 /**
  * Record the grade a card came back with. Only `returned` changes; the

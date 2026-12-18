@@ -87,7 +87,7 @@ export const InspectCanvas: React.FC<InspectCanvasProps> = ({
               role="tab"
               aria-selected={side === 'front'}
               onClick={() => onSideChange('front')}
-              className={`cursor-pointer rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors ${
+              className={`min-h-11 cursor-pointer rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors sm:min-h-0 ${
                 side === 'front'
                   ? 'bg-surface-overlay text-ink-primary ring-1 ring-border-subtle'
                   : 'text-ink-muted hover:text-ink-secondary'
@@ -101,7 +101,7 @@ export const InspectCanvas: React.FC<InspectCanvasProps> = ({
               aria-selected={side === 'back'}
               onClick={() => onSideChange('back')}
               disabled={!result.backImageUrl}
-              className={`cursor-pointer rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors disabled:opacity-40 ${
+              className={`min-h-11 cursor-pointer rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors sm:min-h-0 disabled:opacity-40 ${
                 side === 'back'
                   ? 'bg-surface-overlay text-ink-primary ring-1 ring-border-subtle'
                   : 'text-ink-muted hover:text-ink-secondary'
@@ -163,7 +163,7 @@ export const InspectCanvas: React.FC<InspectCanvasProps> = ({
           <button
             type="button"
             onClick={() => setZoomOpen(true)}
-            className="absolute bottom-3 right-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-overlay/90 px-2.5 py-1.5 text-sm text-ink-secondary hover:text-ink-primary"
+            className="absolute bottom-3 right-3 inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-overlay/90 px-2.5 py-1.5 text-sm text-ink-secondary hover:text-ink-primary sm:min-h-0"
           >
             <Eye className="h-4 w-4" />
             Expand

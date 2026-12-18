@@ -34,6 +34,22 @@ describe('resultQuote', () => {
     });
   });
 
+  it('names the edition when the record lists one for the same print, as the card page does', () => {
+    const prices = {
+      holofoil: { market: 486 },
+      unlimitedHolofoil: { market: 486 },
+      '1stEditionHolofoil': { market: 5200 },
+    };
+    const charizard = (variantKey: string) =>
+      resultQuote(card({ tcgplayer: { prices }, marketQuote: mark({ variantKey }) }));
+    expect(charizard('holofoil').basis).toBe('Unlimited holo · NM · Dec 17');
+    expect(charizard('1stEditionHolofoil').basis).toBe('1st Edition holo · NM · Dec 17');
+    // No edition sibling: the finish alone.
+    expect(
+      resultQuote(card({ tcgplayer: { prices: { holofoil: {} } }, marketQuote: mark() })).basis
+    ).toBe('Holofoil · NM · Dec 17');
+  });
+
   it('keeps an unknown mark unknown even when the record holds an older figure', () => {
     const quote = resultQuote(
       card({ marketPrice: 12, marketQuote: mark({ price: null, observedDay: null }) })

@@ -45,6 +45,7 @@ export function DealsPage() {
     emptyView,
     now,
     pausedHidden,
+    holdUntil,
     taxRate,
     setTaxRate,
     refresh,
@@ -79,6 +80,8 @@ export function DealsPage() {
   const waitingForEbay =
     view.state === 'upstream_quota' && Number.isFinite(retryAt) && retryAt > now;
   const offline = view.state === 'offline';
+  // TCGTracker answered 429 with a Retry-After: a pressed Refresh waits it out too.
+  const held = holdUntil != null && holdUntil > now;
   const reviewCount = result?.review.length ?? 0;
   const connected = Boolean(result?.meta.ebayConfigured);
   const changed = changedFilterNames(filters, tab);
@@ -166,13 +169,15 @@ export function DealsPage() {
 
   const refreshLabel = waitingForEbay
     ? `eBay ${formatWait(retryAt - now)}`
-    : scanning
-      ? scan.searchIndex && scan.searchTotal
-        ? `${quickScan ? 'Checking new' : 'Scanning'} ${scan.searchIndex}/${scan.searchTotal}`
-        : quickScan
-          ? 'Checking new'
-          : 'Scanning'
-      : 'Refresh';
+    : held
+      ? `Refresh ${formatWait((holdUntil as number) - now)}`
+      : scanning
+        ? scan.searchIndex && scan.searchTotal
+          ? `${quickScan ? 'Checking new' : 'Scanning'} ${scan.searchIndex}/${scan.searchTotal}`
+          : quickScan
+            ? 'Checking new'
+            : 'Scanning'
+        : 'Refresh';
 
   return (
     <PageShell wide>
@@ -183,7 +188,7 @@ export function DealsPage() {
         actions={
           connected || !result ? (
             <div className="flex items-center gap-2">
-              {!scanning && !waitingForEbay && !offline && connected && (
+              {!scanning && !waitingForEbay && !offline && !held && connected && (
                 <button
                   type="button"
                   onClick={fullRescan}
@@ -197,7 +202,7 @@ export function DealsPage() {
                 type="button"
                 onClick={refresh}
                 title="Check listings posted since the last scan"
-                disabled={waitingForEbay || offline}
+                disabled={waitingForEbay || offline || held}
                 className="btn-secondary h-11 sm:h-9"
               >
                 <RefreshCw
@@ -242,136 +247,140 @@ export function DealsPage() {
         </div>
       ) : null}
 
-      <div
-        role="tablist"
-        aria-label="Deal feeds and queues"
-        className="grid grid-cols-3 border-b border-rule sm:flex sm:gap-1"
-      >
-        {TABS.map((item) => {
-          const count = item.id === 'review' ? reviewCount : item.id === 'saved' ? saved.length : 0;
-          return (
-            <button
-              key={item.id}
-              id={`deals-tab-${item.id}`}
-              type="button"
-              role="tab"
-              aria-selected={tab === item.id}
-              aria-controls="deals-panel"
-              tabIndex={tab === item.id ? 0 : -1}
-              onKeyDown={onTabKey}
-              onClick={() => setActiveTab(item.id)}
-              className={cn(
-                '-mb-px h-11 border-b-2 px-3 text-[13.5px] font-medium transition-colors motion-reduce:transition-none sm:h-10',
-                item.id === 'review' && 'sm:ml-auto',
-                tab === item.id
-                  ? 'border-ink-primary text-ink-primary'
-                  : 'border-transparent text-ink-muted hover:text-ink-primary'
-              )}
-            >
-              {item.label}
-              {count > 0 ? (
-                <span className="ml-1 font-mono text-[12px] tabular-nums text-ink-muted">
-                  {count}
+      {/* Tabs, filters and feed form one block, so the first deal reaches a phone's first screen. */}
+      <div>
+        <div
+          role="tablist"
+          aria-label="Deal feeds and queues"
+          className="grid grid-cols-3 border-b border-rule sm:flex sm:gap-1"
+        >
+          {TABS.map((item) => {
+            const count =
+              item.id === 'review' ? reviewCount : item.id === 'saved' ? saved.length : 0;
+            return (
+              <button
+                key={item.id}
+                id={`deals-tab-${item.id}`}
+                type="button"
+                role="tab"
+                aria-selected={tab === item.id}
+                aria-controls="deals-panel"
+                tabIndex={tab === item.id ? 0 : -1}
+                onKeyDown={onTabKey}
+                onClick={() => setActiveTab(item.id)}
+                className={cn(
+                  '-mb-px h-11 border-b-2 px-3 text-[13.5px] font-medium transition-colors motion-reduce:transition-none sm:h-10',
+                  item.id === 'review' && 'sm:ml-auto',
+                  tab === item.id
+                    ? 'border-ink-primary text-ink-primary'
+                    : 'border-transparent text-ink-muted hover:text-ink-primary'
+                )}
+              >
+                {item.label}
+                {count > 0 ? (
+                  <span className="ml-1 font-mono text-[12px] tabular-nums text-ink-muted">
+                    {count}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        {tab !== 'saved' && connected ? (
+          <details className="group border-b border-rule pb-3">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-[13.5px] text-ink-secondary sm:min-h-9">
+              <span>
+                <span className="font-medium text-ink-primary">Filters and tax</span>
+                <span className="text-ink-muted">
+                  {' · '}
+                  {changed.length
+                    ? `${changed.length} changed: ${changed.join(', ')}`
+                    : tab === 'review'
+                      ? 'none changed; the deal bar does not apply to Review'
+                      : `default bar, ${filters.minDiscount}% or $${filters.minSavings} under market`}
+                  {taxRate != null ? ` · tax ${taxRate}%` : ''}
                 </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
-      {tab !== 'saved' && connected ? (
-        <details className="group border-b border-rule pb-3">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-[13.5px] text-ink-secondary sm:min-h-9">
-            <span>
-              <span className="font-medium text-ink-primary">Filters and tax</span>
-              <span className="text-ink-muted">
-                {' · '}
-                {changed.length
-                  ? `${changed.length} changed: ${changed.join(', ')}`
-                  : tab === 'review'
-                    ? 'none changed; the deal bar does not apply to Review'
-                    : `default bar, ${filters.minDiscount}% or $${filters.minSavings} under market`}
-                {taxRate != null ? ` · tax ${taxRate}%` : ''}
               </span>
-            </span>
-            <span aria-hidden className="text-ink-muted group-open:rotate-180">
-              ▾
-            </span>
-          </summary>
-          <div className="mt-3 space-y-3">
-            <DealFilters filters={filters} onChange={setFilters} />
-            <label className="flex flex-wrap items-center gap-2 text-[13px] text-ink-secondary">
-              Your sales tax, %
-              <input
-                type="number"
-                inputMode="decimal"
-                min={0}
-                max={25}
-                step={0.05}
-                defaultValue={taxRate ?? ''}
-                placeholder="Not included"
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur();
-                }}
-                onBlur={(event) => {
-                  const typed =
-                    event.target.value.trim() === '' ? null : Number(event.target.value);
-                  // Only a rate the totals can use is kept; the box always shows the rate applied.
-                  const applied =
-                    typed != null && Number.isFinite(typed) && typed > 0 && typed <= 25
-                      ? typed
-                      : null;
-                  if (applied !== taxRate) setTaxRate(applied);
-                  event.target.value = applied == null ? '' : String(applied);
-                }}
-                className="input h-11 w-32 sm:h-9"
-              />
-              <span className="text-ink-muted">
-                {taxRate != null
-                  ? 'Added to every delivered total.'
-                  : 'Left out of delivered totals until you add it.'}
+              <span aria-hidden className="text-ink-muted group-open:rotate-180">
+                ▾
               </span>
-            </label>
-          </div>
-        </details>
-      ) : null}
+            </summary>
+            <div className="mt-3 space-y-3">
+              <DealFilters filters={filters} onChange={setFilters} />
+              <label className="flex flex-wrap items-center gap-2 text-[13px] text-ink-secondary">
+                Your sales tax, %
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  max={25}
+                  step={0.05}
+                  defaultValue={taxRate ?? ''}
+                  placeholder="Not included"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.currentTarget.blur();
+                  }}
+                  onBlur={(event) => {
+                    const typed =
+                      event.target.value.trim() === '' ? null : Number(event.target.value);
+                    // Only a rate the totals can use is kept; the box always shows the rate applied.
+                    const applied =
+                      typed != null && Number.isFinite(typed) && typed > 0 && typed <= 25
+                        ? typed
+                        : null;
+                    if (applied !== taxRate) setTaxRate(applied);
+                    event.target.value = applied == null ? '' : String(applied);
+                  }}
+                  className="input h-11 w-32 sm:h-9"
+                />
+                <span className="text-ink-muted">
+                  {taxRate != null
+                    ? 'Added to every delivered total.'
+                    : 'Left out of delivered totals until you add it.'}
+                </span>
+              </label>
+            </div>
+          </details>
+        ) : null}
 
-      <div id="deals-panel" role="tabpanel" aria-labelledby={`deals-tab-${tab}`}>
-        <h2 className="sr-only">{TABS.find((item) => item.id === tab)?.label} listings</h2>
-        <p role="status">
-          {savedActionError ? (
-            <span className="mb-3 block border-l-2 border-warn pl-3 text-[13px] text-ink-primary">
-              {savedActionError}
-            </span>
-          ) : null}
-        </p>
-        {tab === 'saved' ? (
-          <SavedDeals
-            saved={saved}
-            loading={savedLoading}
-            failed={savedFailed}
-            signedIn={isAuthenticated}
-            known={known}
-            onSignIn={() => openAuthModal('login')}
-            onRetry={reloadSaved}
-            onRemove={(listingId) => void removeSaved(listingId).catch(() => reloadSaved())}
-          />
-        ) : (
-          <DealFeed
-            deals={visibleDeals}
-            emptyView={result ? emptyView : null}
-            tab={tab}
-            savedIds={savedIds}
-            onOpen={(deal) => {
-              setVerdictNote(null);
-              setSelected(deal);
-            }}
-            onSave={(deal) => void toggleSave(deal)}
-            onDismiss={(deal) => void handleDismiss(deal)}
-            onOpenCard={handleOpenCard}
-            onEmptyAction={handleEmptyAction}
-          />
-        )}
+        <div id="deals-panel" role="tabpanel" aria-labelledby={`deals-tab-${tab}`}>
+          <h2 className="sr-only">{TABS.find((item) => item.id === tab)?.label} listings</h2>
+          <p role="status">
+            {savedActionError ? (
+              <span className="mb-3 block border-l-2 border-warn pl-3 text-[13px] text-ink-primary">
+                {savedActionError}
+              </span>
+            ) : null}
+          </p>
+          {tab === 'saved' ? (
+            <SavedDeals
+              saved={saved}
+              loading={savedLoading}
+              failed={savedFailed}
+              signedIn={isAuthenticated}
+              known={known}
+              onSignIn={() => openAuthModal('login')}
+              onRetry={reloadSaved}
+              onRemove={(listingId) => void removeSaved(listingId).catch(() => reloadSaved())}
+            />
+          ) : (
+            <DealFeed
+              deals={visibleDeals}
+              emptyView={result ? emptyView : null}
+              tab={tab}
+              savedIds={savedIds}
+              onOpen={(deal) => {
+                setVerdictNote(null);
+                setSelected(deal);
+              }}
+              onSave={(deal) => void toggleSave(deal)}
+              onDismiss={(deal) => void handleDismiss(deal)}
+              onOpenCard={handleOpenCard}
+              onEmptyAction={handleEmptyAction}
+            />
+          )}
+        </div>
       </div>
 
       <details

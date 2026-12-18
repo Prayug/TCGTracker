@@ -46,7 +46,7 @@ export function AttemptFailure({
       ) : null}
       <div className="mt-2 flex flex-wrap gap-2">
         {option && handler ? (
-          <button type="button" onClick={handler} className="btn-secondary h-8">
+          <button type="button" onClick={handler} className="btn-secondary h-11 sm:h-8">
             {stillRunning ? 'Check again' : RECOVERY_COPY[option].label}
           </button>
         ) : null}

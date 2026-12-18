@@ -39,11 +39,12 @@ import { useConfirmedPrintMarket } from '../useConfirmedPrintMarket';
 import {
   compareReturned,
   loadSubmissionQueue,
+  PSA_RETURNED_GRADES,
   recordReturnedGrade,
   removeFromSubmissionQueue,
   SubmissionQueueItem,
 } from '../submissionQueue';
-import { isSavedToVault, markSavedToVault } from '../savedCopies';
+import { isSavedToVault, markSavedToVault as markSaved } from '../savedCopies';
 import { CardSearchPickerModal } from './CardSearchPickerModal';
 import { GradingHistory } from './GradingHistory';
 import { GradingResultView } from './GradingResultView';
@@ -74,7 +75,8 @@ export const GradingPage: React.FC = () => {
   const { showToast } = useToast();
   const { result: readiness, checking, refresh } = useReadiness();
   const view = useMemo(() => describeReadiness(readiness, 'grade', game), [readiness, game]);
-  const { draft, persisted, setPhoto, swapSides, setCandidate, reset } = useCaptureDraft(game);
+  const { draft, persisted, setPhoto, swapSides, setCandidate, markSavedToVault, reset } =
+    useCaptureDraft(game);
 
   const [report, setReport] = useState<GradingReport | null>(null);
   const [history, setHistory] = useState<GradingHistoryEntry[]>([]);
@@ -83,6 +85,8 @@ export const GradingPage: React.FC = () => {
   const [vaultOpen, setVaultOpen] = useState(false);
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const omitBack = useRef(false);
+  /** The estimate made from the photos in the capture draft (not one reopened from history). */
+  const draftReportId = useRef<string | null>(null);
 
   const refreshHistory = useCallback(async () => {
     setHistory(await getGradingHistory());
@@ -116,7 +120,14 @@ export const GradingPage: React.FC = () => {
     resume: (operationId) => resumeGrade(operationId),
     recover: (operationId) => recoverGrade(operationId),
     onDone: (next) => {
+      draftReportId.current = next.id;
       setReport(next);
+      // These photos already became a vault lot (from the scanner): the estimate
+      // made from them is the same copy, so it is not offered for saving again.
+      if (draft.savedToVault != null) {
+        markSaved(next.id);
+        setSavedIds((ids) => [...ids, next.id]);
+      }
       void refreshHistory();
     },
   });
@@ -126,13 +137,19 @@ export const GradingPage: React.FC = () => {
   const pricedId = report?.cardConfirmed && report.cardId ? report.cardId : null;
   const pricedGame = report?.game ?? game;
   const pricedName = report?.cardName ?? '';
+  // The finish picked on the scanner applies to the estimate made from the same
+  // photos and print; a report reopened from history reads the default finish.
+  const pricedFinish =
+    report && report.id === draftReportId.current && draft.candidate?.cardId === report.cardId
+      ? draft.finish
+      : null;
 
   const {
     card: exactCard,
     printings,
     market,
     loading: marketLoading,
-  } = useConfirmedPrintMarket(pricedId, pricedGame, pricedName);
+  } = useConfirmedPrintMarket(pricedId, pricedGame, pricedName, pricedFinish);
 
   const review = useCallback(
     (input: ReviewInput) => {
@@ -196,8 +213,20 @@ export const GradingPage: React.FC = () => {
     [graded, pricedId, market]
   );
   // The vault client takes either game's record; One Piece carries no finish key.
+  const printChoiceNode =
+    printings && pricedId ? (
+      <PrintingChoice
+        requestedId={pricedId}
+        candidates={printings}
+        onChoose={(choice) =>
+          review({ kind: 'identity', cardId: choice.catalogId, cardName: choice.cardName })
+        }
+      />
+    ) : undefined;
   const vaultCard = exactCard as PokemonCard | null;
-  const vaultQuote = exactCard ? getCardQuote(exactCard) : null;
+  const vaultQuote = exactCard
+    ? getCardQuote(exactCard, pricedGame === 'pokemon' ? pricedFinish : null)
+    : null;
   const vaultFinish = exactCard && pricedGame === 'pokemon' ? (vaultQuote?.finish ?? null) : null;
 
   return (
@@ -291,14 +320,19 @@ export const GradingPage: React.FC = () => {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  className="btn-primary"
+                  className="btn-primary h-11 sm:h-9"
                   disabled={!draft.front || !view.canSend || running}
                   onClick={() => estimate(false)}
                 >
                   {draft.back || !draft.front ? 'Get the estimate' : 'Estimate from the front only'}
                 </button>
                 {(draft.front || draft.back) && (
-                  <button type="button" className="btn-ghost" onClick={another} disabled={running}>
+                  <button
+                    type="button"
+                    className="btn-ghost h-11 sm:h-9"
+                    onClick={another}
+                    disabled={running}
+                  >
                     Start over
                   </button>
                 )}
@@ -341,25 +375,17 @@ export const GradingPage: React.FC = () => {
                 onSendAgain={attempt.sendAgain}
                 extra={
                   backFailed ? (
-                    <button type="button" className="btn-ghost h-8" onClick={() => estimate(true)}>
+                    <button
+                      type="button"
+                      className="btn-ghost h-11 sm:h-8"
+                      onClick={() => estimate(true)}
+                    >
                       Estimate from the front only
                     </button>
                   ) : null
                 }
               />
             )}
-          </div>
-        )}
-
-        {report && printings && pricedId && (
-          <div className="mx-auto max-w-3xl border-l-2 border-warn py-1.5 pl-3">
-            <PrintingChoice
-              requestedId={pricedId}
-              candidates={printings}
-              onChoose={(choice) =>
-                review({ kind: 'identity', cardId: choice.catalogId, cardName: choice.cardName })
-              }
-            />
           </div>
         )}
 
@@ -375,13 +401,14 @@ export const GradingPage: React.FC = () => {
             onRetake={retake}
             onQueueChange={() => setQueue(loadSubmissionQueue())}
             onReview={review}
+            printChoice={printChoiceNode}
           />
         )}
 
         {report && !graded && (
           <>
             <WithheldReportView report={report} onRetake={retake} onReview={review} />
-            <button type="button" className="btn-secondary" onClick={another}>
+            <button type="button" className="btn-secondary h-11 sm:h-9" onClick={another}>
               Estimate another card
             </button>
           </>
@@ -416,6 +443,7 @@ export const GradingPage: React.FC = () => {
         initialQuery={confirmed?.name ?? draft.candidate?.name ?? ''}
         title={picker === 'vault' ? 'Which card is this?' : 'Choose the exact print'}
         description="Pick the print that matches your card: same set, number and language. Prices attach to this print only."
+        showPrices={false}
         onSelect={onPicked}
       />
 
@@ -426,8 +454,12 @@ export const GradingPage: React.FC = () => {
         onSuccess={() => {
           setVaultOpen(false);
           if (report) {
-            markSavedToVault(report.id);
+            markSaved(report.id);
             setSavedIds((ids) => [...ids, report.id]);
+            // Back on the scanner, the same photos read as saved too.
+            if (report.cardId && report.id === draftReportId.current) {
+              markSavedToVault(report.cardId);
+            }
           }
         }}
         game={pricedGame}
@@ -526,7 +558,7 @@ function SubmissionQueueList({
   );
 }
 
-const RETURNED_GRADES = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1.5, 1];
+const RETURNED_GRADES: readonly number[] = PSA_RETURNED_GRADES;
 
 function ReturnedLine({ item }: { item: SubmissionQueueItem }) {
   const result = compareReturned(item);

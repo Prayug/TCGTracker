@@ -12,6 +12,7 @@ import {
   rankMoves,
   segmentLines,
   shortDay,
+  type BasisCoverage,
   type Breadth,
   type Exclusions,
   type MoveScale,
@@ -62,13 +63,23 @@ function targetText(outcome: TargetOutcome): string {
 
 /* ------------------------------------------------------------------ lead */
 
+type Window = Pick<BasisCoverage, 'baselineDate' | 'asOfDate' | 'elapsedDays'>;
+
+/** "Nov 18 to Dec 18 (30 days)": the actual compared dates, which can differ from the window asked for. */
+function spanOf(w: Window | null): string {
+  if (!w?.baselineDate || !w.asOfDate) return '';
+  const days = w.elapsedDays != null ? ` (${w.elapsedDays} days)` : '';
+  return `${shortDay(w.baselineDate)} to ${shortDay(w.asOfDate)}${days}`;
+}
+
 export function Lead({
   featured,
   breadth,
   days,
-  baselineDate,
-  asOfDate,
-  elapsedDays,
+  raw,
+  psa10,
+  showPsa10Span,
+  partial,
   scope,
   images,
   scale,
@@ -78,20 +89,23 @@ export function Lead({
   featured: MoneyFlowMember | null;
   breadth: Breadth;
   days: number;
-  baselineDate: string | null;
-  asOfDate: string | null;
-  /** Actual days between the compared prices, which can differ from the window asked for. */
-  elapsedDays: number | null;
+  /** Each price basis compares its own dates; PSA 10 guides can start on another day. */
+  raw: Window | null;
+  psa10: Window | null;
+  /** The view has PSA 10 rows, so their own span is worth naming when it differs. */
+  showPsa10Span: boolean;
+  /** A collector view drawn from a list of only the read's largest moves. */
+  partial: boolean;
   scope: Scope;
   images: ImageIndex;
   scale: MoveScale;
   onTarget: (row: MoneyFlowMember) => void;
   targeted: ReadonlyMap<string, TargetOutcome>;
 }) {
-  const span =
-    baselineDate && asOfDate
-      ? `${shortDay(baselineDate)} to ${shortDay(asOfDate)}${elapsedDays != null ? ` (${elapsedDays} days)` : ''}`
-      : '';
+  const primary = raw ?? psa10;
+  const psa10Span =
+    showPsa10Span && raw && psa10 && spanOf(psa10) !== spanOf(raw) ? spanOf(psa10) : '';
+  const span = [spanOf(primary), psa10Span ? `PSA 10 ${psa10Span}` : ''].filter(Boolean).join('; ');
   const who = SCOPE_PRINTS[scope];
   return (
     <section
@@ -110,6 +124,9 @@ export function Lead({
             : 'Nothing in this view had comparable prices at both ends of the window. '}
           {breadth.total > 0 ? <Pct value={breadth.medianMovePct} /> : null}
           {breadth.total > 0 ? '.' : null}
+          {partial
+            ? ' Only the read’s largest moves are listed one by one, so smaller moves of yours may be missing here.'
+            : null}
         </p>
         <p className="mt-3 max-w-[60ch] text-[12.5px] leading-relaxed text-ink-muted">
           Money Flow measures price changes, not dollars traded: each figure compares a print’s
@@ -125,7 +142,7 @@ export function Lead({
           row={featured}
           images={images}
           scale={scale}
-          baselineDate={baselineDate}
+          baselineDate={(featured.finish === 'psa10' ? psa10 : raw)?.baselineDate ?? null}
           onTarget={onTarget}
           targeted={targeted}
         />
@@ -589,6 +606,7 @@ export function MoveRow({
 function MoveColumn({
   side,
   rows,
+  total,
   by,
   images,
   scale,
@@ -598,6 +616,8 @@ function MoveColumn({
 }: {
   side: 'up' | 'down';
   rows: MoneyFlowMember[];
+  /** Risers (or fallers) in the whole read when only part of it is listed. */
+  total?: number;
   by: RankBy;
   images: ImageIndex;
   scale: MoveScale;
@@ -611,7 +631,13 @@ function MoveColumn({
   return (
     <div className={className}>
       <h3 className="hidden border-b border-rule pb-1.5 text-[15px] font-medium lg:block">
-        {title} <span className="font-normal text-ink-muted">· {ranked.length}</span>
+        {title}{' '}
+        <span className="font-normal text-ink-muted">
+          ·{' '}
+          {total != null && total > ranked.length
+            ? `${ranked.length.toLocaleString()} listed of ${total.toLocaleString()}`
+            : ranked.length.toLocaleString()}
+        </span>
       </h3>
       {ranked.length === 0 ? (
         <p className="mt-3 text-meta text-ink-muted">
@@ -649,6 +675,7 @@ function MoveColumn({
 /** Ranked risers and fallers: side by side on wide screens, one at a time on a phone. */
 export function MoveList({
   rows,
+  totals,
   images,
   scale,
   onTarget,
@@ -657,6 +684,8 @@ export function MoveList({
   scope,
 }: {
   rows: MoneyFlowMember[];
+  /** The whole read's risers and fallers, when the rows are only part of it. */
+  totals?: { up: number; down: number };
   images: ImageIndex;
   scale: MoveScale;
   onTarget: (row: MoneyFlowMember) => void;
@@ -715,8 +744,18 @@ export function MoveList({
         </div>
       </div>
       <div className="mt-3 grid gap-x-10 lg:grid-cols-2">
-        <MoveColumn side="up" {...column} className={side === 'up' ? '' : 'hidden lg:block'} />
-        <MoveColumn side="down" {...column} className={side === 'down' ? '' : 'hidden lg:block'} />
+        <MoveColumn
+          side="up"
+          total={totals?.up}
+          {...column}
+          className={side === 'up' ? '' : 'hidden lg:block'}
+        />
+        <MoveColumn
+          side="down"
+          total={totals?.down}
+          {...column}
+          className={side === 'down' ? '' : 'hidden lg:block'}
+        />
       </div>
     </section>
   );

@@ -68,8 +68,15 @@ export function moneyFlowFailureCopy(failure: MoversFailure): string {
   switch (failure.kind) {
     case 'offline':
       return 'The price service could not be reached.';
-    case 'rate_limited':
-      return 'The price service is limiting requests right now.';
+    case 'rate_limited': {
+      const waitS =
+        failure.retryAfterMs != null && failure.retryAfterMs > 0
+          ? Math.ceil(failure.retryAfterMs / 1000)
+          : null;
+      return waitS
+        ? `The price service is limiting requests; try again in about ${waitS} seconds.`
+        : 'The price service is limiting requests right now.';
+    }
     case 'timeout':
       return 'The price service took too long to answer.';
     default:

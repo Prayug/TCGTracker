@@ -8,6 +8,10 @@ import { ALL_SET_CONFIGS } from '../../data/setConfigs';
 import type { OpeningKind, OpeningResult, SetOpening } from '../../services/onePiecePackService';
 import type { OpenedPack, PullCard } from '../../types';
 
+// These render whole pages with fake timers; the time limit only guards against a
+// hang, and a machine shared by many test runs can take more than 5 s to render.
+vi.setConfig({ testTimeout: 20_000 });
+
 // Reviewer's attack: a pack saved from its dialog and then again with the
 // page's "Save all" must not land in the simulated collection twice, and
 // pressing "Save all" twice must not double the session either.
@@ -163,5 +167,45 @@ describe('saving One Piece session pulls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save all to simulated collection' }));
     expect(savedIds(service)).toEqual(['seed-1-a', 'seed-1-b', 'seed-1-a', 'seed-1-b']);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('the session total', () => {
+  it('stays unknown, never $0.00, when no pulled card has a price', async () => {
+    const service = renderPage();
+    service.resolveOpening.mockImplementationOnce(
+      async (opening: SetOpening): Promise<OpeningResult> => ({
+        kind: 'pack',
+        pack: {
+          id: `pack-${opening.seed}`,
+          code: 'OP-05',
+          setName: op05.name,
+          cards: [
+            { ...card('unpriced-a'), marketPrice: undefined },
+            { ...card('unpriced-b'), marketPrice: undefined },
+          ],
+          openedAt: '2026-12-01T10:00:00.000Z',
+          mode: 'pack',
+        },
+      })
+    );
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'Open a pack' }));
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'dialog: close' }));
+
+    const totals = screen.getByText('2 cards').parentElement as HTMLElement;
+    expect(totals).not.toHaveTextContent('$0.00');
+    expect(totals).toHaveTextContent('No market price yet · 2 unpriced');
+  });
+
+  it('adds priced cards in whole cents', async () => {
+    renderPage();
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'Open a pack' }));
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'dialog: close' }));
+    const totals = screen.getByText('2 cards').parentElement as HTMLElement;
+    expect(totals).toHaveTextContent('$0.50 market');
   });
 });

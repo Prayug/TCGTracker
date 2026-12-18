@@ -86,11 +86,36 @@ describe('money flow member rows', () => {
   });
 
   it('caps the list at the largest dollar moves in a fixed order', () => {
-    const rows = listMoneyFlowMembers(UNIVERSE.slice(0, 2).concat(UNIVERSE.slice(3)), 2);
+    const rows = listMoneyFlowMembers(UNIVERSE.slice(0, 2).concat(UNIVERSE.slice(3)), 2, 0);
     expect(rows.map((m) => m.cardId)).toEqual(['swsh7-215', 'base1-4']);
     const tie = [tagged('b-1', 10, 11, 'modern', 'raw'), tagged('a-1', 10, 11, 'modern', 'raw')];
     expect(listMoneyFlowMembers(tie).map((m) => m.cardId)).toEqual(['a-1', 'b-1']);
     expect(listMoneyFlowMembers([...tie].reverse()).map((m) => m.cardId)).toEqual(['a-1', 'b-1']);
+  });
+
+  it('keeps the percent leaders of each side past the cap, so a percent ranking is not only big dollars', () => {
+    const universe = [
+      tagged('big-up', 1000, 1100, 'modern', 'raw'), // +$100, +10%
+      tagged('big-down', 1000, 920, 'modern', 'raw'), // -$80, -8%
+      tagged('mid-up', 200, 230, 'modern', 'raw'), // +$30, +15%
+      tagged('cheap-double', 8, 16, 'modern', 'raw'), // +$8, +100%
+      tagged('cheap-crash', 10, 5, 'modern', 'raw'), // -$5, -50%
+      tagged('cheap-flat', 9, 9, 'modern', 'raw'), // unchanged
+    ];
+    const rows = listMoneyFlowMembers(universe, 2, 1);
+    // Two by dollars, plus the largest percent rise and the largest percent fall.
+    expect(rows.map((m) => m.cardId)).toEqual([
+      'big-up',
+      'big-down',
+      'cheap-double',
+      'cheap-crash',
+    ]);
+    // Under the cap nothing is added and nothing is lost.
+    expect(listMoneyFlowMembers(universe, 10, 1)).toHaveLength(6);
+    // The same rows whatever order they arrive in.
+    expect(listMoneyFlowMembers([...universe].reverse(), 2, 1).map((m) => m.key)).toEqual(
+      rows.map((m) => m.key)
+    );
   });
 
   it('lists nothing for a window with no qualifying prints', () => {

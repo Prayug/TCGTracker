@@ -31,6 +31,7 @@ import type {
   SubjectRef,
   WithheldClaim,
 } from './types';
+import { redactPersonalInfo } from './untrusted';
 import { describeOutputContract, validateClaims, validateModelOutput } from './validate';
 
 /** The deterministic writer produced nothing that passed its own checks. */
@@ -151,7 +152,8 @@ export function buildUserMessage(spec: AiTaskSpec, outbound: EvidenceItem[]): st
       facts: item.facts.map((fact) => ({ label: fact.label, value: displayFact(fact) })),
       ...(item.stance ? { stance: item.stance } : {}),
       ...(item.occurredAt ? { date: item.occurredAt.slice(0, 10) } : {}),
-      ...(item.untrustedText ? { outside_text: item.untrustedText } : {}),
+      // Outside text can carry third parties' emails, handles or phone numbers.
+      ...(item.untrustedText ? { outside_text: redactPersonalInfo(item.untrustedText).text } : {}),
     })),
   };
   return `${JSON.stringify(payload)}\n\n${describeOutputContract(spec.schemaVersion, spec.subject.id)}`;

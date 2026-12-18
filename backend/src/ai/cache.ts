@@ -95,6 +95,8 @@ interface CacheRow {
  * the budget again. Only validated output is ever written here.
  */
 export class SqliteAiCache implements AiCache {
+  private writes = 0;
+
   constructor(
     private readonly getDb: () => Database,
     private readonly clock: Clock = Date.now
@@ -142,10 +144,20 @@ export class SqliteAiCache implements AiCache {
           now + ttlMs,
         ],
         // A missing table (migrations not applied yet) only costs the cache.
-        () => resolve()
+        () => {
+          // Keys change with every new input, so expired rows are swept as writes accumulate.
+          this.writes += 1;
+          if (this.writes % SqliteAiCache.PRUNE_EVERY === 0) {
+            void this.prune().then(() => resolve());
+          } else {
+            resolve();
+          }
+        }
       );
     });
   }
+
+  static readonly PRUNE_EVERY = 200;
 
   /** Removes expired rows. Returns how many were deleted. */
   prune(): Promise<number> {

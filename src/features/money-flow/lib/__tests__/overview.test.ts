@@ -24,6 +24,7 @@ import {
   type ScopeSets,
 } from '../overview';
 import type { MoneyFlowCohort } from '@tcgtracker/shared';
+import { moneyFlowFailureCopy } from '../../hooks/useMoneyFlow';
 
 function row(
   key: string,
@@ -450,6 +451,48 @@ describe('dated states', () => {
     expect(n?.kind).toBe('stale');
     expect(n?.title).toMatch(/Dec 18/);
   });
+
+  it('tells healthy, slow, stale, rate-limited, offline and empty reads apart, none as a flat market', () => {
+    const offline = moneyFlowFailureCopy({ kind: 'offline', status: null, retryAfterMs: null });
+    const limited = moneyFlowFailureCopy({
+      kind: 'rate_limited',
+      status: 429,
+      retryAfterMs: 30_000,
+    });
+    const cases = {
+      healthy: notice({ data: payload(ROWS), market: market() }),
+      slow: notice({ slow: true }),
+      computing: notice({ computing: true }),
+      offline: notice({ failure: offline }),
+      offlineSaved: notice({
+        failure: offline,
+        saved: { savedAt: '2026-12-18T16:40:00.000Z', data: payload(ROWS) },
+      }),
+      rateLimited: notice({ data: payload(ROWS), market: market(), failure: limited }),
+      staleFeed: notice({ data: payload(ROWS), market: market({ status: 'stale' }) }),
+      noQualifying: notice({ data: payload([]), market: market({ status: 'no_qualifying' }) }),
+      realZero: notice({ data: payload([]), market: market({ status: 'real_zero' }) }),
+    };
+    expect(cases.healthy).toBeNull();
+    expect(cases.slow?.kind).toBe('slow');
+    expect(cases.computing?.kind).toBe('computing');
+    expect(cases.offline?.kind).toBe('unavailable');
+    expect(cases.offline?.detail).toMatch(/could not be reached.*not a flat market/);
+    expect(cases.offlineSaved?.kind).toBe('saved');
+    expect(cases.offlineSaved?.detail).toMatch(/could not be reached/);
+    expect(cases.rateLimited?.kind).toBe('stale');
+    expect(cases.rateLimited?.detail).toMatch(/limiting requests; try again in about 30 seconds/);
+    expect(cases.staleFeed?.kind).toBe('stale');
+    expect(cases.staleFeed?.title).toBe('Newest prices have not fully arrived');
+    expect(cases.noQualifying?.kind).toBe('no_qualifying');
+    expect(cases.realZero?.kind).toBe('real_zero');
+    // Every state reads differently, so none can pass for another.
+    const titles = Object.values(cases)
+      .filter((n) => n !== null)
+      .map((n) => n!.title);
+    expect(new Set(titles).size).toBe(titles.length);
+    for (const t of titles) expect(t).not.toMatch(/flat|unchanged|no movement/i);
+  });
 });
 
 describe('a read whose rows are only its largest moves', () => {
@@ -621,6 +664,13 @@ describe('collector scopes by exact print', () => {
     expect(inScope(charizard10, 'holdings', sets([['base1-4', '', '10']]))).toBe(true);
     expect(inScope(charizardUnl, 'holdings', sets([['base1-4', '', '10']]))).toBe(false);
     expect(inScope(charizard10, 'holdings', sets([['base1-4', '', '9']]))).toBe(false);
+    expect(inScope(charizard10, 'holdings', sets([['base1-4', '', 'GEM MT 10']]))).toBe(true);
+    expect(
+      printScopeKeys({ cardId: 'base1-4', finish: null, grade: { company: 'BGS', grade: '10' } })
+    ).toEqual([]);
+    expect(
+      printScopeKeys({ cardId: 'base1-4', finish: null, grade: { company: 'psa', grade: '8.5' } })
+    ).toEqual([]);
   });
 
   it('lets a copy or want with no stated finish match any raw finish of the card', () => {

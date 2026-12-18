@@ -93,7 +93,7 @@ vi.mock('../../../services/onepieceApi', async (importOriginal) => {
   };
 });
 
-import { HANDOFF_MAX_PRINTS, parseHandoff, withoutHandoff } from '../handoff';
+import { HANDOFF_MAX_PRINTS, parseHandoff, wantPrintsPath, withoutHandoff } from '../handoff';
 import { WishlistView } from '../components/WishlistView';
 
 function Where() {
@@ -150,6 +150,27 @@ describe('parseHandoff', () => {
     expect(
       withoutHandoff(new URLSearchParams('view=wall&from=sets&print=a&game=pokemon')).toString()
     ).toBe('view=wall');
+  });
+});
+
+describe('wantPrintsPath', () => {
+  it('builds the link other surfaces send, and it reads back exactly', () => {
+    const path = wantPrintsPath({
+      from: 'binder',
+      game: 'onepiece',
+      setId: 'OP-05',
+      prints: [
+        { cardId: 'OP-05::OP05-119_p1::Monkey.D.Luffy (Parallel)' },
+        { cardId: 'OP-05::OP05-001::Sabo', finish: null },
+      ],
+    });
+    expect(path.startsWith('/wishlist?')).toBe(true);
+    const h = parseHandoff(new URLSearchParams(path.slice('/wishlist?'.length)));
+    expect(h?.origin).toEqual({ kind: 'binder', id: 'OP-05', label: 'OP-05' });
+    expect(h?.prints).toEqual([
+      { cardId: 'OP-05::OP05-119_p1::Monkey.D.Luffy (Parallel)', finish: null },
+      { cardId: 'OP-05::OP05-001::Sabo', finish: null },
+    ]);
   });
 });
 

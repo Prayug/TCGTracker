@@ -69,13 +69,20 @@ function spec(items: EvidenceItem[] = evidence()): AiTaskSpec {
         role: 'summary',
       },
       ...(items.some((item) => item.id === 'own.cost')
-        ? [{ text: 'You paid $30.00 for your copy.', evidence: ['own.cost'], role: 'context' as const }]
+        ? [
+            {
+              text: 'You paid $30.00 for your copy.',
+              evidence: ['own.cost'],
+              role: 'context' as const,
+            },
+          ]
         : []),
     ],
   };
 }
 
-const publicOnly = (priceCents = 4250) => spec(evidence(priceCents).filter((item) => !item.private));
+const publicOnly = (priceCents = 4250) =>
+  spec(evidence(priceCents).filter((item) => !item.private));
 
 function says(text: string, ids: string[]): FakeStep {
   return {
@@ -109,7 +116,11 @@ describe('private inventory data', () => {
           schema: 'test.v1',
           subject: 'sv3pt5-199',
           claims: [
-            { text: 'Charizard ex is priced at $42.50.', evidence: ['calc.price'], role: 'summary' },
+            {
+              text: 'Charizard ex is priced at $42.50.',
+              evidence: ['calc.price'],
+              role: 'summary',
+            },
             { text: 'You own 2 copies.', evidence: ['own.qty'], role: 'context' },
           ],
         },
@@ -166,7 +177,10 @@ describe('private inventory data', () => {
 
 describe('caching by input version', () => {
   it('the same evidence is answered once; changed numbers are a new question', async () => {
-    const provider = createFakeProvider([PRICED, says('Charizard ex is priced at $45.00.', ['calc.price'])]);
+    const provider = createFakeProvider([
+      PRICED,
+      says('Charizard ex is priced at $45.00.', ['calc.price']),
+    ]);
     const runtime = createAiRuntime({ provider, clock: () => T0 });
     const first = await runAiTask(publicOnly(), runtime);
     const second = await runAiTask(publicOnly(), runtime);
@@ -200,7 +214,11 @@ describe('caching by input version', () => {
       publicOnly(),
       createAiRuntime({ provider, clock, cache: new SqliteAiCache(() => db, clock) })
     );
-    const restarted = createAiRuntime({ provider, clock, cache: new SqliteAiCache(() => db, clock) });
+    const restarted = createAiRuntime({
+      provider,
+      clock,
+      cache: new SqliteAiCache(() => db, clock),
+    });
     const second = await runAiTask(publicOnly(), restarted);
     expect(provider.calls).toBe(1);
     expect(second).toEqual({ ...first, cached: true });
@@ -299,5 +317,69 @@ describe('the deterministic writer', () => {
     await expect(runAiTask(broken, createAiRuntime({ clock: () => T0 }))).rejects.toBeInstanceOf(
       NoCheckableCopyError
     );
+  });
+});
+
+describe('outside text in a prompt', () => {
+  it("third parties' emails, phone numbers, handles and links are redacted before sending", async () => {
+    const provider = createFakeProvider([PRICED]);
+    const runtime = createAiRuntime({ provider, clock: () => T0 });
+    const items: EvidenceItem[] = [
+      ...publicOnly().evidence,
+      {
+        id: 'sig.1',
+        source: 'listing',
+        tags: ['context'],
+        title: 'Listing on file',
+        facts: [],
+        topics: ['listing'],
+        untrustedText:
+          'Mint copy, text 415-555-0134 or mail seller@example.com, see @card_guy and https://shop.example/x',
+      },
+    ];
+    await runAiTask(spec(items), runtime);
+    const sent = provider.requests[0].user;
+    expect(sent).toContain('[phone]');
+    expect(sent).toContain('[email]');
+    expect(sent).toContain('[handle]');
+    expect(sent).toContain('[link]');
+    expect(sent).not.toMatch(/415-555-0134|seller@example\.com|@card_guy|shop\.example/);
+  });
+});
+
+describe('the stored cache', () => {
+  it('sweeps expired rows as writes accumulate', async () => {
+    const db = new sqlite3.Database(':memory:');
+    for (const migration of aiMigrations.filter((m) => m.name === 'ai_output_cache')) {
+      await migration.up(db);
+    }
+    let now = T0;
+    const cache = new SqliteAiCache(
+      () => db,
+      () => now
+    );
+    const result = await runAiTask(publicOnly(), createAiRuntime({ clock: () => T0 }));
+    const meta = {
+      task: 't',
+      schemaVersion: 's',
+      promptVersion: 'p',
+      validatorVersion: 'v',
+      scope: 'public',
+      provider: 'fake',
+      inputVersion: 'i',
+    };
+    await cache.set('short-lived', result, 10, meta);
+    now += 1_000;
+    for (let i = 1; i < SqliteAiCache.PRUNE_EVERY; i += 1) {
+      await cache.set(`key-${i}`, result, 60_000, meta);
+    }
+    const count = await new Promise<number>((resolve, reject) =>
+      db.get('SELECT COUNT(*) AS n FROM ai_output_cache', (err, row: { n: number }) =>
+        err ? reject(err) : resolve(row.n)
+      )
+    );
+    expect(count).toBe(SqliteAiCache.PRUNE_EVERY - 1);
+    expect(await cache.get('short-lived')).toBeNull();
+    await new Promise<void>((resolve) => db.close(() => resolve()));
   });
 });

@@ -29,7 +29,9 @@ const EMPTY: ConfirmedPrintMarket = { card: null, printings: null, market: null,
 export function useConfirmedPrintMarket(
   cardId: string | null,
   game: 'pokemon' | 'onepiece',
-  cardName: string
+  cardName: string,
+  /** The finish (price key) the collector picked; null reads the card's default finish. */
+  finish: string | null = null
 ): ConfirmedPrintMarket {
   const [state, setState] = useState<ConfirmedPrintMarket>(EMPTY);
 
@@ -69,7 +71,7 @@ export function useConfirmedPrintMarket(
         variant: pokemon?.preferredVariant,
       }).catch(() => null);
       if (cancelled) return;
-      const raw = card ? getCardQuote(card).value : null;
+      const raw = card ? getCardQuote(card, game === 'pokemon' ? finish : null).value : null;
       setState({
         card,
         printings: null,
@@ -80,7 +82,7 @@ export function useConfirmedPrintMarket(
     return () => {
       cancelled = true;
     };
-  }, [cardId, game, cardName]);
+  }, [cardId, game, cardName, finish]);
 
   return state;
 }

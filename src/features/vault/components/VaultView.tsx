@@ -28,7 +28,7 @@ import { PortfolioHistoryPanel } from '../history/PortfolioHistoryPanel';
 import { PortfolioVisualization } from './PortfolioVisualization';
 import { LotLedger } from '../lots/LotLedger';
 import { useVaultLots } from '../lots/useVaultLots';
-import { useLotQuotes } from '../lots/useLotQuotes';
+import { useLotQuotes, waitingCopies } from '../lots/useLotQuotes';
 import { markHoldings } from '../lots/markedHoldings';
 import { VaultSyncPanel } from '../sync/VaultSyncPanel';
 import { VaultLocalError, vaultClient } from '../sync';
@@ -85,7 +85,11 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
   // prices up themselves; this asks only while another tab is open.
   const lots = useVaultLots(game);
   const marksWanted = mode !== 'ledger' && mode !== 'showcase';
-  const { quoteFor } = useLotQuotes(lots, { enabled: marksWanted });
+  const quotes = useLotQuotes(lots, { enabled: marksWanted });
+  const { quoteFor } = quotes;
+  const marksWaiting = marksWanted ? waitingCopies(lots, quotes) : 0;
+  const marksLoading = quotes.status === 'loading' && marksWaiting > 0;
+  const marksFailed = quotes.status === 'failed' && marksWaiting > 0;
   const cards = useMemo(
     () => (marksWanted ? markHoldings(storedCards, lots, quoteFor) : storedCards),
     [marksWanted, storedCards, lots, quoteFor]
@@ -361,7 +365,25 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
           <span className="inline-flex items-baseline gap-1.5">
             <span className="text-ink-muted">Market value</span>
             <Price value={summary.marketValue} size="sm" />
+            {marksLoading ? (
+              <span className="text-ink-muted">
+                · looking up today’s price for {marksWaiting}{' '}
+                {marksWaiting === 1 ? 'copy' : 'copies'}
+              </span>
+            ) : null}
           </span>
+          {marksFailed ? (
+            <span role="status" className="inline-flex items-baseline gap-1.5">
+              <span className="text-ink-muted">Today’s prices could not be loaded.</span>
+              <button
+                type="button"
+                className="min-h-[44px] text-accent hover:underline"
+                onClick={quotes.retry}
+              >
+                Try again
+              </button>
+            </span>
+          ) : null}
           {summary.unrealized != null ? (
             <span className="inline-flex items-baseline gap-1.5">
               <span className="text-ink-muted">P/L on recorded cost</span>
@@ -401,12 +423,27 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
               kind="Market estimate"
               source="TCGplayer"
               detail={
-                summary.unpricedEntries > 0
-                  ? `${summary.unpricedEntries} unpriced holding${summary.unpricedEntries === 1 ? '' : 's'} not counted`
-                  : 'Near Mint, raw'
+                marksLoading
+                  ? `looking up today’s price for ${marksWaiting} ${marksWaiting === 1 ? 'copy' : 'copies'}`
+                  : summary.unpricedEntries > 0
+                    ? `${summary.unpricedEntries} unpriced holding${summary.unpricedEntries === 1 ? '' : 's'} not counted`
+                    : 'Near Mint, raw'
               }
               className="mt-1.5"
             />
+            {marksFailed ? (
+              <p role="status" className="mt-1 text-[12.5px] text-ink-secondary">
+                Today’s prices could not be loaded for {marksWaiting}{' '}
+                {marksWaiting === 1 ? 'copy' : 'copies'}.{' '}
+                <button
+                  type="button"
+                  className="min-h-[44px] text-accent hover:underline"
+                  onClick={quotes.retry}
+                >
+                  Try again
+                </button>
+              </p>
+            ) : null}
           </div>
           <div>
             <p className="text-meta text-ink-muted">Unrealized profit / loss</p>
@@ -428,7 +465,9 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
               </>
             ) : (
               <p className="mt-2 text-[13.5px] text-ink-secondary">
-                Record what you paid for a card to see profit and loss.
+                {summary.entries > summary.missingCostEntries
+                  ? 'Not stated: no holding has both a recorded cost and a price.'
+                  : 'Record what you paid for a card to see profit and loss.'}
               </p>
             )}
             {remote?.realizedPnl != null && remote.realizedPnl !== 0 ? (
@@ -442,14 +481,25 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
           </div>
           <div>
             <p className="text-meta text-ink-muted">Cost coverage</p>
-            <p className="mt-1 font-mono text-[28px] font-medium leading-none tabular-nums tracking-[-0.025em]">
-              {Math.round(summary.costCoverage * 100)}%
-            </p>
-            <span className="mt-2.5 block">
-              <CoverageMeter value={summary.costCoverage} />
-            </span>
+            {/* A share of value only means something once something is priced. */}
+            {summary.marketValue > 0 ? (
+              <>
+                <p className="mt-1 font-mono text-[28px] font-medium leading-none tabular-nums tracking-[-0.025em]">
+                  {Math.round(summary.costCoverage * 100)}%
+                </p>
+                <span className="mt-2.5 block">
+                  <CoverageMeter value={summary.costCoverage} />
+                </span>
+              </>
+            ) : (
+              <p className="mt-1 font-mono text-[28px] font-medium leading-none tabular-nums tracking-[-0.025em]">
+                {summary.entries - summary.missingCostEntries} of {summary.entries}
+              </p>
+            )}
             <p className="mt-1.5 text-[12px] text-ink-muted">
-              of value has a recorded cost.{' '}
+              {summary.marketValue > 0
+                ? 'of value has a recorded cost.'
+                : `${summary.entries === 1 ? 'holding has' : 'holdings have'} a recorded cost; none is priced yet.`}{' '}
               {summary.missingCostEntries > 0 ? (
                 <button
                   type="button"

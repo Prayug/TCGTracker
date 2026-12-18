@@ -1,5 +1,6 @@
 import type { CatalogSort } from '../features/catalog/catalogFilters';
-import { AnyCard, getCardPrice } from './cardPrice';
+import { AnyCard } from './cardPrice';
+import { resultQuote } from '../features/catalog/resultQuote';
 
 const ONE_PIECE_RARITY_ORDER = [
   'C',
@@ -47,10 +48,12 @@ export function rarityTier(
   return null;
 }
 
-/** A real positive quote, or null. An unpriced card is unknown, not $0. */
+/**
+ * The price the result row shows (its market mark when it carries one), or null.
+ * An unpriced card is unknown, not $0, so the order never disagrees with the row.
+ */
 function knownPrice(card: AnyCard): number | null {
-  const price = getCardPrice(card);
-  return Number.isFinite(price) && price > 0 ? price : null;
+  return resultQuote(card).price;
 }
 
 /** Set release as a sortable day; One Piece has no dates, so its set code stands in. */

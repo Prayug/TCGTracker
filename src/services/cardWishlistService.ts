@@ -124,6 +124,91 @@ function withLegacyTarget(item: WishlistItem): WishlistItem {
   };
 }
 
+const CONDITIONS: readonly WantCondition[] = ['NM', 'LP', 'MP', 'HP', 'DMG'];
+const ACQUIRED_VIA: readonly WantAcquired['via'][] = ['vault', 'show', 'manual'];
+
+const posInt = (n: unknown): number | null =>
+  typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null;
+const currencyOf = (c: unknown): WantCurrency | undefined =>
+  c === 'USD' || c === 'JPY' ? c : undefined;
+const clip = (v: unknown, max: number): string | undefined =>
+  typeof v === 'string' && v !== '' ? v.slice(0, max) : undefined;
+
+/**
+ * One stored want as the server accepts it (backend/src/routes/watchlists.ts).
+ * The server refuses a whole sync when one item breaks its limits, so a want
+ * written by another surface (a long binder name, a fractional cent, a zero
+ * target) is clipped or has the bad field dropped here instead of silently
+ * stopping every later sync.
+ */
+export function toSyncItem(item: WishlistItem): WatchlistSyncItem {
+  const added = item.priceWhenAdded;
+  const addedCents = posInt(added?.cents);
+  const addedCurrency = currencyOf(added?.currency);
+  const origin = item.origin;
+  const originKind = clip(origin?.kind, 20);
+  const alert = item.alert;
+  const alertId = clip(alert?.id, 100);
+  const acquired = item.acquired;
+  const addedAt = typeof item.addedAt === 'string' ? item.addedAt : '';
+  return {
+    id: item.id,
+    cardId: item.card.id,
+    cardName: typeof item.card.name === 'string' ? item.card.name : item.card.id,
+    game: item.game,
+    listType: 'wishlist' as const,
+    priority: item.priority,
+    targetPrice:
+      typeof item.targetPrice === 'number' && Number.isFinite(item.targetPrice)
+        ? item.targetPrice
+        : undefined,
+    notes: typeof item.notes === 'string' ? item.notes : undefined,
+    addedAt: addedAt || undefined,
+    card: item.card,
+    finish: clip(finishOf(item), 80) ?? null,
+    condition: item.condition && CONDITIONS.includes(item.condition) ? item.condition : null,
+    targetCents: posInt(item.targetCents),
+    targetCurrency: currencyOf(item.targetCurrency),
+    priceWhenAdded:
+      added && addedCents != null && addedCurrency
+        ? {
+            cents: addedCents,
+            currency: addedCurrency,
+            asOf: clip(added.asOf, 40) ?? addedAt.slice(0, 40),
+            basis: added.basis === 'card-record' ? 'card-record' : 'quote',
+          }
+        : null,
+    origin:
+      origin && originKind
+        ? {
+            kind: originKind,
+            ...(clip(origin.id, 200) ? { id: clip(origin.id, 200) } : {}),
+            ...(clip(origin.label, 200) ? { label: clip(origin.label, 200) } : {}),
+          }
+        : null,
+    alert:
+      alert && alertId
+        ? {
+            id: alertId,
+            kind: clip(alert.kind, 40) ?? 'below',
+            thresholdCents:
+              typeof alert.thresholdCents === 'number' && Number.isFinite(alert.thresholdCents)
+                ? Math.round(alert.thresholdCents)
+                : null,
+            createdAt: clip(alert.createdAt, 40) ?? addedAt.slice(0, 40),
+          }
+        : null,
+    // An acquired want stays acquired even with a damaged date.
+    acquired: acquired
+      ? {
+          at: clip(acquired.at, 40) ?? addedAt.slice(0, 40),
+          via: ACQUIRED_VIA.includes(acquired.via) ? acquired.via : 'manual',
+          ...(clip(acquired.lotId, 200) ? { lotId: clip(acquired.lotId, 200) } : {}),
+        }
+      : null,
+  };
+}
+
 const STORAGE_KEY_POKEMON = 'tcg_card_wishlist_pokemon';
 const STORAGE_KEY_ONEPIECE = 'tcg_card_wishlist_onepiece';
 
@@ -155,26 +240,7 @@ class CardWishlistService {
     const items: WatchlistSyncItem[] = [
       ...this.getItems('pokemon'),
       ...this.getItems('onepiece'),
-    ].map((item) => ({
-      id: item.id,
-      cardId: item.card.id,
-      cardName: item.card.name,
-      game: item.game,
-      listType: 'wishlist' as const,
-      priority: item.priority,
-      targetPrice: item.targetPrice,
-      notes: item.notes,
-      addedAt: item.addedAt,
-      card: item.card,
-      finish: finishOf(item),
-      condition: item.condition ?? null,
-      targetCents: item.targetCents ?? null,
-      targetCurrency: item.targetCurrency,
-      priceWhenAdded: item.priceWhenAdded ?? null,
-      origin: item.origin ?? null,
-      alert: item.alert ?? null,
-      acquired: item.acquired ?? null,
-    }));
+    ].map(toSyncItem);
     if (items.length === 0) {
       const { syncListTypeWipe } = await import('./watchlistSyncService');
       await syncListTypeWipe('wishlist');

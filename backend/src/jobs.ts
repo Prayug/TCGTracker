@@ -20,12 +20,7 @@ import type { AlertService } from './services/alertService';
 import { getDb } from './db/database';
 import { logger } from './utils/logger';
 import { systemClock, type Clock } from './ops/clock';
-import {
-  JobSkipped,
-  newWorkerId,
-  type JobContext,
-  type JobDefinition,
-} from './ops/jobRunner';
+import { JobSkipped, newWorkerId, type JobContext, type JobDefinition } from './ops/jobRunner';
 import { realNotificationsAllowed } from './ops/notificationGuard';
 import { readJobsRole, setActiveScheduler } from './ops/runtime';
 import { createScheduler, type JobScheduler } from './ops/scheduler';
@@ -122,8 +117,7 @@ export function buildJobDefinitions(alertService: AlertService): JobDefinition[]
     {
       name: 'daily-price-update',
       kind: 'ingestion',
-      description:
-        'Daily price ingest, then image backfill, canonical prices and smart alerts.',
+      description: 'Daily price ingest, then image backfill, canonical prices and smart alerts.',
       schedules: [daily('02:00')],
       catchUp: NIGHTLY_CATCH_UP,
       run: async (ctx) => {
@@ -175,7 +169,8 @@ export function buildJobDefinitions(alertService: AlertService): JobDefinition[]
     {
       name: 'graded-refresh',
       kind: 'ingestion',
-      description: 'Graded price snapshot, the long graded refresh, snapshot again, cache backfill.',
+      description:
+        'Graded price snapshot, the long graded refresh, snapshot again, cache backfill.',
       schedules: [daily('02:30')],
       // Up to six hours of scraping: never started late into the day.
       catchUp: NO_CATCH_UP,

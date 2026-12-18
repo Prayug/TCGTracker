@@ -6,7 +6,7 @@ import { onePieceApi } from '../../../services/onepieceApi';
 import { pokemonApi } from '../../../services/pokemonApi';
 import { OnePieceCard } from '../../../types/onepiece';
 import { PokemonCard } from '../../../types/pokemon';
-import { getCardPrice } from '../../../utils/cardPrice';
+import { getCardQuote } from '../../../utils/cardPrice';
 import { formatCurrency } from '../../../utils/cardDisplay';
 
 const PLACEHOLDER_NAMES = new Set(['graded card', 'unknown card', 'card']);
@@ -45,6 +45,11 @@ interface CardSearchPickerModalProps {
   title?: string;
   description?: string;
   emptyHint?: string;
+  /**
+   * Show each result's market price. Off when the collector is confirming which
+   * print they hold: a price must not steer that choice.
+   */
+  showPrices?: boolean;
 }
 
 export const CardSearchPickerModal: React.FC<CardSearchPickerModalProps> = ({
@@ -55,6 +60,7 @@ export const CardSearchPickerModal: React.FC<CardSearchPickerModalProps> = ({
   title = 'Match card for vault',
   description = 'Search the catalog and pick the real card to add.',
   emptyHint = 'Type a card name and search to match your graded photo.',
+  showPrices = true,
 }) => {
   const { game, isOnePiece } = useGame();
   const [query, setQuery] = useState('');
@@ -182,7 +188,14 @@ export const CardSearchPickerModal: React.FC<CardSearchPickerModalProps> = ({
           )}
 
           {results.map((card) => {
-            const price = getCardPrice(card);
+            const price = showPrices ? getCardQuote(card).value : null;
+            const language = 'language' in card ? card.language : undefined;
+            const details = [
+              card.set.name,
+              card.number ? `#${card.number}` : null,
+              card.rarity ?? null,
+              language && language !== 'en' ? language.toUpperCase() : null,
+            ].filter(Boolean);
             return (
               <button
                 key={card.id}
@@ -192,13 +205,14 @@ export const CardSearchPickerModal: React.FC<CardSearchPickerModalProps> = ({
               >
                 <img src={card.images.small} alt="" className="h-16 w-11 shrink-0 object-contain" />
                 <div className="min-w-0 flex-1">
-                  <h4 className="truncate font-semibold text-ink-primary">{card.name}</h4>
-                  <p className="text-xs text-ink-muted">
-                    {card.set.name}
-                    {card.number ? ` · #${card.number}` : ''}
-                  </p>
-                  {price > 0 && (
-                    <p className="mt-1 text-sm font-semibold text-gain">{formatCurrency(price)}</p>
+                  <h4 className="truncate font-display text-[16px] text-ink-primary">
+                    {card.name}
+                  </h4>
+                  <p className="text-xs text-ink-muted">{details.join(' · ')}</p>
+                  {price != null && price > 0 && (
+                    <p className="mt-1 font-mono text-sm tabular-nums text-ink-primary">
+                      {formatCurrency(price)}
+                    </p>
                   )}
                 </div>
                 <span className="shrink-0 text-xs font-semibold text-accent">Select</span>

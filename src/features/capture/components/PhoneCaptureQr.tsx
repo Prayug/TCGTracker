@@ -177,7 +177,12 @@ export function PhoneCaptureQr({ purpose, sides, game, onImages, onClose }: Phon
             {wanted.length > 1 ? 'photos appear' : 'photo appears'} here.
           </p>
         </div>
-        <button type="button" onClick={onClose} className="btn-ghost h-8 px-2" aria-label="Close">
+        <button
+          type="button"
+          onClick={onClose}
+          className="btn-ghost h-11 min-w-11 justify-center px-2 sm:h-8 sm:min-w-0"
+          aria-label="Close"
+        >
           <X className="h-4 w-4" aria-hidden />
         </button>
       </div>
@@ -191,7 +196,11 @@ export function PhoneCaptureQr({ purpose, sides, game, onImages, onClose }: Phon
       {phase.kind === 'ended' && (
         <div role="alert" className="border-l-2 border-warn py-1 pl-3">
           <p className="text-[13.5px] text-ink-primary">{phase.message}</p>
-          <button type="button" onClick={() => void open()} className="btn-secondary mt-2 h-8">
+          <button
+            type="button"
+            onClick={() => void open()}
+            className="btn-secondary mt-2 h-11 sm:h-8"
+          >
             New code
           </button>
         </div>
@@ -226,7 +235,7 @@ export function PhoneCaptureQr({ purpose, sides, game, onImages, onClose }: Phon
                   <button
                     type="button"
                     onClick={() => void newCode()}
-                    className="btn-secondary h-8"
+                    className="btn-secondary h-11 sm:h-8"
                   >
                     New code
                   </button>

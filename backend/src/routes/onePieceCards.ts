@@ -13,6 +13,7 @@ import { enrichOnePieceApiCards } from '../services/onePiecePriceResolver';
 import { mapRawToApiCard, mapRowToApiCard, OnePieceCatalogRow } from '../services/onePieceMapper';
 import { rankOnePieceCatalog } from '../search/onePiece';
 import { getCardQuotes, summarize, type QuoteClock } from '../pricing/quoteService';
+import { marketInvalidationSeq } from '../services/moverSummaryService';
 
 const router = Router();
 
@@ -34,46 +35,74 @@ interface ResultMark {
   traceRef: string | null;
 }
 
+/** How long a resolved mark is reused within the same market day and import generation. */
+const MARK_TTL_MS = 60 * 1000;
+const MARK_CACHE_MAX = 20_000;
+const markCache = new Map<string, { at: number; stamp: string; mark: ResultMark | null }>();
+
+function toResultMark(summary: ReturnType<typeof summarize>): ResultMark {
+  return {
+    price: summary.price,
+    variantKey: summary.finish,
+    kind: summary.kind ?? 'market_mark',
+    feed: summary.feed ?? '',
+    freshness: summary.freshness ?? 'stale',
+    observedDay: summary.observedDay,
+    traceRef: summary.traceRef,
+  };
+}
+
 /**
  * Attaches `marketQuote` to each result so a row's price, basis line and
- * receipt match the card page. When the price store cannot be read the cards
- * go out unmarked and the client falls back to the record's own figure.
+ * receipt match the card page. Resolving a mark costs several reads per card,
+ * so a mark is reused for a minute within the same market day and import
+ * generation (the Pokemon catalog query does the same). When the price store
+ * cannot be read the cards go out unmarked and the client falls back to the
+ * record's own figure.
  */
 async function attachResultMarks<T extends { id: string }>(
   cards: T[],
   clock: QuoteClock = REQUEST_CLOCK
 ): Promise<Array<T & { marketQuote?: ResultMark }>> {
   if (cards.length === 0) return cards;
-  try {
-    const results = await getCardQuotes(
-      cards.map((card) => ({
-        game: 'onepiece' as const,
-        cardId: card.id,
-        purpose: 'market_mark' as const,
-      })),
-      clock
-    );
-    return cards.map((card, index) => {
-      const result = results[index];
-      if (!result) return card;
-      const summary = summarize(result);
-      const marketQuote: ResultMark = {
-        price: summary.price,
-        variantKey: summary.finish,
-        kind: summary.kind ?? 'market_mark',
-        feed: summary.feed ?? '',
-        freshness: summary.freshness ?? 'stale',
-        observedDay: summary.observedDay,
-        traceRef: summary.traceRef,
-      };
-      return { ...card, marketQuote };
-    });
-  } catch (error) {
-    logger.warn('One Piece search marks unavailable; rows carry their record figures', {
-      error: (error as Error).message,
-    });
-    return cards;
+  const instant = clock.now();
+  const now = instant.getTime();
+  const stamp = `${instant.toISOString().slice(0, 10)}|${marketInvalidationSeq()}`;
+  const marks = new Map<string, ResultMark | null>();
+  const pending = new Set<string>();
+  for (const card of cards) {
+    const hit = markCache.get(card.id);
+    if (hit && hit.stamp === stamp && now - hit.at < MARK_TTL_MS) marks.set(card.id, hit.mark);
+    else pending.add(card.id);
   }
+  const missing = Array.from(pending);
+  if (missing.length > 0) {
+    try {
+      const results = await getCardQuotes(
+        missing.map((cardId) => ({
+          game: 'onepiece' as const,
+          cardId,
+          purpose: 'market_mark' as const,
+        })),
+        clock
+      );
+      if (markCache.size + missing.length > MARK_CACHE_MAX) markCache.clear();
+      missing.forEach((cardId, index) => {
+        const result = results[index];
+        const mark = result ? toResultMark(summarize(result)) : null;
+        markCache.set(cardId, { at: now, stamp, mark });
+        marks.set(cardId, mark);
+      });
+    } catch (error) {
+      logger.warn('One Piece search marks unavailable; rows carry their record figures', {
+        error: (error as Error).message,
+      });
+    }
+  }
+  return cards.map((card) => {
+    const marketQuote = marks.get(card.id);
+    return marketQuote ? { ...card, marketQuote } : card;
+  });
 }
 
 /** The printing fields shown to a caller who must choose; the same shape `/api/quotes` uses. */

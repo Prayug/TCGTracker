@@ -7,9 +7,7 @@
  * occurrence that was missed from one that already ran, and two processes
  * ticking at once cannot both claim the same occurrence.
  */
-import type { Database } from 'sqlite3';
 import { getDbRow, runDb } from '../utils/dbAsync';
-import type { Clock } from './clock';
 import {
   closeAbandonedRun,
   listUnresumedAbandonedRuns,

@@ -352,4 +352,32 @@ describe('One Piece ranking', () => {
     expect(opIds(searchOnePiece('kuma'))).toEqual(['OP05-060', 'OP05-060_p1']);
     expect(opIds(searchOnePiece('kid pirates'))).toHaveLength(4);
   });
+
+  it('lists a reprint of the number in another set as its own print, in a stable order', () => {
+    const reprint = toOnePieceSearchEntry({
+      id: 'PRB-01::OP05-119::Monkey.D.Luffy',
+      cardSetId: 'OP05-119',
+      cardImageId: 'OP05-119',
+      name: 'Monkey.D.Luffy',
+      setId: 'PRB-01',
+      setName: 'Premium Booster',
+      subTypes: 'Straw Hat Crew',
+    });
+    const rank = (entries: typeof ONE_PIECE) => {
+      const q = parseSearchQuery('OP05-119');
+      return entries
+        .map((entry) => scoreOnePieceEntry(q, entry))
+        .filter((hit): hit is SearchHit => hit != null)
+        .sort(compareHits)
+        .map((hit) => hit.id);
+    };
+    const forward = rank([...ONE_PIECE, reprint]);
+    // Both base arts, the original set's and the reprint's, are exact and listed apart.
+    expect(forward).toHaveLength(5);
+    expect(forward).toContain('PRB-01::OP05-119::Monkey.D.Luffy');
+    expect(forward).toContain('OP-05::OP05-119::Monkey.D.Luffy');
+    expect(forward.slice(0, 2).every((id) => id.split('::')[1] === 'OP05-119')).toBe(true);
+    // Catalog order never decides the result order.
+    expect(rank([reprint, ...ONE_PIECE].reverse())).toEqual(forward);
+  });
 });

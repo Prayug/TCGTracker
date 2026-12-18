@@ -379,21 +379,21 @@ export function useCardResearch(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cardId, activeFinish, isOP]);
 
-  // Buy thesis (Pokémon only; backend analyses the card's default series)
+  // Buy thesis (Pokémon only), for the finish the page shows.
   useEffect(() => {
-    if (isOP) return;
+    if (isOP || !cardId) return;
     const ac = new AbortController();
     patch({ thesisLoading: true, thesisError: null });
-    fetchBuyThesis(id)
+    fetchBuyThesis(cardId, { finish: activeFinish, signal: ac.signal })
       .then(
-        (thesis) => !ac.signal.aborted && patch({ thesis, thesisLoading: false, thesisKey: id })
+        (thesis) => !ac.signal.aborted && patch({ thesis, thesisLoading: false, thesisKey: key })
       )
       .catch((err: unknown) => {
         if (ac.signal.aborted) return;
         const status = (err as { response?: { status?: number } })?.response?.status;
         patch({
           thesis: null,
-          thesisKey: id,
+          thesisKey: key,
           thesisLoading: false,
           thesisError:
             status === 404
@@ -402,12 +402,13 @@ export function useCardResearch(
         });
       });
     return () => ac.abort();
-  }, [id, isOP]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardId, activeFinish, isOP]);
 
   // Identity masks: a slice is shown only for the card and finish it was loaded for.
   const historyCurrent = state.historyKey === key;
   const gradedCurrent = state.gradedKey === key;
-  const thesisCurrent = !isOP && state.thesisKey === id;
+  const thesisCurrent = !isOP && state.thesisKey === key;
   const history = useMemo(
     () => (historyCurrent ? state.history : []),
     [historyCurrent, state.history]
@@ -445,7 +446,7 @@ export function useCardResearch(
     population: populationCurrent ? state.population : null,
     populationLoading: card ? !populationCurrent : !missing,
     thesis: thesisCurrent ? state.thesis : null,
-    thesisLoading: isOP ? false : !thesisCurrent,
+    thesisLoading: isOP ? false : card ? !thesisCurrent : !missing,
     thesisError: thesisCurrent ? state.thesisError : null,
     serverQuote,
     quoteLoading: Boolean(card) && state.quoteKey !== key,

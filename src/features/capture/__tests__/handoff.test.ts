@@ -8,7 +8,9 @@ import {
   priceableCardId,
   saveDraft,
   withCandidate,
+  withFinish,
   withPhoto,
+  withSavedToVault,
   withSwappedSides,
 } from '../handoff';
 
@@ -154,5 +156,58 @@ describe('capture hand-off', () => {
     expect(loadDraft(storage, T0)).toBeNull();
     clearDraft(storage);
     expect(loadDraft(null, T0)).toBeNull();
+  });
+});
+
+describe('one photographed copy is saved to the vault once', () => {
+  it('remembers the save across screens and a reload, and forgets it for a new front photo', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    };
+    const picked = withCandidate(
+      withPhoto(emptyDraft('pokemon', T0), 'front', FRONT, T0),
+      charizard,
+      true,
+      T0
+    );
+    const saved = withSavedToVault(picked, 'base1-4', T0 + 1);
+    expect(saveDraft(storage, saved)).toBe('saved');
+    expect(loadDraft(storage, T0 + 2)?.savedToVault).toBe('base1-4');
+
+    // Adding the back is the same copy; a new front is a different card.
+    expect(withPhoto(saved, 'back', BACK, T0 + 3).savedToVault).toBe('base1-4');
+    expect(withPhoto(saved, 'front', BACK, T0 + 3).savedToVault).toBeNull();
+  });
+
+  it('reads an older stored draft without the field as not saved', () => {
+    const storage = {
+      getItem: () => JSON.stringify({ game: 'pokemon', front: FRONT, updatedAt: T0 }),
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    };
+    expect(loadDraft(storage, T0 + 1)?.savedToVault).toBeNull();
+  });
+});
+
+describe('the finish picked for the confirmed print', () => {
+  const pikachu: IdentifyCandidate = { ...charizard, cardId: 'swsh4-44', name: 'Pikachu' };
+
+  it('travels with the draft and is dropped when the print changes', () => {
+    const picked = withCandidate(
+      withPhoto(emptyDraft('pokemon', T0), 'front', FRONT, T0),
+      charizard,
+      true,
+      T0
+    );
+    const reverse = withFinish(picked, 'reverseHolofoil', T0 + 1);
+    expect(reverse.finish).toBe('reverseHolofoil');
+    // Confirming the same print again keeps it; another print starts from its default.
+    expect(withCandidate(reverse, charizard, true, T0 + 2).finish).toBe('reverseHolofoil');
+    expect(withCandidate(reverse, pikachu, true, T0 + 2).finish).toBeNull();
+    expect(withPhoto(reverse, 'front', BACK, T0 + 2).finish).toBeNull();
+    expect(withFinish(emptyDraft('pokemon', T0), 'holofoil', T0).finish).toBeNull();
   });
 });

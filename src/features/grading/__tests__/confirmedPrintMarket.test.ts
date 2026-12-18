@@ -84,9 +84,12 @@ describe('prices for the print the collector confirmed', () => {
       };
     });
     graded.mockResolvedValue({ prices: [{ grader: 'PSA', grade: '10', price: 2000 }] });
-    const { result, rerender } = renderHook(({ id }) => useConfirmedPrintMarket(id, 'onepiece', 'Luffy'), {
-      initialProps: { id: 'OP05-119_p1' },
-    });
+    const { result, rerender } = renderHook(
+      ({ id }) => useConfirmedPrintMarket(id, 'onepiece', 'Luffy'),
+      {
+        initialProps: { id: 'OP05-119_p1' },
+      }
+    );
     await waitFor(() => expect(result.current.printings).toHaveLength(3));
     rerender({ id: printings[1].catalogId });
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -106,9 +109,12 @@ describe('prices for the print the collector confirmed', () => {
         })
     );
     graded.mockResolvedValue(null);
-    const { result, rerender } = renderHook(({ id }) => useConfirmedPrintMarket(id, 'pokemon', 'x'), {
-      initialProps: { id: 'swsh7-215' as string },
-    });
+    const { result, rerender } = renderHook(
+      ({ id }) => useConfirmedPrintMarket(id, 'pokemon', 'x'),
+      {
+        initialProps: { id: 'swsh7-215' as string },
+      }
+    );
     rerender({ id: 'swsh7-94' });
     await waitFor(() => expect(result.current.card?.id).toBe('swsh7-94'));
     release(umbreon);
@@ -122,5 +128,27 @@ describe('prices for the print the collector confirmed', () => {
     const { result } = renderHook(() => useConfirmedPrintMarket('swsh7-215', 'pokemon', 'x'));
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.market?.raw ?? null).toBeNull();
+  });
+
+  it('reads the raw price of the finish the collector picked, never another finish', async () => {
+    getPokemon.mockResolvedValue({
+      ...umbreon,
+      id: 'swsh7-150',
+      preferredVariant: 'normal',
+      tcgplayer: {
+        prices: {
+          normal: { low: 0.1, mid: 0.3, high: 1, market: 0.27 },
+          reverseHolofoil: { low: 0.3, mid: 0.6, high: 2, market: 0.58 },
+        },
+      },
+    });
+    graded.mockResolvedValue(null);
+    const { result, rerender } = renderHook(
+      ({ finish }) => useConfirmedPrintMarket('swsh7-150', 'pokemon', 'x', finish),
+      { initialProps: { finish: null as string | null } }
+    );
+    await waitFor(() => expect(result.current.market?.raw).toBe(0.27));
+    rerender({ finish: 'reverseHolofoil' });
+    await waitFor(() => expect(result.current.market?.raw).toBe(0.58));
   });
 });

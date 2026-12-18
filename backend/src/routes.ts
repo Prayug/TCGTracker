@@ -17,7 +17,7 @@ import tradesRouter from './routes/trades';
 import quotesRouter from './routes/quotes';
 import replayRouter from './routes/replay';
 import journalRouter from './routes/journal';
-import { opsRouter } from './ops';
+import { createDeviceHistoryLimiter, opsRouter } from './ops';
 import { getDb } from './db/database';
 import { isIsolatedEnv } from './isolated/isolation';
 import {
@@ -327,6 +327,7 @@ export function registerRoutes(app: express.Express, services: AppServices): voi
 
   app.use('/api/auth', createAuthRouter(authService));
   app.use('/api/alerts', createAlertsRouter(alertService));
+  app.use('/api/portfolio/history/device', createDeviceHistoryLimiter());
   app.use('/api/portfolio', createPortfolioRouter(portfolioService));
   app.use('/api/watchlists', createWatchlistsRouter(watchlistService));
   app.use('/api/prices', priceHistoryRouter);

@@ -57,7 +57,10 @@ async function createSourceTables(db: sqlite3.Database): Promise<void> {
 async function createPrivateTables(db: sqlite3.Database): Promise<void> {
   await runDb(db, `CREATE TABLE users (id INTEGER, email TEXT, password_hash TEXT)`);
   await runDb(db, `INSERT INTO users VALUES (1, ?, ?)`, [PRIVATE_EMAIL, PRIVATE_MARKER]);
-  await runDb(db, `CREATE TABLE portfolio_lots (userId INTEGER, cardId TEXT, costCents INTEGER, note TEXT)`);
+  await runDb(
+    db,
+    `CREATE TABLE portfolio_lots (userId INTEGER, cardId TEXT, costCents INTEGER, note TEXT)`
+  );
   await runDb(db, `INSERT INTO portfolio_lots VALUES (1, 'swsh7-215', 98765, ?)`, [PRIVATE_MARKER]);
   await runDb(db, `CREATE TABLE watchlists (userId INTEGER, name TEXT)`);
   await runDb(db, `INSERT INTO watchlists VALUES (1, ?)`, [PRIVATE_MARKER]);
@@ -83,10 +86,7 @@ async function seed(db: sqlite3.Database): Promise<void> {
     `INSERT INTO onepiece_catalog VALUES ('OP-05::OP05-119::Luffy', 'OP05-119', 'Monkey.D.Luffy',
        'OP-05', 'Awakening of the New Era', 'SEC', 'https://images.example/op05-119.png', '2026-12-16 01:45:00')`
   );
-  await runDb(
-    db,
-    `INSERT INTO sync_runs VALUES ('price_update', 'completed', '2026-12-17')`
-  );
+  await runDb(db, `INSERT INTO sync_runs VALUES ('price_update', 'completed', '2026-12-17')`);
   // Six low-priced prints (enough for a median) and one expensive print alone in its band.
   const prices: Array<[string, number, number | null]> = [
     ['p1', 1.0, 1.0],
@@ -101,7 +101,10 @@ async function seed(db: sqlite3.Database): Promise<void> {
     await runDb(db, `INSERT INTO card_mappings VALUES (?, 'en')`, [id]);
     await runDb(db, `INSERT INTO canonical_price_history VALUES (?, '2026-12-17', ?)`, [id, price]);
     if (prior != null) {
-      await runDb(db, `INSERT INTO canonical_price_history VALUES (?, '2026-12-10', ?)`, [id, prior]);
+      await runDb(db, `INSERT INTO canonical_price_history VALUES (?, '2026-12-10', ?)`, [
+        id,
+        prior,
+      ]);
     }
     // A carried-forward day after the last completed ingest: must not become the as-of date.
     await runDb(db, `INSERT INTO canonical_price_history VALUES (?, '2026-12-18', ?)`, [id, price]);

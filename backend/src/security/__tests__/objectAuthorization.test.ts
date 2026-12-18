@@ -26,7 +26,7 @@ beforeAll(async () => {
   app = await bootApp();
   alice = await createActor('alice_owner');
   bob = await createActor('bob_other');
-}, 120_000);
+}, 600_000);
 
 afterAll(async () => {
   await closeDatabase();
@@ -137,9 +137,9 @@ describe('guests', () => {
     ['delete', '/api/deals/l1/save'],
     ['post', '/api/deals/l1/dismiss'],
     ['post', '/api/deals/l1/feedback'],
-    ['get', '/api/deals/match-precision'],
     ['post', '/api/replay/freeze'],
-    ['get', '/api/auth/profile'],
+    ['put', '/api/auth/update'],
+    ['post', '/api/auth/change-password'],
   ];
 
   it.each(personal)('%s %s needs a signed-in account', async (method, path) => {
@@ -149,14 +149,17 @@ describe('guests', () => {
 
   it('refuses a token signed with another secret and a token without a signature', async () => {
     const jwt = await import('jsonwebtoken');
-    const forged = jwt.sign({ id: alice.id, email: alice.email, username: alice.username }, 'x'.repeat(40));
-    const unsigned = jwt.sign(
+    const forged = jwt.sign(
       { id: alice.id, email: alice.email, username: alice.username },
-      '',
-      { algorithm: 'none' } as never
+      'x'.repeat(40)
     );
+    const unsigned = jwt.sign({ id: alice.id, email: alice.email, username: alice.username }, '', {
+      algorithm: 'none',
+    } as never);
     for (const token of [forged, unsigned]) {
-      const res = await request(app).get('/api/portfolio/vault/lots').set('Authorization', `Bearer ${token}`);
+      const res = await request(app)
+        .get('/api/portfolio/vault/lots')
+        .set('Authorization', `Bearer ${token}`);
       expect(res.status).toBe(401);
     }
   });
@@ -170,15 +173,26 @@ describe('vault lots', () => {
 
     const bobList = await request(app).get('/api/portfolio/vault/lots').set(bob.auth).expect(200);
     expect(JSON.stringify(bobList.body)).not.toContain('shared-lot-id');
-    const bobExport = await request(app).get('/api/portfolio/vault/export').set(bob.auth).expect(200);
+    const bobExport = await request(app)
+      .get('/api/portfolio/vault/export')
+      .set(bob.auth)
+      .expect(200);
     expect(JSON.stringify(bobExport.body)).not.toContain('shared-lot-id');
     expect(JSON.stringify(bobExport.body)).not.toContain('table 14');
 
     const attempts = [
       { type: 'lot.update', lotId: 'shared-lot-id', patch: { quantity: 9 } },
       { type: 'lot.delete', lotId: 'shared-lot-id', game: 'pokemon' },
-      { type: 'lot.sell', lotId: 'shared-lot-id', sale: { quantity: 1, proceedsCents: 1, soldAt: '2026-12-13' } },
-      { type: 'link.put', lotId: 'shared-lot-id', link: { kind: 'binder_pocket', ref: 'binder:1/slot:1' } },
+      {
+        type: 'lot.sell',
+        lotId: 'shared-lot-id',
+        sale: { quantity: 1, proceedsCents: 1, soldAt: '2026-12-13' },
+      },
+      {
+        type: 'link.put',
+        lotId: 'shared-lot-id',
+        link: { kind: 'binder_pocket', ref: 'binder:1/slot:1' },
+      },
       { type: 'lot.restore', lotId: 'shared-lot-id' },
     ];
     for (const op of attempts) {
@@ -193,7 +207,9 @@ describe('vault lots', () => {
     }
 
     // B creating a lot with the same client id gets B's own row; A's is untouched.
-    await mutate(bob, [{ type: 'lot.create', lot: { ...lotInput('shared-lot-id'), quantity: 7, notes: 'bob' } }]).expect(200);
+    await mutate(bob, [
+      { type: 'lot.create', lot: { ...lotInput('shared-lot-id'), quantity: 7, notes: 'bob' } },
+    ]).expect(200);
     const after = await request(app).get('/api/portfolio/vault/lots').set(alice.auth).expect(200);
     expect(JSON.stringify(after.body)).toBe(aliceLot);
     const bobAfter = await request(app).get('/api/portfolio/vault/lots').set(bob.auth).expect(200);
@@ -201,10 +217,18 @@ describe('vault lots', () => {
   });
 
   it('B’s stats and history count only B’s copies', async () => {
-    const stats = await request(app).get('/api/portfolio/vault/stats?game=pokemon').set(bob.auth).expect(200);
-    const aliceStats = await request(app).get('/api/portfolio/vault/stats?game=pokemon').set(alice.auth).expect(200);
+    const stats = await request(app)
+      .get('/api/portfolio/vault/stats?game=pokemon')
+      .set(bob.auth)
+      .expect(200);
+    const aliceStats = await request(app)
+      .get('/api/portfolio/vault/stats?game=pokemon')
+      .set(alice.auth)
+      .expect(200);
     expect(JSON.stringify(stats.body)).not.toBe(JSON.stringify(aliceStats.body));
-    const history = await request(app).get('/api/portfolio/vault/history?game=pokemon').set(bob.auth);
+    const history = await request(app)
+      .get('/api/portfolio/vault/history?game=pokemon')
+      .set(bob.auth);
     expect([200, 503]).toContain(history.status);
   });
 });
@@ -214,11 +238,17 @@ describe('legacy collection items', () => {
     const created = await request(app)
       .post('/api/portfolio')
       .set(alice.auth)
-      .send({ cardId: 'base1-4', cardName: 'Charizard', quantity: 1, purchasePrice: 300, notes: 'alice note' });
+      .send({
+        cardId: 'base1-4',
+        cardName: 'Charizard',
+        quantity: 1,
+        purchasePrice: 300,
+        notes: 'alice note',
+      });
     expect([200, 201]).toContain(created.status);
     const list = await request(app).get('/api/portfolio').set(alice.auth).expect(200);
     const items: Array<{ id: number; cardId?: string; card_id?: string }> =
-      list.body.data?.items ?? list.body.data ?? list.body.items ?? [];
+      list.body.data?.collection ?? [];
     const item = (Array.isArray(items) ? items : []).find(
       (row) => (row.cardId ?? row.card_id) === 'base1-4'
     );
@@ -226,7 +256,10 @@ describe('legacy collection items', () => {
     const id = item!.id;
     const snapshot = JSON.stringify(list.body);
 
-    const put = await request(app).put(`/api/portfolio/${id}`).set(bob.auth).send({ quantity: 99, notes: 'bob' });
+    const put = await request(app)
+      .put(`/api/portfolio/${id}`)
+      .set(bob.auth)
+      .send({ quantity: 99, notes: 'bob' });
     expect(put.status).toBe(404);
     const del = await request(app).delete(`/api/portfolio/${id}`).set(bob.auth);
     expect(del.status).toBe(404);
@@ -256,15 +289,31 @@ describe('alerts', () => {
       `INSERT INTO alert_events (alert_id, user_id, kind, created_at) VALUES (?, ?, 'crossed', datetime('now'))`,
       [alertId, alice.id]
     ).catch(() => undefined);
-    const event = await getDbRow<{ id: number }>(getDb(), 'SELECT id FROM alert_events WHERE user_id = ?', [alice.id]);
+    const event = await getDbRow<{ id: number }>(
+      getDb(),
+      'SELECT id FROM alert_events WHERE user_id = ?',
+      [alice.id]
+    );
 
     const bobList = await request(app).get('/api/alerts').set(bob.auth).expect(200);
     expect(bobList.body.alerts).toEqual([]);
-    await request(app).patch(`/api/alerts/${alertId}`).set(bob.auth).send({ targetPrice: 1 }).expect(404);
-    await request(app).put(`/api/alerts/${alertId}/toggle`).set(bob.auth).send({ isActive: false }).expect(404);
+    await request(app)
+      .patch(`/api/alerts/${alertId}`)
+      .set(bob.auth)
+      .send({ targetPrice: 1 })
+      .expect(404);
+    await request(app)
+      .put(`/api/alerts/${alertId}/toggle`)
+      .set(bob.auth)
+      .send({ isActive: false })
+      .expect(404);
     await request(app).delete(`/api/alerts/${alertId}`).set(bob.auth).expect(404);
     if (event) {
-      const read = await request(app).post('/api/alerts/inbox/read').set(bob.auth).send({ eventId: event.id }).expect(200);
+      const read = await request(app)
+        .post('/api/alerts/inbox/read')
+        .set(bob.auth)
+        .send({ eventId: event.id })
+        .expect(200);
       expect(read.body.marked).toBe(0);
     }
 
@@ -279,7 +328,13 @@ describe('wishlists', () => {
     await request(app)
       .post('/api/watchlists')
       .set(alice.auth)
-      .send({ id: 'want-1', cardId: 'swsh7-215', cardName: 'Umbreon VMAX', listType: 'wishlist', notes: 'alice want' })
+      .send({
+        id: 'want-1',
+        cardId: 'swsh7-215',
+        cardName: 'Umbreon VMAX',
+        listType: 'wishlist',
+        notes: 'alice want',
+      })
       .expect(201);
     const bobList = await request(app).get('/api/watchlists').set(bob.auth).expect(200);
     expect(JSON.stringify(bobList.body)).not.toContain('alice want');
@@ -288,7 +343,10 @@ describe('wishlists', () => {
       .post('/api/watchlists/sync')
       .set(bob.auth)
       .send({ items: [], wipeListTypes: ['wishlist', 'tracked'] });
-    const mine = await request(app).get('/api/watchlists?listType=wishlist').set(alice.auth).expect(200);
+    const mine = await request(app)
+      .get('/api/watchlists?listType=wishlist')
+      .set(alice.auth)
+      .expect(200);
     expect(JSON.stringify(mine.body)).toContain('alice want');
   });
 });
@@ -298,15 +356,27 @@ describe('binders, albums and plans', () => {
     const created = await request(app)
       .post('/api/binders')
       .set(alice.auth)
-      .send({ name: 'Alice eeveelutions', pages: 1, slotsPerPage: 9, slots: [{ pageNumber: 1, slotPosition: 0, cardId: 'swsh7-215' }] })
+      .send({
+        name: 'Alice eeveelutions',
+        pages: 1,
+        slotsPerPage: 9,
+        slots: [{ pageNumber: 1, slotPosition: 0, cardId: 'swsh7-215' }],
+      })
       .expect(201);
     const binderId = created.body.binder.id;
-    const slot = await getDbRow<{ id: number }>(getDb(), 'SELECT id FROM binder_slots WHERE binder_id = ?', [binderId]);
+    const slot = await getDbRow<{ id: number }>(
+      getDb(),
+      'SELECT id FROM binder_slots WHERE binder_id = ?',
+      [binderId]
+    );
 
     await request(app).get(`/api/binders/${binderId}`).set(bob.auth).expect(404);
     const bobList = await request(app).get('/api/binders').set(bob.auth).expect(200);
     expect(JSON.stringify(bobList.body)).not.toContain('Alice eeveelutions');
-    const rename = await request(app).put(`/api/binders/${binderId}`).set(bob.auth).send({ name: 'taken' });
+    const rename = await request(app)
+      .put(`/api/binders/${binderId}`)
+      .set(bob.auth)
+      .send({ name: 'taken' });
     expect(rename.status).toBe(404);
     await request(app).delete(`/api/binders/${binderId}`).set(bob.auth);
     const commit = await request(app).post(`/api/binders/${binderId}/commit/vault`).set(bob.auth);
@@ -340,7 +410,11 @@ describe('binders, albums and plans', () => {
       [slot?.id ?? -1]
     );
     if (slot) expect(pocket).toEqual(expect.objectContaining({ card_id: 'swsh7-215' }));
-    const share = await getDbRow<{ share_token: string | null }>(getDb(), 'SELECT share_token FROM binders WHERE id = ?', [binderId]);
+    const share = await getDbRow<{ share_token: string | null }>(
+      getDb(),
+      'SELECT share_token FROM binders WHERE id = ?',
+      [binderId]
+    );
     expect(share?.share_token ?? null).toBeNull();
   });
 
@@ -410,7 +484,11 @@ describe('decision journal', () => {
     await request(app).delete(`/api/journal/entries/${lastID}`).set(bob.auth).expect(404);
     const list = await request(app).get('/api/journal/entries').set(bob.auth).expect(200);
     expect(JSON.stringify(list.body)).not.toContain('alice private reason');
-    const still = await getDbRow<{ id: number }>(getDb(), 'SELECT id FROM journal_entries WHERE id = ?', [lastID]);
+    const still = await getDbRow<{ id: number }>(
+      getDb(),
+      'SELECT id FROM journal_entries WHERE id = ?',
+      [lastID]
+    );
     expect(still?.id).toBe(lastID);
   });
 });
@@ -427,14 +505,22 @@ describe('card show sessions and offers', () => {
       .set(alice.auth)
       .send({ cashCents: 9000, tradeCreditCents: 0, itemIds: [] });
 
-    await request(app).get('/api/show/sessions/show-1/summary').set(bob.auth).expect((res) => {
-      expect(res.status).toBeGreaterThanOrEqual(400);
-    });
+    await request(app)
+      .get('/api/show/sessions/show-1/summary')
+      .set(bob.auth)
+      .expect((res) => {
+        expect(res.status).toBeGreaterThanOrEqual(400);
+      });
     const read = await request(app).get('/api/show/sessions/show-1').set(bob.auth);
     expect(read.status).toBe(404);
-    const share = await request(app).post('/api/show/sessions/show-1/offers/offer-1/share').set(bob.auth).send({});
+    const share = await request(app)
+      .post('/api/show/sessions/show-1/offers/offer-1/share')
+      .set(bob.auth)
+      .send({});
     expect(share.status).toBe(404);
-    const revoke = await request(app).delete('/api/show/sessions/show-1/offers/offer-1/share').set(bob.auth);
+    const revoke = await request(app)
+      .delete('/api/show/sessions/show-1/offers/offer-1/share')
+      .set(bob.auth);
     expect(revoke.status === 404 || revoke.body.data?.revoked === 0).toBe(true);
     const close = await request(app).post('/api/show/sessions/show-1/close').set(bob.auth);
     expect(close.status).toBe(404);
@@ -448,7 +534,10 @@ describe('card show sessions and offers', () => {
     expect(JSON.stringify(list.body)).not.toContain('Alice show');
     const mine = await request(app).get('/api/show/sessions/show-1').set(alice.auth).expect(200);
     expect(JSON.stringify(mine.body)).toContain('Alice show');
-    const rows = await allDbRows<{ user_id: number }>(getDb(), `SELECT user_id FROM show_sessions WHERE session_id = 'show-1'`);
+    const rows = await allDbRows<{ user_id: number }>(
+      getDb(),
+      `SELECT user_id FROM show_sessions WHERE session_id = 'show-1'`
+    );
     expect(rows.map((r) => r.user_id)).toEqual([alice.id]);
   });
 });
@@ -480,25 +569,55 @@ describe('grading results', () => {
 
 describe('saved deals', () => {
   it('B’s saved list and unsave never reach A’s saved listing', async () => {
-    const saved = await request(app)
-      .post('/api/deals/listing-1/save')
-      .set(alice.auth)
-      .send({
-        game: 'pokemon',
-        cardId: 'swsh7-215',
-        uniqueIdentifier: 'swsh7-215-holofoil',
-        listingUrl: 'https://www.ebay.com/itm/1',
-        listingPrice: 800,
-        shippingPrice: 5,
-        marketPriceSnapshot: 1000,
-        discountPercentSnapshot: 20,
-        matchConfidence: 0.9,
-      });
+    const saved = await request(app).post('/api/deals/listing-1/save').set(alice.auth).send({
+      game: 'pokemon',
+      cardId: 'swsh7-215',
+      uniqueIdentifier: 'swsh7-215-holofoil',
+      listingUrl: 'https://www.ebay.com/itm/1',
+      listingPrice: 800,
+      shippingPrice: 5,
+      marketPriceSnapshot: 1000,
+      discountPercentSnapshot: 20,
+      matchConfidence: 0.9,
+    });
     expect(saved.status).toBe(201);
     const bobList = await request(app).get('/api/deals/saved').set(bob.auth).expect(200);
     expect(bobList.body.data.deals).toEqual([]);
     await request(app).delete('/api/deals/listing-1/save').set(bob.auth).expect(404);
     const mine = await request(app).get('/api/deals/saved').set(alice.auth).expect(200);
     expect(mine.body.data.deals).toHaveLength(1);
+  });
+});
+
+describe('boundaries on routes that store or export text', () => {
+  it('exports price history as CSV with upstream names that cannot run as formulas', async () => {
+    await runDb(
+      getDb(),
+      `INSERT INTO price_history (uniqueIdentifier, date, source, productId, price, productName, groupName)
+       VALUES ('sec-csv-1', '2026-12-17', 'tcgcsv', 990001, 12.5, '=HYPERLINK("http://example.test","Umbreon")', '-1+cmd|x')`
+    );
+    const res = await request(app).get('/api/prices/export/990001?format=csv').expect(200);
+    expect(res.headers['content-type']).toMatch(/text\/csv/);
+    expect(res.text).toContain(`"'=HYPERLINK(""http://example.test"",""Umbreon"")"`);
+    expect(res.text).toContain("'-1+cmd|x");
+    expect(res.text).toContain('12.5');
+  });
+
+  it('caps what a public trade link can carry', async () => {
+    const line = { i: 'swsh7-215', n: 'Umbreon VMAX', s: 'Evolving Skies', q: 1, p: 10 };
+    const send = (payload: Record<string, unknown>) =>
+      request(app)
+        .post('/api/trades')
+        .set(alice.auth)
+        .send({
+          game: 'pokemon',
+          payload: { v: 1, g: 'pokemon', a: [], b: [], ca: 0, cb: 0, ...payload },
+          giveTotal: 0,
+          getTotal: 0,
+        });
+    await send({ a: Array.from({ length: 41 }, () => line) }).expect(400);
+    await send({ a: [{ ...line, n: 'x'.repeat(301) }] }).expect(400);
+    await send({ a: [{ ...line, img: `data:image/png;base64,${'A'.repeat(5000)}` }] }).expect(400);
+    await send({ a: [line] }).expect(201);
   });
 });

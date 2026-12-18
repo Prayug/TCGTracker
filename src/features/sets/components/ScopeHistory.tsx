@@ -39,8 +39,13 @@ export function ScopeHistory({
 }) {
   const [range, setRange] = useState<ValueHistoryRange>('90d');
   // An answer is kept with what it was asked for, so a late or previous answer
-  // (another scope, set, game or missing basket) is never drawn under this one's label.
-  const [answer, setAnswer] = useState<{ key: string; history: SetScopeHistory } | null>(null);
+  // (another scope, set or game) is never drawn under this one's label, and the
+  // missing-slots line of an older basket is never drawn as today's.
+  const [answer, setAnswer] = useState<{
+    key: string;
+    basketKey: string;
+    history: SetScopeHistory;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -61,8 +66,10 @@ export function ScopeHistory({
     [partial, summary.statuses]
   );
 
-  const answerKey = `${game}|${setId}|${scopeKey}|${basketKey}`;
+  const answerKey = `${game}|${setId}|${scopeKey}`;
   const data = answer && answer.key === answerKey ? answer.history : null;
+  // While a new basket loads after holdings change, the scope's own line stays (dimmed).
+  const completion = data && answer?.basketKey === basketKey ? data.completion : null;
 
   useEffect(() => {
     // Every change supersedes the request in flight, including one to an empty scope.
@@ -85,7 +92,7 @@ export function ScopeHistory({
         game
       )
       .then((h) => {
-        if (id === request.current) setAnswer({ key: answerKey, history: h });
+        if (id === request.current) setAnswer({ key: answerKey, basketKey, history: h });
       })
       .catch(() => {
         if (id !== request.current) return;
@@ -115,17 +122,17 @@ export function ScopeHistory({
         points: toPoints(data.value),
       });
     }
-    if (data.completion?.meetsCoverageRule) {
-      const slots = slotsOf(data.completion);
+    if (completion?.meetsCoverageRule) {
+      const slots = slotsOf(completion);
       out.push({
         key: 'completion',
         label: slots ? `Today's missing slots (${slots.slice(2)})` : "Today's missing slots",
         color: 'var(--chart-series-2)',
-        points: toPoints(data.completion),
+        points: toPoints(completion),
       });
     }
     return out;
-  }, [data, label]);
+  }, [data, completion, label]);
 
   return (
     <section aria-labelledby="hist-h">
@@ -188,7 +195,7 @@ export function ScopeHistory({
           <ul className="mt-3 space-y-1 text-meta text-ink-muted" data-testid="history-notes">
             {historyNotes({
               value: data.value,
-              completion: data.completion,
+              completion,
               required: summary.required,
               owned: summary.owned,
               missing: summary.missing,

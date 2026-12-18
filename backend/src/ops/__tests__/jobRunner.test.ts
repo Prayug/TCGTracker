@@ -70,7 +70,12 @@ describe('job runner', () => {
   });
 
   it('does not run a job another worker holds, and says so in the ledger', async () => {
-    await acquireLease(db, { jobName: 'ingest', holder: 'worker-b/x', ttlMs: 60_000, now: clock.now() });
+    await acquireLease(db, {
+      jobName: 'ingest',
+      holder: 'worker-b/x',
+      ttlMs: 60_000,
+      now: clock.now(),
+    });
     const run = jest.fn(async () => undefined);
     const outcome = await runJob(deps, job({ run }), { trigger: 'schedule', occurrenceKey: 'k1' });
     expect(run).not.toHaveBeenCalled();
@@ -256,7 +261,12 @@ describe('job runner', () => {
     it('does not call the sender on real time when a test seed is set', async () => {
       const send = jest.fn(async () => undefined);
       await runJob(
-        { db, clock: systemClock, workerId: 'w', env: { NODE_ENV: 'production', TCG_TEST_SEED: '7' } },
+        {
+          db,
+          clock: systemClock,
+          workerId: 'w',
+          env: { NODE_ENV: 'production', TCG_TEST_SEED: '7' },
+        },
         job({ run: async (ctx) => void (await ctx.notify('email', send)) }),
         { trigger: 'manual' }
       );

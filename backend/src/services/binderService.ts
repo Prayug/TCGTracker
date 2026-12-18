@@ -728,6 +728,22 @@ export class BinderService {
   }
 
   /**
+   * A tab that sends an old version hears about the newer album before any
+   * other check, so it can switch to it instead of being refused for a lock or
+   * a pocket it has not seen yet.
+   */
+  private assertFresh(album: Album, expected: number | undefined): void {
+    if (expected !== undefined && album.version !== expected) {
+      throw new AlbumError(
+        409,
+        'stale_version',
+        'This album changed somewhere else since you opened it.',
+        { binder: album }
+      );
+    }
+  }
+
+  /**
    * Claim the next version. With `expected` the write only goes through when
    * nobody else has changed the album since that version (another tab, another
    * device); otherwise the caller gets the album as it now is.
@@ -792,6 +808,7 @@ export class BinderService {
   ): Promise<Album> {
     return this.exclusive(async () => {
       const album = await this.mustAlbum(binderId, userId);
+      this.assertFresh(album, expectedVersion);
       const problem = arrangementProblem(
         album.slots.map((s) => ({ id: s.id, index: s.index, locked: s.locked })),
         placements,
@@ -821,6 +838,7 @@ export class BinderService {
   ): Promise<Album> {
     return this.exclusive(async () => {
       const album = await this.mustAlbum(binderId, userId);
+      this.assertFresh(album, expectedVersion);
       const ids = slotIds.filter((id) => album.slots.some((s) => s.id === id));
       if (ids.length !== slotIds.length) {
         throw new AlbumError(422, 'invalid_pockets', 'Some pockets are not in this album.');
@@ -845,6 +863,7 @@ export class BinderService {
   ): Promise<Album> {
     return this.exclusive(async () => {
       const album = await this.mustAlbum(binderId, userId);
+      this.assertFresh(album, expectedVersion);
       const pockets = slotIds.map((id) => album.slots.find((s) => s.id === id));
       if (pockets.some((p) => !p)) {
         throw new AlbumError(422, 'invalid_pockets', 'Some pockets are not in this album.');
@@ -872,6 +891,7 @@ export class BinderService {
   ): Promise<Album> {
     return this.exclusive(async () => {
       const album = await this.mustAlbum(binderId, userId);
+      this.assertFresh(album, expectedVersion);
       this.checkIndex(album, input.index);
       const existing = album.slots.find((s) => s.index === input.index);
       if (existing?.locked) {
@@ -959,6 +979,7 @@ export class BinderService {
   ): Promise<Album> {
     return this.exclusive(async () => {
       const album = await this.mustAlbum(binderId, userId);
+      this.assertFresh(album, input.expectedVersion);
       this.checkIndex(album, input.index);
       const lot = await getDbRow<{
         lot_id: string;
@@ -1081,8 +1102,12 @@ export class BinderService {
 
   /**
    * A sold or removed copy leaves an intentional vacancy: the pocket keeps the
-   * card it held and stays open until you fill it. Copies are vacated from the
-   * highest copy number down, so selling one of three vacates copy 3.
+   * card it held and stays open until you fill it. A lot's placed copies never
+   * outnumber the copies still held; when they do, the highest copy numbers
+   * are vacated, so selling one of three placed copies vacates copy 3, while
+   * selling a loose copy leaves every pocket alone. A kept copy numbered past
+   * what is held takes a free lower number, so a later fill cannot place more
+   * copies than you hold. A mirror empties only when no copy is held.
    */
   async reconcileVacancies(userId: number, binderId?: number): Promise<number> {
     let rows: {
@@ -1105,7 +1130,7 @@ export class BinderService {
            JOIN binders b ON b.id = s.binder_id
            LEFT JOIN vault_lots l ON l.user_id = b.user_id AND l.lot_id = s.vault_lot_id
           WHERE b.user_id = ? AND s.kind = 'owned' AND s.vault_lot_id IS NOT NULL
-            ${binderId !== undefined ? 'AND b.id = ?' : ''}`,
+            ${binderId !== undefined ? `AND s.vault_lot_id IN (SELECT vault_lot_id FROM binder_slots WHERE binder_id = ? AND kind = 'owned' AND vault_lot_id IS NOT NULL)` : ''}`,
         binderId !== undefined ? [userId, binderId] : [userId]
       );
     } catch (err) {
@@ -1113,11 +1138,39 @@ export class BinderService {
       if (String((err as Error).message).includes('no such table')) return 0;
       throw err;
     }
-    const gone = rows.filter((r) => {
-      const held = r.quantity != null && !r.deleted_at ? r.quantity : 0;
-      return r.is_mirror ? held === 0 : (r.copy_index ?? 0) >= held;
-    });
-    if (gone.length === 0) return 0;
+    const heldOf = (r: (typeof rows)[number]) =>
+      r.quantity != null && !r.deleted_at ? Math.max(0, r.quantity) : 0;
+    const gone = rows.filter((r) => r.is_mirror && heldOf(r) === 0);
+    const renumber: { id: number; binderId: number; copyIndex: number; copyKey: string }[] = [];
+    const physical = new Map<string, typeof rows>();
+    for (const r of rows) {
+      if (r.is_mirror) continue;
+      const list = physical.get(r.vault_lot_id) ?? [];
+      list.push(r);
+      physical.set(r.vault_lot_id, list);
+    }
+    for (const [lotId, list] of physical) {
+      const held = heldOf(list[0]);
+      list.sort((x, y) => (x.copy_index ?? 0) - (y.copy_index ?? 0) || x.id - y.id);
+      const kept = list.slice(0, held);
+      gone.push(...list.slice(held));
+      const taken = new Set(
+        kept.map((r) => r.copy_index).filter((c): c is number => c != null && c < held)
+      );
+      let next = 0;
+      for (const r of kept) {
+        if (r.copy_index != null && r.copy_index < held) continue;
+        while (taken.has(next)) next++;
+        taken.add(next);
+        renumber.push({
+          id: r.id,
+          binderId: r.binder_id,
+          copyIndex: next,
+          copyKey: `${userId}:${lotId}:${next}`,
+        });
+      }
+    }
+    if (gone.length === 0 && renumber.length === 0) return 0;
     const at = this.nowIso();
     const touched = new Set<number>();
     for (const r of gone) {
@@ -1128,6 +1181,15 @@ export class BinderService {
         [at, r.sold ? 'sold' : 'removed', r.id]
       );
       touched.add(r.binder_id);
+    }
+    // Vacate first so a renumbered copy never collides with a key being freed.
+    for (const r of renumber) {
+      await runDb(
+        this.db,
+        `UPDATE binder_slots SET copy_index = ?, copy_key = ? WHERE id = ? AND kind = 'owned'`,
+        [r.copyIndex, r.copyKey, r.id]
+      );
+      touched.add(r.binderId);
     }
     for (const id of touched) {
       await runDb(
@@ -1257,6 +1319,7 @@ export class BinderService {
       if (input.expectedVersion === undefined) {
         throw new AlbumError(422, 'version_required', 'Send the version you are changing.');
       }
+      this.assertFresh(album, input.expectedVersion);
       if (plan.conflicts.length > 0 && !input.resolution) {
         throw new AlbumError(
           422,
@@ -1296,6 +1359,7 @@ export class BinderService {
   ): Promise<Album> {
     return this.exclusive(async () => {
       const album = await this.mustAlbum(binderId, userId);
+      this.assertFresh(album, input.expectedVersion);
       const sets: string[] = [];
       const values: unknown[] = [];
       if (input.name !== undefined) {

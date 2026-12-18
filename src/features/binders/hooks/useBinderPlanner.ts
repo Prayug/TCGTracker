@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import type { Binder } from '../types';
 import { binderService } from '../services/binderService';
-import { usePlannerSession } from '../planner/session';
+import { plannerActions, usePlannerSession } from '../planner/session';
 import type { PlannerOptions, PlannerPlan } from '../planner/types';
 
 /**
@@ -15,16 +15,15 @@ export function useBinderPlanner() {
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [committing, setCommitting] = useState(false);
 
+  // The planner actions are module-level and stable, so these callbacks never change.
   const fetchConstraints = useCallback(
-    (): Promise<PlannerOptions | null> => session.fetchOptions(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    (): Promise<PlannerOptions | null> => plannerActions.fetchOptions(),
     []
   );
 
   /** Plans from the prompt typed in the planner (the argument is the prompt text, if any). */
   const generatePlan = useCallback(
-    (prompt?: string): Promise<PlannerPlan | null> => session.planFromPrompt(prompt),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    (prompt?: string): Promise<PlannerPlan | null> => plannerActions.planFromPrompt(prompt),
     []
   );
 
@@ -44,12 +43,11 @@ export function useBinderPlanner() {
   /** Saves the plan (the server re-checks every subtotal and price) and makes it an album. */
   const createBinderWithPlan = useCallback(
     async (name: string): Promise<{ id: number } | null> => {
-      const saved = await session.save(name);
+      const saved = await plannerActions.save(name);
       if (!saved) return null;
       await listBinders();
       return saved.binder ?? (saved.plan.binderId ? { id: saved.plan.binderId } : null);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [listBinders]
   );
 
@@ -90,8 +88,7 @@ export function useBinderPlanner() {
 
   const clearError = useCallback(() => {
     setLibraryError(null);
-    session.clearError();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    plannerActions.clearError();
   }, []);
 
   return {

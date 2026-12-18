@@ -163,19 +163,22 @@ export async function runJob(
   let leaseLost = false;
   let currentRunId: number | null = null;
   let abort = new AbortController();
-  const stopHeartbeat = clock.every(Math.min(MAX_HEARTBEAT_MS, Math.max(1000, Math.floor(ttlMs / 3))), async () => {
-    try {
-      const kept = await renewLease(db, { jobName: job.name, holder, ttlMs, now: clock.now() });
-      if (!kept) {
-        leaseLost = true;
-        abort.abort();
-        return;
+  const stopHeartbeat = clock.every(
+    Math.min(MAX_HEARTBEAT_MS, Math.max(1000, Math.floor(ttlMs / 3))),
+    async () => {
+      try {
+        const kept = await renewLease(db, { jobName: job.name, holder, ttlMs, now: clock.now() });
+        if (!kept) {
+          leaseLost = true;
+          abort.abort();
+          return;
+        }
+        if (currentRunId != null && (await isCancelRequested(db, currentRunId))) abort.abort();
+      } catch (error) {
+        log('warn', `Job ${job.name} heartbeat failed`, { error: errorText(error) });
       }
-      if (currentRunId != null && (await isCancelRequested(db, currentRunId))) abort.abort();
-    } catch (error) {
-      log('warn', `Job ${job.name} heartbeat failed`, { error: errorText(error) });
     }
-  });
+  );
 
   try {
     for (let attempt = 1; ; attempt += 1) {

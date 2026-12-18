@@ -56,6 +56,14 @@ const ROUTES: RouteCase[] = [
     },
   },
   {
+    path: '/show/offer/not-a-token',
+    knownGuestFailure: {
+      path: '/api/show/offer/not-a-token',
+      status: [404],
+      reason: 'an unknown seller offer link answers 404 and the page says it is not available',
+    },
+  },
+  {
     path: '/capture/not-a-session',
     knownGuestFailure: {
       path: '/api/capture-sessions/not-a-session',

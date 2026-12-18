@@ -81,6 +81,11 @@ export interface PollerState {
    * (or the last request succeeded). Tells a server fault from a lost connection.
    */
   lastErrorStatus: number | null;
+  /**
+   * TCGTracker answered 429 with a Retry-After: nothing is asked before this
+   * time, a pressed Refresh included. Null when no such wait is running.
+   */
+  holdUntil: number | null;
   /** Polling is on hold because the tab is hidden. */
   pausedHidden: boolean;
 }
@@ -119,6 +124,7 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
     nextAttemptAt: null,
     failures: 0,
     lastErrorStatus: null,
+    holdUntil: null,
     pausedHidden: false,
   };
   let timer: unknown = null;
@@ -137,6 +143,9 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
     state = { ...state, ...patch };
     deps.onChange(state);
   };
+
+  /** TCGTracker's own Retry-After is still running. */
+  const held = () => state.holdUntil != null && state.holdUntil > deps.now();
 
   const clear = () => {
     if (timer != null) deps.clearTimer(timer);
@@ -194,6 +203,7 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
         loading: false,
         failures: 0,
         lastErrorStatus: null,
+        holdUntil: null,
       });
       schedule(nextPollDelay(result.meta, deps.now()));
     } catch (error) {
@@ -205,13 +215,16 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
         return;
       }
       const failures = state.failures + 1;
+      const delay = retryDelay(failures, described.retryAfterMs);
+      const asked = described.status === 429 && (described.retryAfterMs ?? 0) > 0;
       set({
         connection: deps.isOnline() ? 'reconnecting' : 'offline',
         loading: false,
         failures,
         lastErrorStatus: described.status,
+        holdUntil: asked ? deps.now() + delay : null,
       });
-      schedule(retryDelay(failures, described.retryAfterMs));
+      schedule(delay);
     }
   };
 
@@ -233,7 +246,7 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
       controller = null;
     },
     refresh(kind) {
-      if (!running) return;
+      if (!running || held()) return;
       if (!deps.isOnline()) {
         owed = true;
         set({ connection: 'offline' });
@@ -242,7 +255,8 @@ export function createDealPoller(deps: PollerDeps): DealPoller {
       void request(kind, true);
     },
     reload() {
-      if (!running || !deps.isOnline()) return;
+      // During a hold the scheduled request reads the new setting when it runs.
+      if (!running || !deps.isOnline() || held()) return;
       void request(false, true);
     },
     visibilityChanged() {

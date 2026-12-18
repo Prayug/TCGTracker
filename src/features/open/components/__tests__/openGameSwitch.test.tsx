@@ -8,6 +8,10 @@ import { ALL_SET_CONFIGS } from '../../data/setConfigs';
 import type { OpeningKind, OpeningResult, SetOpening } from '../../services/onePiecePackService';
 import type { OpenedPack } from '../../types';
 
+// These render whole pages with fake timers; the time limit only guards against a
+// hang, and a machine shared by many test runs can take more than 5 s to render.
+vi.setConfig({ testTimeout: 20_000 });
+
 // Reviewer's attack: the game changes while a One Piece rip is still out. The
 // simulator must drop the rip, never show its result under the Pokémon header,
 // and not pop it open when One Piece comes back.

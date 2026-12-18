@@ -73,7 +73,13 @@ export function createPlannerRouter(
     '/plan/constraints',
     handle(async (_req, res) => {
       // Sets and crews come from the catalog, so the settings offer only what it carries.
-      const vocabulary = await loadVocabulary(getDb(), clock);
+      // The fixed lists still answer when the catalog cannot be read.
+      const vocabulary = await loadVocabulary(getDb(), clock).catch((err: unknown) => {
+        logger.warn('Planner options: catalog vocabulary unavailable', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return { sets: [], crews: [] as string[] };
+      });
       res.json({
         pockets: POCKET_COUNTS,
         palette: PALETTE_COLOURS,

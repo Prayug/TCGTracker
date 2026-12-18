@@ -52,6 +52,13 @@ export const MONEY_FLOW_TAPE_LIMIT = 100;
  */
 export const MONEY_FLOW_MEMBER_LIMIT = 4000;
 
+/**
+ * Past the cap, this many of the largest percent rises and of the largest
+ * percent falls are listed as well, so a ranking by percent is not built from
+ * the largest dollar moves alone (cheap cards that doubled sit far down those).
+ */
+export const MONEY_FLOW_PERCENT_LEADERS = 250;
+
 /** One tracked print and its move, in integer cents. */
 export interface MoneyFlowMember {
   key: string;
@@ -103,7 +110,7 @@ function toMember(m: TaggedMover): MoneyFlowMember {
     setId: m.exemplar.setId,
     setName: m.exemplar.setName,
     finish: m.finish,
-    variant: m.finish === 'raw' ? (m.variant?.trim() || null) : null,
+    variant: m.finish === 'raw' ? m.variant?.trim() || null : null,
     era: m.era,
     specials: m.specials,
     previousCents,
@@ -113,15 +120,32 @@ function toMember(m: TaggedMover): MoneyFlowMember {
   };
 }
 
-/** Largest dollar moves first; ties in a fixed order so the same rows list the same way. */
+const byDollars = (a: MoneyFlowMember, b: MoneyFlowMember) =>
+  Math.abs(b.moveCents) - Math.abs(a.moveCents) || a.key.localeCompare(b.key);
+const byPercent = (a: MoneyFlowMember, b: MoneyFlowMember) =>
+  Math.abs(b.changePercent) - Math.abs(a.changePercent) || a.key.localeCompare(b.key);
+
+/**
+ * Largest dollar moves first; ties in a fixed order so the same rows list the
+ * same way. Past `limit`, each side's `percentLeaders` largest percent moves
+ * are kept too.
+ */
 export function listMoneyFlowMembers(
   tagged: TaggedMover[],
-  limit = MONEY_FLOW_MEMBER_LIMIT
+  limit = MONEY_FLOW_MEMBER_LIMIT,
+  percentLeaders = MONEY_FLOW_PERCENT_LEADERS
 ): MoneyFlowMember[] {
-  return tagged
-    .map(toMember)
-    .sort((a, b) => Math.abs(b.moveCents) - Math.abs(a.moveCents) || a.key.localeCompare(b.key))
-    .slice(0, limit);
+  const all = tagged.map(toMember).sort(byDollars);
+  if (all.length <= limit) return all;
+  const kept = new Set(all.slice(0, limit));
+  for (const rising of [true, false]) {
+    all
+      .filter((m) => (rising ? m.moveCents > 0 : m.moveCents < 0))
+      .sort(byPercent)
+      .slice(0, percentLeaders)
+      .forEach((m) => kept.add(m));
+  }
+  return [...kept].sort(byDollars);
 }
 
 function moverIdentity(m: TaggedMover): string {

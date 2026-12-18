@@ -20,6 +20,7 @@ const SIGNALS = [
     sentiment: 55,
     relevance: 80,
     createdAt: '2026-03-08 09:00:00',
+    publishedAt: '2026-03-08T07:30:00Z',
     sourceUrl: 'https://news.example/regional-top-eight',
   },
   {
@@ -126,7 +127,7 @@ describe('golden evaluations against a fake provider', () => {
     ]);
     expect(result.evidence.find((item) => item.id === 'sig.1')).toMatchObject({
       url: 'https://news.example/regional-top-eight',
-      occurredAt: '2026-03-08 09:00:00',
+      occurredAt: '2026-03-08T07:30:00Z',
     });
     expect(result.provider).toEqual({ name: 'fake', model: 'fake-model-1' });
   });

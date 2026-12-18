@@ -69,6 +69,9 @@ vi.mock('../../../services/watchlistSyncService', () => ({
   syncListTypeWipe: vi.fn(async () => undefined),
 }));
 
+vi.mock('../../../services/priceHistoryApi', () => ({
+  PriceHistoryApi: { getPokemonCardPriceHistory: vi.fn(async () => []) },
+}));
 const createCardAlert = vi.fn();
 vi.mock('../../alerts', () => ({
   createCardAlert: (...args: unknown[]) => createCardAlert(...args),
@@ -235,24 +238,24 @@ describe('WishlistView with a long list', () => {
     localStorage.setItem(
       'tcg_card_wishlist_pokemon',
       JSON.stringify(
-        Array.from({ length: 130 }, (_, i) =>
+        Array.from({ length: 8 }, (_, i) =>
           want(`w-${i}`, { card: { ...card, id: `sv1-${i + 1}`, name: `Card ${i + 1}` } })
         )
       )
     );
   });
 
-  it('renders the first 120 rows and grows on request instead of mounting thousands at once', async () => {
+  it('renders one page of rows and grows on request instead of mounting thousands at once', async () => {
+    // The route renders 120 rows a page; a page of 5 keeps this test quick.
     render(
       <MemoryRouter>
-        <WishlistView />
+        <WishlistView pageSize={5} />
       </MemoryRouter>
     );
-    await waitFor(() => expect(document.querySelectorAll('[data-want-id]')).toHaveLength(120));
-    expect(screen.getByText('Showing 120 of 130')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Show 10 more' }));
-    expect(document.querySelectorAll('[data-want-id]')).toHaveLength(130);
+    await waitFor(() => expect(document.querySelectorAll('[data-want-id]')).toHaveLength(5));
+    expect(screen.getByText('Showing 5 of 8')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 3 more' }));
+    expect(document.querySelectorAll('[data-want-id]')).toHaveLength(8);
     expect(screen.queryByText(/Showing \d+ of/)).toBeNull();
-    // Mounting 130 full rows in jsdom is slow on a shared machine; the default 5 s is too tight.
-  }, 30_000);
+  });
 });

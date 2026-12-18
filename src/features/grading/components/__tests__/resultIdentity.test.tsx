@@ -9,7 +9,12 @@ function result(partial: Partial<GradingResult> = {}): GradingResult {
     cardId: 'swsh7-215',
     cardName: 'Umbreon VMAX',
     game: 'pokemon',
-    centering: { score: 9.5, details: '', defects: [], deviations: { leftRight: 52, topBottom: 51 } },
+    centering: {
+      score: 9.5,
+      details: '',
+      defects: [],
+      deviations: { leftRight: 52, topBottom: 51 },
+    },
     corners: { score: 8.5, details: 'Light whitening on one corner.', defects: [] },
     edges: { score: 9, details: '', defects: [] },
     surface: { score: 9, details: '', defects: [] },
@@ -42,6 +47,19 @@ describe('the grade result before and after the print is confirmed', () => {
     );
     expect(container.querySelector('[data-outcome-chart]')).not.toBeNull();
     expect(screen.queryByText('Confirm which print this is to see prices')).toBeNull();
+  });
+
+  it('asks which printing in place of prices while a shared id is unresolved', () => {
+    const { container } = render(
+      <GradingResultView
+        result={result({ cardConfirmed: true })}
+        market={market}
+        printChoice={<p>2 printings carry OP05-119_p1. Which one is yours?</p>}
+      />
+    );
+    expect(screen.getByText('2 printings carry OP05-119_p1. Which one is yours?')).toBeTruthy();
+    expect(container.querySelector('[data-outcome-chart]')).toBeNull();
+    expect(screen.queryByText(/comps missing/)).toBeNull();
   });
 
   it('never says a step has no issues when its notes name one', () => {

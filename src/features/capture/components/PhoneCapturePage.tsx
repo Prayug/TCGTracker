@@ -366,7 +366,7 @@ export function PhoneCapturePage() {
                       type="button"
                       onClick={() => choose(side, 'library')}
                       disabled={working != null}
-                      className="btn-ghost"
+                      className="btn-ghost h-11 sm:h-9"
                     >
                       <Images className="h-4 w-4" aria-hidden />
                       From library
@@ -398,7 +398,7 @@ export function PhoneCapturePage() {
                   type="button"
                   onClick={() => void swap()}
                   disabled={working != null}
-                  className="btn-secondary"
+                  className="btn-secondary h-11 sm:h-9"
                 >
                   <ArrowLeftRight className="h-4 w-4" aria-hidden />
                   Swap front and back
@@ -408,7 +408,7 @@ export function PhoneCapturePage() {
                 type="button"
                 onClick={() => void send()}
                 disabled={working != null || !canSend(session)}
-                className="btn-primary"
+                className="btn-primary h-11 sm:h-9"
               >
                 {working ??
                   (nextSide(session) == null

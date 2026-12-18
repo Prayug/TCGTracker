@@ -53,7 +53,9 @@ async function writeFinishes(date: string, first: number, unlimited: number): Pr
 }
 
 /** Ask as the client does until a complete overview comes back. */
-async function overview(days = 7): Promise<MoneyFlowOverview & { market: MoneyFlowEnvelope['market'] }> {
+async function overview(
+  days = 7
+): Promise<MoneyFlowOverview & { market: MoneyFlowEnvelope['market'] }> {
   for (let i = 0; i < 20; i += 1) {
     const response = await getMoneyFlow(days, { game: 'pokemon' }, deps);
     if (response.date !== null) {

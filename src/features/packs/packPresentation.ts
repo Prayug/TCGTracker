@@ -47,8 +47,12 @@ export function formatBracketRange(minCents: number, maxCents: number): string {
 
 /** A chance as the odds tables print it: no trailing zero, small chances kept visible. */
 export function formatChance(percent: number): string {
-  if (!Number.isFinite(percent)) return '—';
+  if (!Number.isFinite(percent) || percent < 0) return '—';
   if (percent === 0) return '0%';
+  if (percent >= 100) return '100%';
+  // Rounding never turns a possible pull into an impossible or a certain one.
+  if (percent < 0.01) return '<0.01%';
+  if (percent > 99.9) return '>99.9%';
   if (percent < 0.1) return `${Number(percent.toFixed(2))}%`;
   return `${Number(percent.toFixed(1))}%`;
 }

@@ -86,4 +86,19 @@ describe('returned from grading', () => {
       grade: 8,
     });
   });
+
+  it('records a PSA half-point grade and compares it with the frozen estimate', () => {
+    // PSA issues half points from 1.5 to 8.5; an 8.5 return must be recordable.
+    const item = queued();
+    const [after] = recordReturnedGrade(item.id, 8.5, '81234567', LATER);
+    expect(after.returned?.grade).toBe(8.5);
+    expect(compareReturned(after)).toEqual({ status: 'inside', grade: 8.5 });
+    expect(after.predicted).toEqual({ low: 8, high: 9 });
+  });
+
+  it('refuses grades PSA does not issue', () => {
+    const item = queued();
+    expect(() => recordReturnedGrade(item.id, 9.5, null, LATER)).toThrow(RangeError);
+    expect(() => recordReturnedGrade(item.id, 0, null, LATER)).toThrow(RangeError);
+  });
 });

@@ -5,7 +5,11 @@ import { logger } from '../utils/logger';
  * Safe retention policies.
  *
  * Price history is NEVER truncated below MIN_PRICE_HISTORY_DAYS — long-horizon
- * models and backtests depend on it. Prediction runs are pruned to the last N.
+ * models and backtests depend on it, and that floor is a floor, not permission
+ * to delete older research data. Prediction runs are the original forecast
+ * decisions that replays and forward tests are scored against, so the
+ * scheduled policy keeps all of them; pruning them, like pruning price
+ * history, only happens when a caller explicitly opts in.
  */
 
 export const MIN_PRICE_HISTORY_DAYS = 400;
@@ -30,6 +34,7 @@ export interface RetentionResult {
   deletedDataQualityRows: number;
   priceHistoryPruned: number;
   skippedPricePruneReason?: string;
+  skippedPredictionPruneReason?: string;
 }
 
 /**
@@ -116,12 +121,20 @@ export async function pruneDataQualityChecks(
 
 export async function runRetentionPolicies(options?: {
   keepPredictionRuns?: number;
+  /** Delete prediction runs older than the newest `keepPredictionRuns`. Off by default. */
+  prunePredictionRuns?: boolean;
   keepPriceHistoryDays?: number;
   prunePriceHistory?: boolean;
 }): Promise<RetentionResult> {
-  const deletedPredictionRuns = await pruneOldPredictionRuns(
-    options?.keepPredictionRuns ?? DEFAULT_PREDICTION_RUNS_TO_KEEP
-  );
+  let deletedPredictionRuns = 0;
+  let skippedPredictionPruneReason: string | undefined =
+    'forecast decisions are kept (prunePredictionRuns not set)';
+  if (options?.prunePredictionRuns) {
+    deletedPredictionRuns = await pruneOldPredictionRuns(
+      options.keepPredictionRuns ?? DEFAULT_PREDICTION_RUNS_TO_KEEP
+    );
+    skippedPredictionPruneReason = undefined;
+  }
   const deletedDataQualityRows = await pruneDataQualityChecks();
 
   let priceHistoryPruned = 0;
@@ -139,5 +152,6 @@ export async function runRetentionPolicies(options?: {
     deletedDataQualityRows,
     priceHistoryPruned,
     skippedPricePruneReason,
+    skippedPredictionPruneReason,
   };
 }

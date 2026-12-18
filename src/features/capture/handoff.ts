@@ -19,7 +19,14 @@ export interface CaptureDraft {
   candidate: IdentifyCandidate | null;
   /** True only after the collector confirmed the print. Prices need this. */
   confirmed: boolean;
+  /** The finish (price key) picked for that print; null reads the card's default finish. */
+  finish: string | null;
   destination: CaptureDestination | null;
+  /**
+   * The print these photos were saved to the vault as. One photographed copy is
+   * one lot, so a later screen with the same photos does not offer to save it again.
+   */
+  savedToVault: string | null;
   updatedAt: number;
 }
 
@@ -36,7 +43,9 @@ export function emptyDraft(game: VisionGame, now: number): CaptureDraft {
     back: null,
     candidate: null,
     confirmed: false,
+    finish: null,
     destination: null,
+    savedToVault: null,
     updatedAt: now,
   };
 }
@@ -62,10 +71,12 @@ export function loadDraft(storage: Store | null, now: number): CaptureDraft | nu
       candidate,
       // A confirmation without a print to confirm means nothing.
       confirmed: candidate != null && parsed.confirmed === true,
+      finish: candidate != null && typeof parsed.finish === 'string' ? parsed.finish : null,
       destination:
         parsed.destination === 'scanner' || parsed.destination === 'grading'
           ? parsed.destination
           : null,
+      savedToVault: typeof parsed.savedToVault === 'string' ? parsed.savedToVault : null,
       updatedAt: parsed.updatedAt,
     };
   } catch {
@@ -110,7 +121,19 @@ export function withPhoto(
 ): CaptureDraft {
   const next = { ...draft, [side]: photo, updatedAt: now };
   // A new front is a different card until the collector says otherwise.
-  return side === 'front' ? { ...next, candidate: null, confirmed: false } : next;
+  return side === 'front'
+    ? { ...next, candidate: null, confirmed: false, finish: null, savedToVault: null }
+    : next;
+}
+
+/** The finish the collector picked for the confirmed print. */
+export function withFinish(draft: CaptureDraft, finish: string | null, now: number): CaptureDraft {
+  return { ...draft, finish: draft.candidate ? finish : null, updatedAt: now };
+}
+
+/** These photos became a vault lot for `cardId`. */
+export function withSavedToVault(draft: CaptureDraft, cardId: string, now: number): CaptureDraft {
+  return { ...draft, savedToVault: cardId, updatedAt: now };
 }
 
 export function withSwappedSides(draft: CaptureDraft, now: number): CaptureDraft {
@@ -120,6 +143,7 @@ export function withSwappedSides(draft: CaptureDraft, now: number): CaptureDraft
     back: draft.front,
     candidate: null,
     confirmed: false,
+    finish: null,
     updatedAt: now,
   };
 }
@@ -130,7 +154,9 @@ export function withCandidate(
   confirmed: boolean,
   now: number
 ): CaptureDraft {
-  return { ...draft, candidate, confirmed: candidate != null && confirmed, updatedAt: now };
+  // A finish belongs to one print: another print starts from its own default.
+  const finish = candidate && candidate.cardId === draft.candidate?.cardId ? draft.finish : null;
+  return { ...draft, candidate, confirmed: candidate != null && confirmed, finish, updatedAt: now };
 }
 
 /**

@@ -6,7 +6,9 @@ import {
   draftStore,
   emptyDraft,
   withCandidate,
+  withFinish,
   withPhoto,
+  withSavedToVault,
   withSwappedSides,
 } from './handoff';
 
@@ -22,6 +24,10 @@ export function useCaptureDraft(game: VisionGame): {
   swapSides: () => void;
   setCandidate: (candidate: IdentifyCandidate | null, confirmed: boolean) => void;
   setDestination: (destination: CaptureDestination | null) => void;
+  /** The finish (price key) picked for the confirmed print. */
+  setFinish: (finish: string | null) => void;
+  /** These photos were saved to the vault as `cardId`: one copy, one lot. */
+  markSavedToVault: (cardId: string) => void;
   reset: () => void;
 } {
   const read = useCallback(() => {
@@ -50,6 +56,8 @@ export function useCaptureDraft(game: VisionGame): {
     setCandidate: (candidate, confirmed) =>
       commit(withCandidate(read(), candidate, confirmed, Date.now())),
     setDestination: (destination) => commit({ ...read(), destination, updatedAt: Date.now() }),
+    setFinish: (finish) => commit(withFinish(read(), finish, Date.now())),
+    markSavedToVault: (cardId) => commit(withSavedToVault(read(), cardId, Date.now())),
     reset: () => {
       draftStore.clear();
       setPersisted(true);

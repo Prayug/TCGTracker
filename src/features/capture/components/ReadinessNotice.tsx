@@ -76,7 +76,7 @@ export function ReadinessNotice({
 
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         {view.fallbacks.includes('manual-lookup') && (
-          <Link to="/browse" className="btn-secondary h-8 text-[12.5px]">
+          <Link to="/browse" className="btn-secondary h-11 sm:h-8 text-[12.5px]">
             Look up a card by name
           </Link>
         )}
@@ -84,7 +84,7 @@ export function ReadinessNotice({
           type="button"
           onClick={onRefresh}
           disabled={checking}
-          className="btn-ghost h-8 text-[12.5px]"
+          className="btn-ghost h-11 sm:h-8 text-[12.5px]"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${checking ? 'animate-spin motion-reduce:animate-none' : ''}`}

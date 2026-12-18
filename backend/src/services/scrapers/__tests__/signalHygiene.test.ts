@@ -12,13 +12,7 @@ jest.mock('../../../db/database', () => ({ getDb: () => db }));
 import { aiMigrations } from '../../../db/migrationModules/ai';
 import { CatalogCard, EntityCatalog, linkSignal } from '../entityLinker';
 import { storeSignalStories } from '../scraperRunner';
-import {
-  canonicalizeUrl,
-  clusterSignals,
-  LinkedSignal,
-  sameStory,
-  summarizeDisagreement,
-} from '../signalHygiene';
+import { canonicalizeUrl, clusterSignals, LinkedSignal, sameStory } from '../signalHygiene';
 import type { ScrapedSignal } from '../types';
 
 const NOW = Date.parse('2026-03-03T12:00:00Z');
@@ -50,7 +44,10 @@ describe('canonical links', () => {
   });
 
   it('folds the shapes of YouTube and Reddit links', () => {
-    const yt = ['https://youtu.be/abc123?t=30', 'https://m.youtube.com/watch?v=abc123&feature=share'];
+    const yt = [
+      'https://youtu.be/abc123?t=30',
+      'https://m.youtube.com/watch?v=abc123&feature=share',
+    ];
     expect(new Set(yt.map((url) => canonicalizeUrl(url)?.key)).size).toBe(1);
     const reddit = [
       'https://old.reddit.com/r/PokemonTCG/comments/1abcde/some_title/?share_id=9',
@@ -127,12 +124,6 @@ describe('stories, copies and voices', () => {
     expect(story.positiveSources).toBe(1);
     expect(story.negativeSources).toBe(1);
     expect(story.sentiment).toBe(5);
-    expect(summarizeDisagreement([60, -50, 5])).toEqual({
-      positive: 1,
-      negative: 1,
-      neutral: 1,
-      contested: true,
-    });
   });
 
   it('copied social chatter from many accounts is one voice and is flagged as repetition', () => {
@@ -222,7 +213,9 @@ describe('tying items to entities', () => {
 
   it('names a card only when the text pins one print down', async () => {
     expect(await keyOf('Umbreon VMAX 215/203 sells for a record')).toBe('card:swsh7-215');
-    expect(await keyOf('Umbreon VMAX from Evolving Skies keeps climbing')).toBe('character:umbreon');
+    expect(await keyOf('Umbreon VMAX from Evolving Skies keeps climbing')).toBe(
+      'character:umbreon'
+    );
     expect(await keyOf('Mew ex is everywhere this week')).toBe('character:mew');
   });
 
@@ -314,6 +307,13 @@ describe('storing stories', () => {
       positive_sources: 1,
       negative_sources: 1,
     });
+  });
+
+  it('the AI migrations can run again on a database that already has them', async () => {
+    await storeSignalStories(db, wire(), NOW);
+    for (const migration of aiMigrations) await migration.up(db);
+    const rows = await all<{ n: number }>('SELECT COUNT(*) AS n FROM external_market_signals');
+    expect(rows).toEqual([{ n: 1 }]);
   });
 
   it('a story that cannot be written is counted as failed, not as stored', async () => {

@@ -157,8 +157,7 @@ const summarizeSets = (rows: CatalogRow[]): SetSummary[] => {
   }
   // Newest first; sets with no known date last, then by id so the order is stable.
   return [...bySet.values()].sort(
-    (a, b) =>
-      (b.releaseDate ?? '').localeCompare(a.releaseDate ?? '') || a.id.localeCompare(b.id)
+    (a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? '') || a.id.localeCompare(b.id)
   );
 };
 
@@ -375,8 +374,12 @@ async function buildMarketCohorts(db: Database, tables: Set<string>): Promise<Bu
 
   if (tables.has('onepiece_price_history')) {
     const asOf =
-      (await getDbRow<{ d: string | null }>(db, `SELECT MAX(date) AS d FROM onepiece_price_history`))
-        ?.d ?? null;
+      (
+        await getDbRow<{ d: string | null }>(
+          db,
+          `SELECT MAX(date) AS d FROM onepiece_price_history`
+        )
+      )?.d ?? null;
     const prior = asOf
       ? ((
           await getDbRow<{ d: string | null }>(

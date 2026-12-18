@@ -112,6 +112,28 @@ const SAVED_PREFIX = 'tcg_money_flow_v1:';
  */
 export const SAVED_MEMBER_LIMIT = 500;
 
+/** The saved copy also keeps this many of the largest percent rises and falls, as the server does past its cap. */
+export const SAVED_PERCENT_LEADERS = 50;
+
+const byDollars = (a: MoneyFlowMember, b: MoneyFlowMember) =>
+  Math.abs(b.moveCents) - Math.abs(a.moveCents) || a.key.localeCompare(b.key);
+const byPercent = (a: MoneyFlowMember, b: MoneyFlowMember) =>
+  Math.abs(b.changePercent) - Math.abs(a.changePercent) || a.key.localeCompare(b.key);
+
+function savedMembers(members: MoneyFlowMember[]): MoneyFlowMember[] {
+  const all = [...members].sort(byDollars);
+  if (all.length <= SAVED_MEMBER_LIMIT) return all;
+  const kept = new Set(all.slice(0, SAVED_MEMBER_LIMIT));
+  for (const rising of [true, false]) {
+    all
+      .filter((m) => (rising ? m.moveCents > 0 : m.moveCents < 0))
+      .sort(byPercent)
+      .slice(0, SAVED_PERCENT_LEADERS)
+      .forEach((m) => kept.add(m));
+  }
+  return [...kept].sort(byDollars);
+}
+
 /** Inline images are dropped from the saved copy; the rows fall back to drawn plates. */
 function withoutInlineImages(data: MoneyFlowPayload): MoneyFlowPayload {
   const keep = (src: string | null) => (src && src.startsWith('data:') ? null : src);
@@ -134,12 +156,8 @@ function withoutInlineImages(data: MoneyFlowPayload): MoneyFlowPayload {
   });
   const members = Array.isArray(data.members)
     ? {
-        // The cap keeps the biggest contributors, in the server's fixed order.
-        members: [...data.members]
-          .sort(
-            (a, b) => Math.abs(b.moveCents) - Math.abs(a.moveCents) || a.key.localeCompare(b.key)
-          )
-          .slice(0, SAVED_MEMBER_LIMIT),
+        // The biggest contributors and each side's percent leaders, in the server's fixed order.
+        members: savedMembers(data.members),
         membersTotal: data.membersTotal ?? data.members.length,
       }
     : {};
