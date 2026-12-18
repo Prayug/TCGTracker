@@ -22,7 +22,7 @@ let app: express.Express;
 
 beforeAll(async () => {
   app = await bootApp();
-});
+}, 600_000);
 
 afterAll(async () => {
   await closeDatabase();

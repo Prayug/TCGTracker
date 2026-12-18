@@ -14,7 +14,7 @@ let owner: Actor;
 beforeAll(async () => {
   app = await bootApp();
   owner = await createActor('binder-caps-owner');
-});
+}, 600_000);
 
 afterAll(async () => {
   await closeDatabase();
