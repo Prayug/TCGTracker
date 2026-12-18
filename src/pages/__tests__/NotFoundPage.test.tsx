@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { NotFoundPage } from '../NotFoundPage';
@@ -92,8 +92,9 @@ describe('NotFoundPage', () => {
     // "oops" explains nothing: the search is left empty when a nearby page exists.
     expect(screen.getByRole('searchbox', { name: 'Search the catalog' })).toHaveValue('');
     await user.click(screen.getByRole('link', { name: 'Go to Sets, /sets/swsh7' }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/sets/swsh7');
-    expect(screen.getByText('Set page')).toBeVisible();
+    // The router commits a navigation after the click resolves: wait for the new page.
+    expect(await screen.findByText('Set page')).toBeVisible();
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/sets\/swsh7$/);
   });
 
   it('searches the catalog with words taken from the link', async () => {
@@ -103,7 +104,9 @@ describe('NotFoundPage', () => {
     expect(box).toHaveValue('charizard ex');
     await user.clear(box);
     await user.type(box, 'umbreon vmax{Enter}');
-    expect(screen.getByTestId('where')).toHaveTextContent('/browse?q=umbreon%20vmax');
+    await waitFor(() =>
+      expect(screen.getByTestId('where')).toHaveTextContent('/browse?q=umbreon%20vmax')
+    );
   });
 
   it('lists every area, opening each where the collector last was', () => {

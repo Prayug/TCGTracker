@@ -193,7 +193,8 @@ describe('verification link', () => {
     render(<Tree path="/verify-email?token=leave0123456789abcdef" />);
     await screen.findByText('Redirecting to your vault…');
     await user.click(screen.getByRole('link', { name: 'Journal' }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/journal');
+    // The router commits a navigation after the click resolves: wait for it.
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/journal'));
     await new Promise((resolve) => setTimeout(resolve, 1800));
     expect(screen.getByTestId('where')).toHaveTextContent('/journal');
   });
