@@ -176,7 +176,10 @@ def evaluate(
             backs.setdefault(row["group"], row)
 
     truth: list[float] = []
-    preds: dict[str, dict[str, list[float]]] = {axis: {p: [] for p in PROVIDERS} for axis in AXES}
+    # Each provider keeps its own (prediction, truth) pairs: a missing ONNX file
+    # must not stop the classical baseline from being measured on its own.
+    preds: dict[str, dict[str, list[tuple[float, float]]]] = {axis: {p: [] for p in PROVIDERS} for axis in AXES}
+    worst: list[float] = []
     skipped: Counter[str] = Counter()
     cards: list[tuple[Any, Any, float]] = []
     for row in chosen.values():
@@ -189,21 +192,28 @@ def evaluate(
             skipped["card outline not found"] += 1
             continue
         card = normalize_canonical(rectify(bgr, loc.corners))
-        row_preds: dict[str, dict[str, float]] = {}
+        grade = float(row["label"]["grade"])
+        truth.append(grade)
+        onnx_missing = False
+        classical_scores: list[float] = []
         for axis in AXES:
             classical = float(predict_classical(axis, card)["score"])
-            onnx = predict_onnx(axis, card)
+            classical_scores.append(classical)
+            preds[axis]["classical"].append((classical, grade))
+            try:
+                onnx = predict_onnx(axis, card)
+            except Exception:  # a broken model file is reported, not fatal
+                onnx = None
+            if onnx is None:
+                onnx_missing = True
+                continue
             fused, _ = fuse(classical, onnx, "active")
-            if onnx is None or fused is None:
-                break
-            row_preds[axis] = {"classical": classical, "onnx": float(onnx["score"]), "fusion": float(fused)}
-        if len(row_preds) != len(AXES):
-            skipped["an ONNX model could not run"] += 1
-            continue
-        truth.append(float(row["label"]["grade"]))
-        for axis in AXES:
-            for provider in PROVIDERS:
-                preds[axis][provider].append(row_preds[axis][provider])
+            preds[axis]["onnx"].append((float(onnx["score"]), grade))
+            if fused is not None:
+                preds[axis]["fusion"].append((float(fused), grade))
+        if onnx_missing:
+            skipped["ONNX specialist could not run (classical still scored)"] += 1
+        worst.append(min(classical_scores))
         back_row = backs.get(row["group"])
         back_bgr = cv2.imread(str(images_root / back_row["file"])) if back_row is not None else None
         cards.append((bgr, back_bgr, float(row["label"]["grade"])))
@@ -216,6 +226,11 @@ def evaluate(
         )
         report["skipped"] = dict(skipped)
         return report
+
+    def provider_cell(pairs: list[tuple[float, float]]) -> dict[str, Any] | str:
+        if len(pairs) < mf.MIN_EVAL_SPECIMENS:
+            return NOT_MEASURED
+        return _metrics([p for p, _ in pairs], [t for _, t in pairs], seed)
 
     train_grades = [
         float(r["label"]["grade"]) for r in mf.training_rows(manifest, "train") if (r.get("label") or {}).get("grade") is not None
@@ -230,11 +245,8 @@ def evaluate(
         "skipped": dict(skipped),
         "gradeCounts": dict(sorted(Counter(str(t) for t in truth).items())),
         "constantBaseline": {"guess": constant, **_metrics([constant] * len(truth), truth, seed)},
-        "axes": {
-            axis: {provider: _metrics(preds[axis][provider], truth, seed) for provider in PROVIDERS} for axis in AXES
-        },
+        "axes": {axis: {provider: provider_cell(preds[axis][provider]) for provider in PROVIDERS} for axis in AXES},
     }
-    worst = [min(preds[axis]["classical"][i] for axis in AXES) for i in range(len(truth))]
     report["overall"] = {"classical": _metrics(worst, truth, seed)}
     report["pipeline"] = _pipeline_report(cards, clock)
     return report

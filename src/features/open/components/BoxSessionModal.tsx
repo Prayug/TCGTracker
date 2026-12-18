@@ -123,7 +123,7 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
       <button
         type="button"
         onClick={onClose}
-        className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border-default bg-surface-hover px-4 py-2.5 text-sm font-semibold text-ink-primary transition-colors hover:border-border-strong hover:bg-surface-overlay"
+        className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-md border border-border-default bg-surface-hover px-4 text-sm font-semibold sm:h-10 text-ink-primary transition-colors hover:border-border-strong hover:bg-surface-overlay"
       >
         Close session
       </button>
@@ -145,14 +145,16 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
           <p className="section-label">
             Booster box · {session.code} · {session.packs.length} packs
           </p>
-          <h3 className="truncate text-xl font-bold text-ink-primary">{session.setName}</h3>
+          <h3 className="truncate font-display text-[24px] font-medium leading-tight text-ink-primary">
+            {session.setName}
+          </h3>
         </div>
 
         {/* Progress */}
         <div className="mt-3 flex items-center gap-3">
           <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-hover">
             <motion.div
-              className="h-full rounded-full bg-gradient-to-r from-accent to-foil"
+              className="h-full rounded-full bg-accent"
               animate={{ width: `${(revealedCount / session.packs.length) * 100}%` }}
               transition={{ duration: 0.3 }}
             />
@@ -171,7 +173,7 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
             <span
               key={`${h.id}-${i}`}
               className={cn(
-                'rounded-full border px-2 py-0.5 text-[10px] font-bold',
+                'rounded-sm border px-1.5 py-0.5 text-[11px] font-medium',
                 opRarityStyle(h.rarity).badge
               )}
               title={`${h.name} · ${OP_RARITY_LABELS[h.rarity]}`}
@@ -192,7 +194,7 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
               <h4 className="text-sm font-bold text-ink-primary">Box summary — hits</h4>
             </div>
             {hitsSoFar.length === 0 ? (
-              <p className="rounded-xl border border-border-subtle bg-surface-inset p-4 text-sm text-ink-muted">
+              <p className="rounded-md border border-border-subtle bg-surface-inset p-4 text-sm text-ink-muted">
                 No chase cards this box. The case odds are unforgiving.
               </p>
             ) : (
@@ -201,7 +203,7 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
                   <div
                     key={card.id}
                     className={cn(
-                      'overflow-hidden rounded-xl border bg-surface-raised',
+                      'overflow-hidden rounded-md border bg-surface-raised',
                       opRarityStyle(card.rarity).border
                     )}
                   >
@@ -216,10 +218,10 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
                 onClick={handleSaveAll}
                 disabled={saved}
                 className={cn(
-                  'inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-all',
+                  'inline-flex h-11 cursor-pointer items-center gap-2 rounded-md px-4 text-sm font-semibold transition-colors sm:h-10',
                   saved
                     ? 'bg-gain-muted text-gain'
-                    : 'bg-accent text-primary-foreground shadow-glow-accent hover:bg-accent-hover'
+                    : 'bg-accent text-primary-foreground hover:bg-accent-hover'
                 )}
               >
                 {saved ? <Check className="h-4 w-4" /> : <BookPlus className="h-4 w-4" />}
@@ -244,9 +246,9 @@ export const BoxSessionModal: React.FC<BoxSessionModalProps> = ({
                 onClick={() => setCurrentIndex((i) => i + 1)}
                 disabled={!packRipped}
                 className={cn(
-                  'inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold transition-all',
+                  'inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-semibold transition-colors',
                   packRipped
-                    ? 'bg-accent text-primary-foreground shadow-glow-accent hover:bg-accent-hover active:scale-[0.99]'
+                    ? 'bg-accent text-primary-foreground hover:bg-accent-hover'
                     : 'cursor-not-allowed bg-surface-hover text-ink-muted'
                 )}
               >

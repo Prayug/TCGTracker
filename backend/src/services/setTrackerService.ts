@@ -1,4 +1,14 @@
+import { pricing } from '@tcgtracker/shared';
 import { getDb } from '../db/database';
+import {
+  defaultCutoff,
+  getCardQuotes,
+  summarize,
+  type CardQuote,
+  type CardQuoteQuery,
+  type QuoteClock,
+} from '../pricing/quoteService';
+import { logger } from '../utils/logger';
 import {
   normalizeSetKey,
   resolveSetSearchKeys,
@@ -100,11 +110,31 @@ export interface CatalogSlotDef {
   catalogKey: string | null;
 }
 
+/**
+ * What the shared quote resolver said for one slot: the reading
+ * `/api/quotes/card/:id?finish=` gives for the same card, finish and day.
+ */
+export interface SlotQuoteBasis {
+  /** The quote's trace reference; equal to the one `/api/quotes` returns for this print today. */
+  traceRef: string;
+  status: 'resolved' | 'unknown';
+  kind: pricing.ObservationKind | null;
+  feed: string | null;
+  freshness: pricing.FreshnessState | null;
+  /** Market day the figure was really read. */
+  observedDay: string | null;
+  /** The receipt's line at rest, e.g. "$0.14 · Normal · Near Mint · Dec 18, 2026". */
+  line: string;
+  unknownReason: pricing.ResolvedQuote['unknownReason'];
+}
+
 export interface ResolvedCardSlot extends CatalogSlotDef {
   /** Latest market quote in dollars; null when this finish has no price. */
   price: number | null;
   priceDate: string | null;
   priceSource: SetPriceSource | null;
+  /** The shared quote behind `price`; null only when the price store could not be read. */
+  quote: SlotQuoteBasis | null;
 }
 
 export interface SetCardFinishDto {
@@ -118,6 +148,8 @@ export interface SetCardFinishDto {
   price: number | null;
   priceDate: string | null;
   priceSource: SetPriceSource | null;
+  /** The shared quote behind `price` (absent on older payloads, null on the fallback path). */
+  quote?: SlotQuoteBasis | null;
 }
 
 export interface SetCardDto {
@@ -125,9 +157,10 @@ export interface SetCardDto {
   name: string;
   number: string;
   rarity?: string;
-  marketPrice: number;
-  /** Reverse-holo market price counted toward master set when present. */
-  reverseMarketPrice: number;
+  /** Dollars for the primary slot; null when it has no price. Never 0 for unknown. */
+  marketPrice: number | null;
+  /** Reverse-holo market price counted toward master set when present; null when unknown. */
+  reverseMarketPrice: number | null;
   hasPriceData: boolean;
   priceSource: 'market_sync' | 'tcgplayer_catalog' | null;
   priceDate: string | null;
@@ -641,6 +674,76 @@ type SlotQuote = Pick<ResolvedCardSlot, 'price' | 'priceDate' | 'priceSource'>;
 
 const UNKNOWN_QUOTE: SlotQuote = { price: null, priceDate: null, priceSource: null };
 
+const SYSTEM_CLOCK: QuoteClock = { now: () => new Date() };
+/** Cards per quote-service call, the bound `/api/quotes/batch` applies. */
+const QUOTE_BATCH_CARDS = 100;
+
+/** The variant key a slot asks the resolver for; null asks for the card's default finish. */
+const slotVariantKey = (def: CatalogSlotDef): string | null => def.catalogKey ?? def.finish ?? null;
+
+/** A slot's price from the shared quote: unknown stays null, never 0. */
+const slotFromQuote = (
+  def: CatalogSlotDef,
+  result: CardQuote | null | undefined
+): ResolvedCardSlot => {
+  if (!result) return { ...def, ...UNKNOWN_QUOTE, quote: null };
+  const summary = summarize(result);
+  const quote: SlotQuoteBasis = {
+    traceRef: summary.traceRef,
+    status: summary.status,
+    kind: summary.kind,
+    feed: summary.feed,
+    freshness: summary.freshness,
+    observedDay: summary.observedDay,
+    line: summary.line.text,
+    unknownReason: summary.unknownReason,
+  };
+  if (summary.price == null || !(summary.price > 0)) return { ...def, ...UNKNOWN_QUOTE, quote };
+  return {
+    ...def,
+    price: summary.price,
+    priceDate: summary.observedDay,
+    priceSource: summary.feed === 'catalog_json' ? 'tcgplayer_catalog' : 'market_sync',
+    quote,
+  };
+};
+
+/**
+ * Prices every slot through the shared quote resolver (purpose market_mark,
+ * Near Mint, the slot's own finish; the card's default finish when the slot
+ * names none), so a checklist row, the set value and the cost to complete
+ * carry the same cents and trace reference as `/api/quotes`, search and card
+ * research for that print. One cutoff for the whole set.
+ */
+export const quoteSetSlots = async (
+  cards: ReadonlyArray<{ cardId: string }>,
+  defs: ReadonlyArray<CatalogSlotDef[]>,
+  clock: QuoteClock = SYSTEM_CLOCK
+): Promise<ResolvedCardSlot[][]> => {
+  const cutoff = defaultCutoff(clock);
+  const out: ResolvedCardSlot[][] = [];
+  for (let start = 0; start < cards.length; start += QUOTE_BATCH_CARDS) {
+    const end = Math.min(cards.length, start + QUOTE_BATCH_CARDS);
+    const queries: CardQuoteQuery[] = [];
+    for (let i = start; i < end; i++) {
+      for (const def of defs[i]) {
+        queries.push({
+          game: 'pokemon',
+          cardId: cards[i].cardId,
+          purpose: 'market_mark',
+          finish: slotVariantKey(def),
+        });
+      }
+    }
+    const results = await getCardQuotes(queries, clock, cutoff);
+    let k = 0;
+    for (let i = start; i < end; i++) {
+      out.push(defs[i].map((def) => slotFromQuote(def, results[k++])));
+    }
+  }
+  return out;
+};
+
 const quoteFromMarket = (hit: ResolvedPrice | undefined): SlotQuote | null =>
   hit && hit.price > 0
     ? { price: hit.price, priceDate: hit.date, priceSource: 'market_sync' }
@@ -700,7 +803,7 @@ const resolveCardSlots = (
       quote = quoteFromMarket(pickFromPriceMaps(row, lookups.primary));
     }
     quote = quote ?? quoteFromCatalogKey(prices, def.catalogKey);
-    return { ...def, ...(quote ?? UNKNOWN_QUOTE) };
+    return { ...def, ...(quote ?? UNKNOWN_QUOTE), quote: null };
   });
 };
 
@@ -727,25 +830,50 @@ const CATALOG_ROWS_SQL = `
       cc.cardName
     `;
 
-export const fetchSetCatalogRows = async (setId: string): Promise<SetCatalogRow[]> => {
-  const catalogBase = await dbAll<CatalogBaseRow>(CATALOG_ROWS_SQL, [setId, setId]);
-  if (catalogBase.length === 0) return [];
-
-  const where = await resolveSetMappingWhere(setId, catalogBase[0].setName);
-  const [marketRows, reverseMappings] = await Promise.all([
-    fetchMarketPricesForSet(where),
-    fetchReverseMappingsForSet(where),
-  ]);
+/**
+ * The set's own latest-row lookup. Used only when the shared price store
+ * cannot be read, the same fallback card records take in search.
+ */
+const resolveSlotsFromSetLookup = async (
+  where: MappingWhere,
+  catalogBase: CatalogBaseRow[],
+  defsByCard: CatalogSlotDef[][]
+): Promise<ResolvedCardSlot[][]> => {
+  const marketRows = await fetchMarketPricesForSet(where);
   const lookups: SetPriceLookups = {
     primary: buildPriceLookup(marketRows),
     reverse: buildReversePriceLookup(marketRows),
     byFinish: buildFinishPriceLookups(marketRows),
   };
-  const reverseMapped = buildReverseMappingIndex(reverseMappings);
+  return catalogBase.map((row, i) => resolveCardSlots(row, defsByCard[i], lookups));
+};
 
-  return catalogBase.map((row) => {
-    const defs = defineCardSlots(row, pickFromPriceMaps(row, reverseMapped) !== undefined);
-    const slots = resolveCardSlots(row, defs, lookups);
+export const fetchSetCatalogRows = async (
+  setId: string,
+  options: { clock?: QuoteClock } = {}
+): Promise<SetCatalogRow[]> => {
+  const catalogBase = await dbAll<CatalogBaseRow>(CATALOG_ROWS_SQL, [setId, setId]);
+  if (catalogBase.length === 0) return [];
+
+  const where = await resolveSetMappingWhere(setId, catalogBase[0].setName);
+  const reverseMapped = buildReverseMappingIndex(await fetchReverseMappingsForSet(where));
+  const defsByCard = catalogBase.map((row) =>
+    defineCardSlots(row, pickFromPriceMaps(row, reverseMapped) !== undefined)
+  );
+
+  let slotsByCard: ResolvedCardSlot[][];
+  try {
+    slotsByCard = await quoteSetSlots(catalogBase, defsByCard, options.clock);
+  } catch (error) {
+    logger.warn('Quote store unavailable; the set checklist uses its own price lookup', {
+      setId,
+      error: (error as Error).message,
+    });
+    slotsByCard = await resolveSlotsFromSetLookup(where, catalogBase, defsByCard);
+  }
+
+  return catalogBase.map((row, i) => {
+    const slots = slotsByCard[i];
     const primary = slots.find((s) => s.role === 'primary');
     const reverse = slots.find((s) => s.role === 'reverse');
     return {
@@ -767,8 +895,9 @@ export const rowToSetCardDto = (
 ): SetCardDto => {
   const primary = row.slots.find((s) => s.role === 'primary');
   const reverse = row.slots.find((s) => s.role === 'reverse');
-  // Legacy numeric fields keep 0 for "no price"; `finishes` carries null.
-  const marketPrice = primary?.price ?? 0;
+  // Unknown is null here as everywhere else: a row with no price is counted, never zeroed.
+  const marketPrice = primary?.price != null && primary.price > 0 ? primary.price : null;
+  const reverseMarketPrice = reverse?.price != null && reverse.price > 0 ? reverse.price : null;
 
   return {
     id: row.cardId,
@@ -776,8 +905,8 @@ export const rowToSetCardDto = (
     number: row.cardNumber || '',
     rarity: row.rarity || undefined,
     marketPrice,
-    reverseMarketPrice: reverse?.price ?? 0,
-    hasPriceData: marketPrice > 0,
+    reverseMarketPrice,
+    hasPriceData: marketPrice != null,
     priceSource: primary?.priceSource ?? null,
     priceDate: primary?.priceDate ?? null,
     images: {
@@ -799,11 +928,12 @@ export const rowToSetCardDto = (
       price: s.price,
       priceDate: s.priceDate,
       priceSource: s.priceSource,
+      quote: s.quote,
     })),
   };
 };
 
-export const getCardMarketPrice = (card: SetCardDto): number => card.marketPrice;
+export const getCardMarketPrice = (card: SetCardDto): number | null => card.marketPrice;
 
 /** Scope slots for a set's cards: the same derivation the client runs on the same payload. */
 export const scopeSlotsFromCards = (cards: SetCardDto[]): ScopeSlot[] =>
@@ -913,7 +1043,7 @@ export const computeSetSummary = (
   let marketSyncCount = 0;
   let catalogPriceCount = 0;
   for (const card of cards) {
-    if (!(card.marketPrice > 0)) continue;
+    if (card.marketPrice == null || !(card.marketPrice > 0)) continue;
     if (card.priceSource === 'market_sync') marketSyncCount++;
     else if (card.priceSource === 'tcgplayer_catalog') catalogPriceCount++;
   }

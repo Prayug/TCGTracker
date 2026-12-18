@@ -1,4 +1,4 @@
-import { hasCjk, normalizeSearchText, numberKey, searchKey, searchWords } from './normalize';
+import { normalizeSearchText, numberKey, searchKey, searchWords } from './normalize';
 
 /**
  * A search box query taken apart: the name words, a printed number ("215",
@@ -25,11 +25,51 @@ export interface SearchQuery {
   opImageId: string | null;
   /** One Piece set prefix ("OP05") from "Luffy OP05". */
   opSet: string | null;
-  /** The whole query is shaped like a catalog id ("swsh7-215", "sv2a-006"). */
-  idLike: boolean;
-  /** The query contains Japanese script. */
-  cjk: boolean;
+  /** Finish, edition and rarity words ("holo", "1st edition", "secret", "set"). */
+  descriptors: string[];
+  /**
+   * The query without its descriptor words, tried when the full query matches
+   * nothing: "charizard base set" still finds Base Charizard. Null when the
+   * query has no descriptors or nothing would be left.
+   */
+  relaxed: SearchQuery | null;
 }
+
+/** Words collectors add to describe a print rather than name it. */
+const DESCRIPTORS = new Set([
+  'set',
+  'card',
+  'cards',
+  'pokemon',
+  'tcg',
+  'the',
+  'of',
+  'holo',
+  'holofoil',
+  'foil',
+  'reverse',
+  'nonholo',
+  '1st',
+  'first',
+  'edition',
+  'unlimited',
+  'shadowless',
+  'alt',
+  'alternate',
+  'art',
+  'full',
+  'secret',
+  'rare',
+  'rainbow',
+  'gold',
+  'hyper',
+  'promo',
+  'sec',
+  'sr',
+  'sp',
+  'manga',
+  'parallel',
+]);
 
 const OP_PREFIX = '(op|st|eb|prb)';
 const OP_IMAGE = new RegExp(`^${OP_PREFIX}-?(\\d{1,2})-(\\d{3})_([pr]\\d{1,2})$`);
@@ -38,7 +78,6 @@ const OP_PROMO = /^p-(\d{3})$/;
 const OP_SET = new RegExp(`^${OP_PREFIX}-?(\\d{1,2})$`);
 const FRACTION = /^([a-z]{0,3}\d{1,4}[a-z]?)\/([a-z]{0,3}\d{1,4})$/;
 const BARE_NUMBER = /^(\d{1,4}[a-z]?)$/;
-const ID_LIKE = /^[a-z0-9][a-z0-9.]*-[a-z0-9_]+$/i;
 
 const opSetCode = (prefix: string, digits: string): string =>
   `${prefix.toUpperCase()}${digits.padStart(2, '0')}`;
@@ -55,8 +94,8 @@ export function parseSearchQuery(input: string | null | undefined): SearchQuery 
     opNumber: null,
     opImageId: null,
     opSet: null,
-    idLike: ID_LIKE.test(raw) && /\d/.test(raw),
-    cjk: hasCjk(raw),
+    descriptors: [],
+    relaxed: null,
   };
 
   for (const piece of normalizeSearchText(raw).split(/\s+/)) {
@@ -84,9 +123,17 @@ export function parseSearchQuery(input: string | null | undefined): SearchQuery 
     }
   }
   query.nameKey = searchKey(query.words.join(' '));
+  const plain = query.words.filter((w) => !DESCRIPTORS.has(w));
+  const asksSomething = plain.length > 0 || query.number != null || query.opSet != null;
+  if (plain.length < query.words.length && asksSomething) {
+    query.descriptors = query.words.filter((w) => DESCRIPTORS.has(w));
+    query.relaxed = {
+      ...query,
+      words: plain,
+      nameKey: searchKey(plain.join(' ')),
+      descriptors: [],
+      relaxed: null,
+    };
+  }
   return query;
 }
-
-/** True when the query asks for anything at all. */
-export const isEmptyQuery = (q: SearchQuery): boolean =>
-  !q.nameKey && !q.number && !q.opNumber && !q.opSet && !q.raw;

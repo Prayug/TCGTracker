@@ -1,11 +1,13 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MoneyFlowWindowDays } from '@tcgtracker/shared';
-import { useMoneyFlow } from '../useMoneyFlow';
+import { MONEY_FLOW_SLOW_MS, useMoneyFlow } from '../useMoneyFlow';
 import type {
+  MoneyFlowCache,
   MoneyFlowQuery,
   MoneyFlowResponse,
   MoneyFlowResult,
+  SavedMoneyFlow,
 } from '../../../../services/moneyFlowApi';
 
 interface Pending {
@@ -148,5 +150,73 @@ describe('useMoneyFlow', () => {
     expect(result.current.unsupported).toBe(true);
     expect(result.current.error).toBeNull();
     expect(result.current.loading).toBe(false);
+  });
+
+  it('offers the dated copy this device saved while a slow request runs, apart from live data', async () => {
+    const store = new Map<string, SavedMoneyFlow>([
+      [
+        'pokemon:30',
+        {
+          data: overview(30, '2026-12-17') as SavedMoneyFlow['data'],
+          market: null,
+          savedAt: '2026-12-17T21:00:00.000Z',
+        },
+      ],
+    ]);
+    const cache: MoneyFlowCache = {
+      read: (key) => store.get(key) ?? null,
+      write: (key, value) => store.set(key, value),
+    };
+    const { calls, fetcher } = deferredFetcher();
+    const { result } = renderHook(() => useMoneyFlow(30, 'pokemon', { fetcher, cache }));
+    await flush();
+    expect(result.current.data).toBeNull();
+    expect(result.current.saved?.savedAt).toBe('2026-12-17T21:00:00.000Z');
+    expect(result.current.slow).toBe(false);
+
+    await act(async () => {
+      vi.advanceTimersByTime(MONEY_FLOW_SLOW_MS);
+    });
+    expect(result.current.slow).toBe(true);
+    expect(result.current.loading).toBe(true);
+
+    vi.setSystemTime(new Date('2026-12-18T17:00:00.000Z'));
+    await act(async () => calls[0].resolve(ready(30, '2026-12-18')));
+    expect(result.current.slow).toBe(false);
+    expect(result.current.saved).toBeNull();
+    expect(result.current.data?.date).toBe('2026-12-18');
+    expect(store.get('pokemon:30')?.savedAt).toBe('2026-12-18T17:00:00.000Z');
+  });
+
+  it('keeps the saved copy and says why when the request fails', async () => {
+    const store = new Map<string, SavedMoneyFlow>([
+      [
+        'pokemon:7',
+        {
+          data: overview(7, '2026-12-17') as SavedMoneyFlow['data'],
+          market: null,
+          savedAt: '2026-12-17T21:00:00.000Z',
+        },
+      ],
+    ]);
+    const cache: MoneyFlowCache = {
+      read: (key) => store.get(key) ?? null,
+      write: (key, value) => store.set(key, value),
+    };
+    const { calls, fetcher } = deferredFetcher();
+    const { result } = renderHook(() => useMoneyFlow(7, 'pokemon', { fetcher, cache }));
+    await act(async () =>
+      calls[0].resolve({
+        data: null,
+        market: null,
+        computing: false,
+        unsupported: false,
+        failure: { kind: 'timeout', status: null, retryAfterMs: null },
+        retryAfterMs: null,
+      })
+    );
+    expect(result.current.data).toBeNull();
+    expect(result.current.saved?.data.date).toBe('2026-12-17');
+    expect(result.current.error).toMatch(/too long/);
   });
 });

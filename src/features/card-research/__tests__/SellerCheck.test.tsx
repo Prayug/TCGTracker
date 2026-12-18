@@ -58,3 +58,43 @@ describe('SellerCheck', () => {
     expect(screen.getByText(/\$486\.00 basis/)).toBeTruthy();
   });
 });
+
+describe('SellerCheck comps', () => {
+  it('places supported comps on the same scale, each saying what kind of figure it is', () => {
+    render(
+      <SellerCheck
+        printKey="base1-4:unlimitedHolofoil"
+        printLabel="Charizard, Unlimited Holofoil"
+        basis={{ cents: 48_600, date: '2026-12-18', stale: false }}
+        observed={observed}
+        paidCents={null}
+        comps={[
+          {
+            key: 'ask',
+            label: 'Lowest ask',
+            cents: 43_000,
+            detail: 'Lowest listing: an asking price, not a sale.',
+          },
+        ]}
+        onLogPurchase={vi.fn()}
+      />
+    );
+    expect(screen.getAllByText(/Lowest ask/).length).toBeGreaterThan(0);
+  });
+
+  it('a comp keyed like the seller’s own mark never collides with it', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      check('base1-4:unlimitedHolofoil', {
+        basis: { cents: 48_600, date: '2026-12-18', stale: false },
+        comps: [{ key: 'ask', label: 'Lowest ask', cents: 43_000, detail: 'An asking price.' }],
+      })
+    );
+    fireEvent.change(screen.getByLabelText('Seller’s price'), { target: { value: '450' } });
+    expect(screen.getAllByText(/Lowest ask/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Seller/).length).toBeGreaterThan(0);
+    const dupes = errors.mock.calls.filter((c) => String(c[0]).includes('same key'));
+    errors.mockRestore();
+    expect(dupes).toHaveLength(0);
+  });
+});

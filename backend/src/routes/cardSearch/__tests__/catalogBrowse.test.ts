@@ -642,6 +642,12 @@ describe('search universe', () => {
       expect(ids(result)[0]).toBe('fx1-128');
       expect(result.universe).toBe(130);
     }
+    const closest = await b.browse(req({ query: 'voltkit 128', sort: 'relevance', limit: 3 }));
+    expect(closest.data[0]).toMatchObject({ id: 'fx1-128', searchMatch: { exact: true } });
+    expect(closest.data[1]).toMatchObject({ searchMatch: { exact: false } });
+    // An empty query has nothing to match, so results carry no match.
+    const all = await b.browse(req({ query: '', sort: 'name-asc', limit: 1 }));
+    expect((all.data[0] as { searchMatch?: unknown }).searchMatch).toBeUndefined();
   });
 
   it('lists the whole catalog for a language when there is no query', async () => {

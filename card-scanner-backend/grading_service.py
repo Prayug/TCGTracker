@@ -1588,15 +1588,10 @@ def analyze_corners(
 
         gx = cv2.Sobel(roi, cv2.CV_64F, 1, 0, ksize=3)
         gy = cv2.Sobel(roi, cv2.CV_64F, 0, 1, ksize=3)
-        mag = np.sqrt(gx ** 2 + gy ** 2)
-        lap_var = float(cv2.Laplacian(roi, cv2.CV_64F).var())
+        gradient_strength = min(float(np.sqrt(gx ** 2 + gy ** 2).mean()) / 40.0, 1.0)
 
         edges = cv2.Canny(roi, 50, 150)
         edge_density = edges.mean() / 255.0
-
-        sharpness = min(lap_var / 80.0, 1.0)
-        gradient_strength = min(float(mag.mean()) / 40.0, 1.0)
-        local = 0.55 * sharpness + 0.45 * gradient_strength
 
         wx = 0 if "left" in name else w - white_cw
         wy = 0 if "top" in name else h - white_ch
@@ -1846,7 +1841,6 @@ def analyze_edges(
 
     for name, (x, y, rw, rh) in strips.items():
         s = edges[y : y + rh, x : x + rw]
-        density = s.mean() / 255.0
         profile = s.mean(axis=0) if name in ("top", "bottom") else s.mean(axis=1)
         variance = float(np.var(profile)) if profile.size > 2 else 0.0
 
@@ -2648,7 +2642,6 @@ def grade_side(
         c.id in ("sleeve", "toploader") and c.status in ("fail", "warn") for c in capture.checks
     )
     pale_table = bool(found and localization is not None and background_hides_whitening(bgr, localization.corners))
-    rim: dict[str, Any] | None = None
     if outline_doubt:
         reason = (
             f"A second outline runs just outside the card edge found on the {side_name} (a sleeve, a top loader, "
@@ -2700,7 +2693,7 @@ def grade_side(
             _withhold(edges, f"A reflection covers the {blocked} on the {side_name}, so edges were not scored there.")
 
         if not (corners.withheld and edges.withheld):
-            rim = _apply_rim_wear(
+            _apply_rim_wear(
                 corners, edges, raw_card, localization,
                 borders_mm=((c_info.get("measurement") or {}).get("bordersMm") if c_info["status"] == "measured" else None),
                 side_name=side_name,
@@ -2735,7 +2728,6 @@ def grade_side(
 
     centering.confidence = float(c_info.get("confidence") or 0.0) if not centering.withheld else 0.2
     centering.confidence_band = "low" if centering.withheld else confidence_band(centering.confidence)
-    structural = (surface.deviations or {}).get("structural") or {}
 
     all_dets: list[Detection] = []
     for cat in (corners, edges, surface):
@@ -2938,19 +2930,26 @@ def _legacy_quality(ext: Any, bgr: np.ndarray, capture: Any) -> Any:
 
 
 def _combine_axis(front: CategoryResult, back: CategoryResult | None) -> tuple[float | None, CategoryResult, str | None]:
-    """Combine one axis across sides. Returns (score, representative category, withheld reason)."""
+    """Combine one axis across sides. Returns (score, representative category, withheld reason).
+
+    Side scores are taken on the half steps the response reports, and so is the
+    combination: the overall estimate is then computed from exactly the axis
+    scores the client receives, and a one-sided axis equals its side's score.
+    """
+    from crop_spec import snap_half
+
     front_ok = not front.withheld and front.score is not None
     back_ok = back is not None and not back.withheld and back.score is not None
     if front_ok and back_ok:
         assert back is not None
         worse_cat = back if float(back.score) < float(front.score) else front
-        worse, better = sorted((float(front.score), float(back.score)))
-        return round(worse * 0.7 + better * 0.3, 1), worse_cat, None
+        worse, better = sorted((snap_half(front.score), snap_half(back.score)))
+        return snap_half(worse * 0.7 + better * 0.3), worse_cat, None
     if front_ok:
-        return float(front.score), front, None
+        return snap_half(front.score), front, None
     if back_ok:
         assert back is not None
-        return float(back.score), back, None
+        return snap_half(back.score), back, None
     reason = front.withheld_reason or (back.withheld_reason if back is not None else None) or "Not measured."
     return None, front, reason
 

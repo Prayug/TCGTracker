@@ -118,6 +118,28 @@ def test_adding_data_later_never_moves_a_held_out_card_into_training():
     assert late["zz-late-retake"] == before["card07-front"]
 
 
+def test_a_late_image_linking_a_held_out_card_to_a_training_card_is_refused():
+    # Regression: a later photo that shares a session with a training card and a
+    # specimen with a held-out card merged the two groups, and the merged group
+    # could land in training, putting an already-evaluated card into training.
+    rows = _linked_rows()
+    first = mf.build_manifest(rows, seed=11)
+    split_of = {row["id"]: row["split"] for row in first["rows"]}
+    held_out = next(i for i in range(40) if split_of[f"card{i:02d}-front"] == "test")
+    trained = next(i for i in range(40) if split_of[f"card{i:02d}-front"] == "train")
+    rows_trained_session = [dict(r, session="mat-a") if r["id"] == f"card{trained:02d}-front" else r for r in rows]
+    bridge = _row("zz-bridge", specimen=f"spec-{held_out}", session="mat-a")
+    with pytest.raises(ValueError, match="held-out"):
+        mf.build_manifest(rows_trained_session + [bridge], seed=11, previous=first)
+    # Without the bridge the earlier splits are kept exactly, and a new image of
+    # a held-out card joins it in the test split.
+    late = mf.build_manifest(rows + [_row("zz-late", specimen=f"spec-{held_out}")], seed=11, previous=first)
+    after = {row["id"]: row["split"] for row in late["rows"]}
+    assert all(after[row_id] == split for row_id, split in split_of.items())
+    assert after["zz-late"] == "test"
+    assert mf.verify(late) == []
+
+
 def test_duplicate_ids_are_refused():
     with pytest.raises(ValueError, match="unique"):
         mf.build_manifest([_row("a"), _row("a")], seed=1)
@@ -254,6 +276,32 @@ def test_the_shipped_report_quotes_no_accuracy():
 def _write_photo(path: Path, seed: int, **card) -> None:
     photo, _ = synth.place_on_table(synth.make_card(seed=seed, **card), scale=1.3, angle_deg=(seed % 5) - 2)
     cv2.imwrite(str(path), photo)
+
+
+def test_the_classical_baseline_is_measured_even_without_the_onnx_models(tmp_path, monkeypatch):
+    # Regression: one missing ONNX specialist dropped every card, so the
+    # classical baseline could not be measured on its own.
+    import model_inference
+
+    monkeypatch.setattr(mf, "MIN_EVAL_SPECIMENS", 3)
+    monkeypatch.setattr(model_inference, "predict_onnx", lambda axis, card: None)
+    rows = [_row(f"card{i:03d}", specimen=f"s{i}", label={**REAL, "grade": float(7 + i % 4)}) for i in range(40)]
+    manifest = mf.build_manifest(rows, seed=2, fractions={"train": 0.75, "val": 0.1, "test": 0.15})
+    held_out = [row for row in manifest["rows"] if row["split"] == "test"]
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for n, row in enumerate(held_out):
+        _write_photo(raw / row["file"], seed=20 + n)
+    ticks = iter(range(10_000))
+    report = eval_report.evaluate(manifest, raw, seed=1, clock=lambda: next(ticks) * 0.25)
+    assert report["status"] == "measured"
+    assert report["specimens"] == len(held_out)
+    for axis in ("corners", "edges", "surface"):
+        assert report["axes"][axis]["classical"]["n"] == len(held_out)
+        assert report["axes"][axis]["onnx"] == "not measured"
+        assert report["axes"][axis]["fusion"] == "not measured"
+    assert report["overall"]["classical"]["n"] == len(held_out)
+    assert report["skipped"] == {"ONNX specialist could not run (classical still scored)": len(held_out)}
 
 
 def test_held_out_cards_are_scored_per_provider_and_training_files_are_never_opened(tmp_path, monkeypatch):

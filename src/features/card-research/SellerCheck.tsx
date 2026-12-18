@@ -13,15 +13,49 @@ import { cn } from '@/lib/utils';
 import {
   evaluateSellerPrice,
   observedBand,
+  rawVersusGraded,
   resaleTermsWords,
   type SellerBasis,
   type SellerType,
 } from './sellerCheck';
+import { goToSection } from './researchNav';
 
 const SELLERS: Array<{ key: SellerType; label: string }> = [
   { key: 'in-person', label: 'In person' },
   { key: 'online', label: 'Online' },
 ];
+
+const NO_SLABS: Array<{ key: string; label: string; cents: number }> = [];
+
+/** One way out of the purchase: its profit, signed so colour is never the only cue. */
+function OutcomeLine({
+  label,
+  detail,
+  profitCents,
+}: {
+  label: string;
+  detail: string;
+  profitCents: number | null;
+}) {
+  return (
+    <li className="flex items-baseline justify-between gap-4 py-2">
+      <span className="min-w-0">
+        <span className="block text-ink-primary">{label}</span>
+        <span className="block text-[12.5px] text-ink-muted">{detail}</span>
+      </span>
+      <span className="shrink-0 text-right font-mono tabular-nums">
+        <span className="sr-only">Profit: </span>
+        {profitCents == null ? (
+          <span className="text-ink-muted">Unknown</span>
+        ) : (
+          <span className={profitCents >= 0 ? 'text-gain' : 'text-loss'}>
+            {money(profitCents, { signed: true })}
+          </span>
+        )}
+      </span>
+    </li>
+  );
+}
 
 /**
  * "Is the seller's price good for this copy?" One quote, the copy's
@@ -34,6 +68,9 @@ export function SellerCheck({
   basis,
   observed,
   paidCents,
+  comps = [],
+  grader = 'psa',
+  slabs = NO_SLABS,
   onLogPurchase,
 }: {
   /** Card id and finish: the check resets when the print changes. */
@@ -43,6 +80,12 @@ export function SellerCheck({
   observed: Obs[];
   /** What the collector paid for a copy of this print, when a lot records it. */
   paidCents: number | null;
+  /** Other figures for this print, each saying what kind it is (a lowest listing is an ask). */
+  comps?: Array<{ key: string; label: string; cents: number; detail: string }>;
+  /** Grader whose fee applies to `slabs`. */
+  grader?: string;
+  /** Priced graded outcomes for this print from one grader, best grade first. */
+  slabs?: Array<{ key: string; label: string; cents: number }>;
   onLogPurchase: () => void;
 }) {
   const [ask, setAsk] = useState('');
@@ -67,6 +110,22 @@ export function SellerCheck({
   );
   const band = useMemo(() => observedBand(observed), [observed]);
   const targetCents = parseMoney(marks.target);
+  // Grading outcomes only for a call on a Near Mint copy: a worn copy is not a candidate for the
+  // top grades, and a withheld call has no price to build on.
+  const graded = useMemo(
+    () =>
+      result.status === 'verdict' && condition === 'NM' && basis && askCents != null
+        ? rawVersusGraded({
+            askCents,
+            shippingCents: shippingCents ?? (seller === 'in-person' ? 0 : null),
+            taxCents: 0,
+            basisCents: basis.cents,
+            grader,
+            slabs,
+          })
+        : null,
+    [result.status, condition, basis, askCents, shippingCents, seller, grader, slabs]
+  );
 
   const rangeMarks: RangeMark[] = [];
   if (basis)
@@ -77,6 +136,11 @@ export function SellerCheck({
       label: 'Basis',
       detail: `The quote for ${printLabel}${basis.date ? `, observed ${shortDate(basis.date)}` : ''}.`,
     });
+  // Comps go before the seller's flag so the seller's figure is drawn last and stays readable.
+  // A comp at exactly the basis adds a flag and no information. Comp keys are namespaced so a
+  // caller's "ask" can never collide with the seller's own mark.
+  for (const c of comps)
+    if (c.cents !== basis?.cents) rangeMarks.push({ ...c, key: `comp:${c.key}`, tone: 'comp' });
   if (result.knownCents != null)
     rangeMarks.push({
       key: 'ask',
@@ -211,7 +275,7 @@ export function SellerCheck({
                   : 'Unknown'}
             </dd>
           </div>
-          {result.resale ? (
+          {result.resale && !graded ? (
             <div className="border-t border-rule pt-2">
               <dt className="text-meta text-ink-muted">
                 Resold raw at {money(result.resale.saleCents)}, after fees you keep
@@ -256,6 +320,50 @@ export function SellerCheck({
             </dd>
           </div>
         </dl>
+      ) : null}
+      {graded ? (
+        <div className="border-t border-rule pt-3">
+          <h3 className="text-[14px] font-medium text-ink-primary">
+            Raw or graded, bought at this price
+          </h3>
+          <ul className="mt-1 divide-y divide-rule text-[13.5px]">
+            <OutcomeLine
+              label="Resell raw"
+              detail={`Sells at the ${money(graded.raw.saleCents)} basis; you keep ${money(graded.raw.netCents)} after fees.`}
+              profitCents={graded.raw.profitCents}
+            />
+            {graded.graded.map((g) => (
+              <OutcomeLine
+                key={g.key}
+                label={`Grade it: ${g.label}`}
+                detail={[
+                  g.saleCents != null ? `Sells at ${money(g.saleCents)}` : 'No sold price',
+                  g.gradingCents != null
+                    ? `grading ${money(g.gradingCents)}`
+                    : 'grading fee not on file',
+                  g.vsRawCents != null
+                    ? `${money(Math.abs(g.vsRawCents))} ${g.vsRawCents >= 0 ? 'more' : 'less'} than reselling raw`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                profitCents={g.profitCents}
+              />
+            ))}
+          </ul>
+          <p className="mt-2 max-w-[68ch] text-[12.5px] text-ink-muted">
+            Profit after the seller’s price, postage and selling fees. Slabs use sold-guide prices
+            per grade and the grading fee estimate; whether this copy earns a grade is the real
+            uncertainty.{' '}
+            <button
+              type="button"
+              onClick={() => goToSection('grading')}
+              className="inline-flex min-h-11 items-center text-accent underline-offset-2 hover:underline sm:min-h-0"
+            >
+              Change the assumptions in Grading economics
+            </button>
+          </p>
+        </div>
       ) : null}
       {answered && result.resale ? (
         <p className="text-[12.5px] text-ink-muted">

@@ -1,7 +1,7 @@
 import React from 'react';
 import { PullCard } from '../types';
 import { formatCurrency } from '../../../utils/cardDisplay';
-import { OP_RARITY_LABELS, opRarityStyle } from './opRarityStyles';
+import { OP_RARITY_LABELS } from './opRarityStyles';
 import { cn } from '../../../lib/utils';
 
 interface PullCardViewProps {
@@ -28,7 +28,6 @@ export const PullCardView: React.FC<PullCardViewProps> = ({
   count,
   className,
 }) => {
-  const style = opRarityStyle(card.rarity);
   const price = card.marketPrice ?? 0;
 
   if (hidden) {
@@ -48,14 +47,13 @@ export const PullCardView: React.FC<PullCardViewProps> = ({
     );
   }
 
-  /* Full-bleed face for pack fan — art fills the card; rarity/price as overlay. */
+  /* Face for the pack fan: the art whole at its own proportions and nothing
+     drawn over it. Rarity and price are captioned under the card by the fan. */
   if (!showMeta) {
     return (
       <div
         className={cn(
-          'relative h-full w-full overflow-hidden rounded-xl border shadow-card',
-          style.border,
-          style.glow,
+          'relative h-full w-full overflow-hidden rounded-md border border-border bg-surface-inset shadow-card',
           className
         )}
       >
@@ -65,35 +63,17 @@ export const PullCardView: React.FC<PullCardViewProps> = ({
             alt={card.name}
             loading="lazy"
             decoding="async"
-            className="h-full w-full object-cover"
+            className="h-full w-full object-contain"
             onError={(e) => {
               const target = e.target as HTMLImageElement;
               target.style.display = 'none';
             }}
           />
         ) : (
-          <div className="flex h-full items-center justify-center bg-surface-inset px-2 text-center text-[10px] text-ink-muted">
+          <div className="flex h-full items-center justify-center px-2 text-center text-[12px] text-ink-muted">
             {card.name}
           </div>
         )}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-2 pb-2 pt-8">
-          <div className="flex items-center justify-between gap-1.5">
-            <span
-              className={cn(
-                'inline-flex items-center rounded-full border px-1.5 py-0.5 text-[9px] font-bold tracking-wide',
-                style.badge
-              )}
-              title={OP_RARITY_LABELS[card.rarity]}
-            >
-              {card.rarity === 'AA' ? '★ AA' : card.rarity === 'LAA' ? '★ LAA' : card.rarity}
-            </span>
-            {showPrice && (
-              <span className="truncate text-[10px] font-semibold tabular-nums text-white/90">
-                {price > 0 ? formatCurrency(price) : '—'}
-              </span>
-            )}
-          </div>
-        </div>
       </div>
     );
   }
@@ -101,9 +81,7 @@ export const PullCardView: React.FC<PullCardViewProps> = ({
   return (
     <div
       className={cn(
-        'flex h-full w-full flex-col overflow-hidden rounded-xl border bg-surface-raised shadow-card',
-        style.border,
-        style.glow,
+        'flex h-full w-full flex-col overflow-hidden rounded-md border border-border bg-surface-raised shadow-card',
         className
       )}
     >
@@ -125,14 +103,6 @@ export const PullCardView: React.FC<PullCardViewProps> = ({
             No image
           </div>
         )}
-        {count && count > 1 && (
-          <div
-            className="absolute right-1.5 top-1.5 z-10 rounded-md border border-border-subtle bg-black/80 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-white shadow-sm"
-            aria-label={`${count} copies`}
-          >
-            ×{count}
-          </div>
-        )}
       </div>
 
       <div className="flex flex-1 flex-col gap-1 p-2">
@@ -141,20 +111,23 @@ export const PullCardView: React.FC<PullCardViewProps> = ({
           title={card.name}
         >
           {card.name}
+          {count && count > 1 ? (
+            <span className="ml-1 font-mono font-normal tabular-nums text-ink-muted">
+              <span aria-hidden>×{count}</span>
+              <span className="sr-only">, {count} copies</span>
+            </span>
+          ) : null}
         </p>
         <div className="mt-auto flex items-center justify-between gap-1.5">
           <span
-            className={cn(
-              'inline-flex items-center rounded-full border px-1.5 py-0.5 text-[9px] font-bold tracking-wide',
-              style.badge
-            )}
+            className="inline-flex items-center rounded-sm border border-border px-1 py-px font-mono text-[10px] text-ink-secondary"
             title={OP_RARITY_LABELS[card.rarity]}
           >
             {card.rarity === 'AA' ? '★ AA' : card.rarity === 'LAA' ? '★ LAA' : card.rarity}
           </span>
           {showPrice && (
             <span className="truncate text-[10px] font-semibold tabular-nums text-ink-secondary">
-              {price > 0 ? formatCurrency(price) : '—'}
+              {price > 0 ? formatCurrency(price) : 'No price'}
             </span>
           )}
         </div>

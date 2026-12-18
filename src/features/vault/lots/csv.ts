@@ -71,8 +71,9 @@ export function parseCsv(text: string): CsvParseResult {
     row.push(field);
     rows.push(row);
   }
-  // Blank lines carry nothing.
-  return { ok: true, rows: rows.filter((r) => !(r.length === 1 && r[0].trim() === '')) };
+  // Blank lines carry nothing, and neither do the all-empty ",,,," rows
+  // spreadsheets leave at the end of a sheet.
+  return { ok: true, rows: rows.filter((r) => r.some((cell) => cell.trim() !== '')) };
 }
 
 /** Characters that make a spreadsheet treat a cell as a formula. */
@@ -159,6 +160,10 @@ export function lotCardFacts(lot: VaultLot): {
   };
 }
 
+function byCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function row(values: Partial<Record<PrivateColumn, string>>): string[] {
   return PRIVATE_COLUMNS.map((c) => values[c] ?? '');
 }
@@ -170,17 +175,18 @@ function row(values: Partial<Record<PrivateColumn, string>>): string[] {
  */
 export function exportLotsCsv(lots: readonly VaultLot[]): string {
   const out: string[][] = [[...PRIVATE_COLUMNS]];
-  // Ordered by what the file itself carries, so a restored vault exports byte-identically.
+  // Ordered by what the file itself carries, so a restored vault exports
+  // byte-identically; by code point, so the browser's locale cannot change it.
   const ordered = lots
     .filter((l) => l.deletedAt === null)
     .slice()
     .sort(
       (a, b) =>
-        a.game.localeCompare(b.game) ||
-        a.cardName.localeCompare(b.cardName) ||
-        a.cardId.localeCompare(b.cardId) ||
-        (a.acquiredAt ?? '').localeCompare(b.acquiredAt ?? '') ||
-        a.lotId.localeCompare(b.lotId)
+        byCodePoint(a.game, b.game) ||
+        byCodePoint(a.cardName, b.cardName) ||
+        byCodePoint(a.cardId, b.cardId) ||
+        byCodePoint(a.acquiredAt ?? '', b.acquiredAt ?? '') ||
+        byCodePoint(a.lotId, b.lotId)
     );
   for (const lot of ordered) {
     const facts = lotCardFacts(lot);

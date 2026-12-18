@@ -1,8 +1,9 @@
-import { X } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { ExternalLink, X } from 'lucide-react';
+import { Basis } from '../../../components/exchange/Price';
 import { formatCurrency, formatPercent } from '../../../utils/cardDisplay';
 import type { Deal, IncorrectMatchReason } from '../types';
 import {
-  EVIDENCE_LABELS,
   INCORRECT_MATCH_LABELS,
   INCORRECT_MATCH_REASONS,
   MATCH_CHECK_LABELS,
@@ -11,6 +12,8 @@ import {
   isLiveAuction,
 } from '../types';
 import { moneyView } from '../moneyView';
+import { qualifiedBecause } from '../qualified';
+import { DealPair } from './DealCard';
 
 const CHECK_STATUS_LABELS = {
   confirmed: 'Stated in the listing',
@@ -24,203 +27,189 @@ export type MatchVerdictHandler = (
   reason: IncorrectMatchReason | null
 ) => void;
 
-function formatUpdated(iso: string | null): string {
-  if (!iso) return 'Unknown';
-  const ms = Date.now() - new Date(iso).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return iso;
-  const hours = ms / 3600000;
-  if (hours < 1) return 'Updated just now';
-  if (hours < 24) return `Updated ${Math.round(hours)}h ago`;
-  return `Updated ${Math.round(hours / 24)}d ago`;
+function DetailSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="border-t border-rule pt-4">
+      <h3 className="mb-2 text-[15px] font-medium text-ink-primary">{title}</h3>
+      {children}
+    </section>
+  );
 }
 
+/**
+ * The listing and the print it was matched to, side by side, with the money
+ * and the one-tap verdict. A dialog: Escape closes it and focus returns to
+ * where it was.
+ */
 export function DealDetail({
   deal,
   onClose,
   onVerdict,
   verdictNote,
+  onOpenCard,
 }: {
   deal: Deal;
   onClose: () => void;
+  /** Opens the matched print's own page: its price history and sales. */
+  onOpenCard?: () => void;
   /** One tap records whether this match is right; a wrong match takes its reason. */
   onVerdict: MatchVerdictHandler;
   /** What happened to the last tap, e.g. a sign-in prompt or a failure. */
   verdictNote: string | null;
 }) {
   const money = moneyView(deal);
+  const live = isLiveAuction(deal);
+  const because = qualifiedBecause(deal);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  // The page re-renders every few seconds; the latest close handler must not re-run the focus effect.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || !panelRef.current) return;
+      const focusable = panelRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), [tabindex="0"]'
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      before?.focus?.();
+    };
+  }, []);
+
   return (
     <>
-      <div
-        className="fixed inset-0 z-40 bg-black/50"
-        onClick={onClose}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') onClose();
-        }}
-        role="button"
-        tabIndex={0}
-        aria-label="Close deal detail"
-      />
-      <aside className="fixed inset-y-0 right-0 z-50 w-full max-w-md overflow-y-auto border-l border-border-default bg-surface-overlay shadow-elevated">
-        <div className="flex items-center justify-between border-b border-border-subtle px-4 py-3">
-          <h2 className="truncate text-sm font-semibold text-ink-primary">{deal.cardName}</h2>
+      <div className="fixed inset-0 z-40 bg-black/50" onClick={onClose} aria-hidden />
+      <aside
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="deal-detail-title"
+        className="fixed inset-y-0 right-0 z-50 w-full max-w-lg overflow-y-auto border-l border-border bg-surface-raised pb-[env(safe-area-inset-bottom)] shadow-elevated"
+      >
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-rule bg-surface-raised px-4 py-2">
+          <h2
+            id="deal-detail-title"
+            className="min-w-0 truncate font-display text-[20px] text-ink-primary"
+          >
+            {deal.cardName}
+          </h2>
           <button
+            ref={closeRef}
             type="button"
             onClick={onClose}
-            className="cursor-pointer rounded-lg p-1.5 text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
             aria-label="Close detail"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden />
           </button>
         </div>
 
-        <div className="space-y-6 p-4">
-          {deal.listingImage && (
-            <img
-              src={deal.listingImage}
-              alt=""
-              className="mx-auto max-h-64 rounded-xl object-contain"
-            />
-          )}
+        <div className="space-y-4 p-4">
+          <DealPair deal={deal} lead />
+          <p className="text-[13px] text-ink-secondary">{deal.listingTitle}</p>
           <a
             href={deal.listingUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="btn-primary inline-flex h-9 w-full items-center justify-center text-xs"
+            className="btn-primary h-11 w-full justify-center"
           >
+            <ExternalLink className="h-4 w-4" aria-hidden />
             View on eBay
+            <span className="sr-only"> (opens in a new tab)</span>
           </a>
 
-          <section>
-            <h3 className="section-label mb-2">Listing</h3>
-            <p className="text-sm text-ink-secondary">{deal.listingTitle}</p>
-            <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
-              <div>
-                <dt className="text-xs text-ink-muted">Type</dt>
-                <dd>{deal.listingType === 'auction' ? 'Auction opportunity' : 'Buy It Now'}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-ink-muted">Condition</dt>
-                <dd>{deal.condition || '—'}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-ink-muted">Seller</dt>
-                <dd>
-                  {deal.sellerUsername || '—'}
-                  {deal.sellerFeedbackPct != null ? ` · ${deal.sellerFeedbackPct}%` : ''}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-ink-muted">Shipping</dt>
-                <dd>
-                  {deal.shippingKnown === false
-                    ? 'Not stated'
-                    : deal.shipping === 0
-                      ? 'Free'
-                      : formatCurrency(deal.shipping)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-ink-muted">Ends</dt>
-                <dd>
-                  {deal.endDate
-                    ? new Date(deal.endDate).toLocaleString(undefined, {
-                        month: 'short',
-                        day: 'numeric',
-                        hour: 'numeric',
-                        minute: '2-digit',
-                      })
-                    : '—'}
-                </dd>
-              </div>
-            </dl>
-          </section>
-
-          <section>
-            <h3 className="section-label mb-2">TCGTracker Match</h3>
-            <dl className="grid grid-cols-2 gap-2 text-sm">
-              <div>
-                <dt className="text-xs text-ink-muted">Card</dt>
-                <dd>{deal.cardName}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-ink-muted">Set</dt>
-                <dd>{deal.setName}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-ink-muted">Number</dt>
-                <dd>{deal.cardNumber || '—'}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-ink-muted">Language</dt>
-                <dd className="uppercase">{deal.language}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-ink-muted">Variant</dt>
-                <dd>{deal.variantKey || 'normal'}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-ink-muted">Grade</dt>
-                <dd>{deal.gradeLabel}</dd>
-              </div>
-            </dl>
-          </section>
-
-          <section>
-            <h3 className="section-label mb-2">Pricing Comparison</h3>
-            <div className="rounded-xl border border-border-subtle bg-surface-inset p-3">
-              <p className="text-xs text-ink-muted">{money.label}</p>
-              <p className="font-mono text-xl font-semibold text-ink-primary">{money.amount}</p>
-              <p className="text-sm text-ink-secondary">{money.parts.join(' + ')}</p>
-              <ul className="mt-1 text-xs text-ink-muted">
-                {money.caveats.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
-              <p className="mt-2 text-sm">
-                Market value: {formatCurrency(deal.marketValue)}
-                {deal.nmMarketValue != null &&
-                deal.conditionFactor != null &&
-                deal.conditionFactor < 1
-                  ? ` · ${deal.cardConditionLabel || 'played'} (${Math.round(deal.conditionFactor * 100)}% of NM ${formatCurrency(deal.nmMarketValue)})`
-                  : ''}
+          <DetailSection title="What it costs delivered">
+            <p className="text-meta text-ink-muted">{money.label}</p>
+            <p className="font-mono text-[22px] tabular-nums text-ink-primary">{money.amount}</p>
+            <p className="text-[13px] text-ink-secondary">{money.parts.join(' + ')}</p>
+            <ul className="mt-1 text-[12.5px] text-ink-muted">
+              {money.caveats.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+            {deal.listingType === 'auction' && deal.maxBid != null ? (
+              <p className="mt-2 text-[13px] text-ink-secondary">
+                Bid ceiling for a {deal.desiredAuctionMargin}% margin after fees, delivered:{' '}
+                <span className="font-mono tabular-nums">{formatCurrency(deal.maxBid)}</span>
               </p>
-              <p className="text-xs text-ink-muted">
-                Source: {deal.marketSource}
-                {deal.dealCondition === 'graded' ? ` · ${deal.gradeLabel} reference` : ''}
-                {deal.marketStale ? ' · stale' : ''} · {formatUpdated(deal.marketUpdatedAt)}
-              </p>
-              {isLiveAuction(deal) ? (
-                <p className="mt-2 text-sm text-ink-secondary">
-                  Live auction: this is the current bid, not a final price. Savings show in the last
-                  2 hours.
-                </p>
-              ) : (
-                <p className="mt-2 font-medium text-gain">
-                  {formatCurrency(deal.discountAmount)} · {formatPercent(deal.discountPercent)}{' '}
-                  below market
-                </p>
-              )}
-              {deal.listingType === 'auction' && deal.maxBid != null && (
-                <p className="mt-2 text-sm text-ink-secondary">
-                  Max bid for {deal.desiredAuctionMargin}% margin: {formatCurrency(deal.maxBid)}
-                </p>
-              )}
-              {money.exit ? (
-                <div className="mt-3 border-t border-border-subtle pt-2">
-                  <p className="text-sm">
-                    If resold at market: {money.exit.proceeds} back
-                    {money.exit.net ? ` · ${money.exit.net}` : ''}
-                  </p>
-                  <p className="text-xs text-ink-muted">{money.exit.detail}</p>
-                </div>
-              ) : null}
-            </div>
-          </section>
+            ) : null}
+          </DetailSection>
 
-          <section>
-            <h3 className="section-label mb-2">Is this the right card?</h3>
+          <DetailSection title="Market evidence for this print">
+            <p className="font-mono text-[18px] tabular-nums text-ink-primary">
+              {formatCurrency(deal.marketValue)}
+            </p>
+            <Basis
+              kind={deal.marketSource}
+              detail={deal.dealCondition === 'graded' ? `${deal.gradeLabel} only` : deal.gradeLabel}
+              asOf={deal.marketUpdatedAt}
+              stale={deal.marketStale}
+              className="text-[12.5px]"
+            />
+            {deal.nmMarketValue != null &&
+            deal.conditionFactor != null &&
+            deal.conditionFactor < 1 ? (
+              <p className="mt-1 text-[12.5px] text-ink-muted">
+                {deal.cardConditionLabel || 'Played'}: {Math.round(deal.conditionFactor * 100)}% of
+                the near mint price, {formatCurrency(deal.nmMarketValue)}.
+              </p>
+            ) : null}
+            {live ? (
+              <p className="mt-2 text-[13px] text-ink-secondary">
+                Live auction: this is the current bid, not a final price. Savings show in the last 2
+                hours.
+              </p>
+            ) : (
+              <p className="mt-2 text-[13px] font-medium text-gain">
+                {formatCurrency(deal.discountAmount)} ({formatPercent(deal.discountPercent)}) under
+                the market estimate
+              </p>
+            )}
+            {onOpenCard ? (
+              <button
+                type="button"
+                onClick={onOpenCard}
+                className="btn-ghost -ml-2 mt-1 h-11 px-2 text-[13px] text-accent sm:h-9"
+              >
+                Price history and sales for this print
+              </button>
+            ) : null}
+            {money.exit ? (
+              <div className="mt-2">
+                <p className="text-[13px] text-ink-primary">
+                  If resold at market: {money.exit.proceeds} back
+                  {money.exit.net ? ` · ${money.exit.net}` : ''}
+                </p>
+                <p className="text-[12px] text-ink-muted">{money.exit.detail}</p>
+              </div>
+            ) : null}
+          </DetailSection>
+
+          <DetailSection title="Is this the right card?">
+            {because ? <p className="mb-2 text-[13px] text-ink-secondary">{because}</p> : null}
             {deal.reviewReasons?.length ? (
-              <ul className="mb-2 space-y-1 text-sm text-warn">
+              <ul className="mb-2 space-y-1 text-[13px] text-warn">
                 {deal.reviewReasons.map((reason) => (
                   <li key={reason}>{REVIEW_REASON_LABELS[reason]}</li>
                 ))}
@@ -246,18 +235,18 @@ export function DealDetail({
             <button
               type="button"
               onClick={() => onVerdict(deal, 'correct', null)}
-              className="btn-secondary h-9"
+              className="btn-secondary h-11"
             >
               Yes, right card
             </button>
             <p className="mt-3 text-[13px] text-ink-secondary">No, it is a:</p>
-            <div className="mt-1 flex flex-wrap gap-1.5">
+            <div className="mt-1 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
               {INCORRECT_MATCH_REASONS.map((reason) => (
                 <button
                   key={reason}
                   type="button"
                   onClick={() => onVerdict(deal, 'incorrect', reason)}
-                  className="btn-ghost h-9 border border-border-subtle text-[12.5px]"
+                  className="btn-ghost h-11 justify-start border border-border-subtle px-2.5 text-left text-[12.5px]"
                 >
                   {INCORRECT_MATCH_LABELS[reason]}
                 </button>
@@ -268,33 +257,55 @@ export function DealDetail({
                 {verdictNote}
               </p>
             ) : null}
-            <p className="mt-2 text-xs text-ink-muted">
-              A wrong match leaves your feed and is used to measure how often matching is right.
+            <p className="mt-2 text-[12px] text-ink-muted">
+              A wrong match leaves your feed and counts against the match precision shown at the
+              foot of this page.
             </p>
-          </section>
+          </DetailSection>
 
-          <section>
-            <h3 className="section-label mb-2">Why We Matched It</h3>
-            <ul className="space-y-1 text-sm text-ink-secondary">
-              {deal.matchEvidence.map((code) => (
-                <li key={code}>{EVIDENCE_LABELS[code]}</li>
-              ))}
-            </ul>
-            <p className="mt-2 text-xs text-ink-muted">
-              Confidence {deal.matchConfidenceTier} ({Math.round(deal.matchConfidence * 100)}%)
-            </p>
-          </section>
-
-          {deal.riskFlags.length > 0 && (
-            <section>
-              <h3 className="section-label mb-2">Warnings</h3>
-              <ul className="space-y-1 text-sm text-neon-amber">
+          <DetailSection title="Listing">
+            <dl className="grid grid-cols-2 gap-2 text-[13px]">
+              <div>
+                <dt className="text-[12px] text-ink-muted">Type</dt>
+                <dd>{deal.listingType === 'auction' ? 'Auction' : 'Buy It Now'}</dd>
+              </div>
+              <div>
+                <dt className="text-[12px] text-ink-muted">Condition stated</dt>
+                <dd>{deal.condition || 'Not stated'}</dd>
+              </div>
+              <div>
+                <dt className="text-[12px] text-ink-muted">Seller</dt>
+                <dd className="truncate">
+                  {deal.sellerUsername || 'Not shown'}
+                  {deal.sellerFeedbackPct != null ? ` · ${deal.sellerFeedbackPct}%` : ''}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[12px] text-ink-muted">Ends</dt>
+                <dd>
+                  {deal.endDate
+                    ? new Date(deal.endDate).toLocaleString(undefined, {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: 'numeric',
+                        minute: '2-digit',
+                      })
+                    : 'No end time'}
+                </dd>
+              </div>
+            </dl>
+            {deal.riskFlags.length > 0 ? (
+              <ul className="mt-2 space-y-1 text-[13px] text-warn">
                 {deal.riskFlags.map((flag) => (
                   <li key={flag}>{RISK_FLAG_LABELS[flag]}</li>
                 ))}
               </ul>
-            </section>
-          )}
+            ) : null}
+            <p className="mt-2 text-[12px] text-ink-muted">
+              Match confidence {Math.round(deal.matchConfidence * 100)}% ({deal.matchConfidenceTier}
+              ).
+            </p>
+          </DetailSection>
         </div>
       </aside>
     </>

@@ -228,9 +228,9 @@ describe('set catalog rows, summary and history against a database', () => {
     ]);
   });
 
-  it('keeps the legacy numeric fields, with 0 standing for no price', async () => {
+  it('keeps the legacy numeric fields, with null (never 0) standing for no price', async () => {
     const net = (await cards()).find((c) => c.id === 'tst1-6')!;
-    expect(net.marketPrice).toBe(0);
+    expect(net.marketPrice).toBeNull();
     expect(net.hasPriceData).toBe(false);
     expect(net.reverseMarketPrice).toBe(0.45);
     expect(net.finishes?.[0].label).toBe('Normal');

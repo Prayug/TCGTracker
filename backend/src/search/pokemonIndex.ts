@@ -26,6 +26,7 @@ interface IndexRow {
   setName: string | null;
   cardNumber: string | null;
   language: string | null;
+  rarity: string | null;
 }
 
 interface IndexState {
@@ -61,7 +62,7 @@ export function createPokemonSearchIndex(deps: { now: () => number }) {
   async function build(stamp: string): Promise<IndexState> {
     const rows = await allDbRows<IndexRow>(
       getDb(),
-      `SELECT cardId, cardName, matchName, setId, setName, cardNumber,
+      `SELECT cardId, cardName, matchName, setId, setName, cardNumber, rarity,
               COALESCE(language, 'en') AS language
        FROM catalog_cards`
     );

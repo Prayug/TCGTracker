@@ -38,7 +38,7 @@ function slowSimulator() {
   return {
     pending,
     getOpenableSets: vi.fn(async () => [op05]),
-    getOdds: vi.fn(async () => ({ rows: [], meta: { count: 0 } })),
+    getOdds: vi.fn(async () => ({ rows: [], meta: { count: 0 }, chase: [] })),
     createOpening: vi.fn(
       (kind: OpeningKind, code: string, boxCount = 1): SetOpening => ({
         seed: `seed-${++seeds}`,

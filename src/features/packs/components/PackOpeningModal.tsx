@@ -1,23 +1,17 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { BookmarkPlus, Check, FastForward, RotateCcw, Sparkles, X, Zap } from 'lucide-react';
+import { motion } from 'motion/react';
+import { BookmarkPlus, Check, FastForward, RotateCcw, X } from 'lucide-react';
 import { Modal } from '../../../components/common/Modal';
-import {
-  tieredPackService,
-  toPackPull,
-  TieredPackService,
-} from '../../../services/tieredPackService';
+import { tieredPackService, TieredPackService } from '../../../services/tieredPackService';
 import { useGame } from '../../../contexts/GameContext';
-import { PackPullCardDisplay } from './PackPullCardDisplay';
-import { PackPullResults } from './PackPullResults';
+import { Artwork } from '../../../components/exchange/Artwork';
+import { MOTION } from '../../../components/exchange/motion';
 import { PackOddsTable } from './PackOddsTable';
-import {
-  formatBracketRange,
-  formatChance,
-  getPullTheme,
-  packModeSummary,
-  packTierTheme,
-} from '../packPresentation';
+import { PackPullSheet } from './PackPullSheet';
+import { versusPrice } from '../packSheetMath';
+import { BeatsSwatch, PackRateStrip } from './PackRateStrip';
+import { SealedPack } from './SealedPack';
+import { formatBracketRange, formatChance, packModeSummary } from '../packPresentation';
 import {
   fromResolvedPull,
   simulatedCollection,
@@ -67,17 +61,6 @@ interface PackOpeningModalProps {
   /** Test seams; the app uses the shared instances. */
   service?: Pick<TieredPackService, 'createDraw' | 'resolveDraw'>;
   collection?: Pick<SimulatedCollection, 'add' | 'has'>;
-}
-
-function rarityGlow(rarity?: string): string {
-  const r = (rarity || '').toLowerCase();
-  if (r.includes('secret') || r.includes('rainbow'))
-    return 'from-yellow-400 via-pink-400 to-purple-400';
-  if (r.includes('ultra')) return 'from-purple-400 to-pink-400';
-  if (r.includes('holo')) return 'from-blue-400 to-purple-400';
-  if (r.includes('rare')) return 'from-yellow-400 to-orange-400';
-  if (r.includes('uncommon')) return 'from-green-400 to-blue-400';
-  return 'from-gray-400 to-gray-500';
 }
 
 function glamourLevel(pull: ResolvedPull): 'normal' | 'good' | 'amazing' | 'legendary' | 'god' {
@@ -139,8 +122,6 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
 }) => {
   const { game } = useGame();
   const [boosted, setBoosted] = useState(initialBoosted);
-  const [showFlash, setShowFlash] = useState(false);
-  const [screenShake, setScreenShake] = useState(false);
   const [saved, setSaved] = useState(false);
 
   // Decided when the modal opens: WebGL gets the 3D scene, everything else
@@ -176,31 +157,11 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
     setSaved(revealedKey ? collection.has(revealedKey) : false);
   }, [revealedKey, collection]);
 
-  // The flash and shake that accompany the 3D tear; cleared with the stage.
-  const in3DReveal = phase.name === 'reveal' && use3D;
-  useEffect(() => {
-    if (!in3DReveal) return;
-    const timers = [
-      setTimeout(() => setShowFlash(true), 1100),
-      setTimeout(() => setScreenShake(true), 1150),
-      setTimeout(() => setShowFlash(false), 1300),
-      setTimeout(() => setScreenShake(false), 1500),
-    ];
-    return () => {
-      timers.forEach((timer) => clearTimeout(timer));
-      setShowFlash(false);
-      setScreenShake(false);
-    };
-  }, [in3DReveal]);
-
   if (!pack || !catalog) return null;
 
   const modeName: PackMode = boosted ? 'boosted' : 'normal';
   const mode = pack.modes[modeName];
   const summary = packModeSummary(mode);
-  const tier = packTierTheme(pack.tier);
-  const legacyPull = revealedPull ? toPackPull(revealedPull) : null;
-  const resultTheme = legacyPull ? getPullTheme(legacyPull) : null;
   const canOpen = mode.available !== false;
 
   const handleClose = () => {
@@ -223,11 +184,6 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
           disabled={!canOpen}
           className="btn-primary h-12 w-full justify-center text-[15px]"
         >
-          {boosted ? (
-            <Zap className="h-5 w-5 shrink-0" aria-hidden />
-          ) : (
-            <Sparkles className="h-5 w-5 shrink-0" aria-hidden />
-          )}
           {boosted ? 'Rip it open, boosted' : 'Rip it open'}
         </button>
         {!canOpen ? (
@@ -242,7 +198,7 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
           type="button"
           onClick={handleSave}
           disabled={saved}
-          className="btn-secondary h-11 flex-1 justify-center"
+          className="btn-secondary h-11 w-full shrink-0 justify-center sm:w-auto sm:flex-1"
         >
           {saved ? (
             <Check className="h-4 w-4 shrink-0" aria-hidden />
@@ -255,9 +211,8 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
           type="button"
           onClick={() => opening.open(pack, modeName)}
           disabled={!canOpen}
-          className="btn-primary h-11 flex-1 justify-center"
+          className="btn-primary h-11 w-full shrink-0 justify-center sm:w-auto sm:flex-1"
         >
-          <Sparkles className="h-4 w-4 shrink-0" aria-hidden />
           Open another
         </button>
       </div>
@@ -271,26 +226,15 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
       variant="stage"
       footer={footer}
       ariaLabel={`${pack.name}, simulated pack`}
-      className={cn(phase.name === 'results' && resultTheme?.modalRing)}
     >
-      <AnimatePresence>
-        {showFlash && (
-          <motion.div
-            initial={{ opacity: 0.9 }}
-            animate={{ opacity: 0 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.25 }}
-            className="pointer-events-none absolute inset-0 z-50 bg-white/70"
-          />
-        )}
-      </AnimatePresence>
-
-      <div className={cn('relative h-full', screenShake && 'animate-screen-shake')}>
+      <div className="relative h-full">
         {phase.name === 'prep' && (
           <div className="flex h-full flex-col justify-start gap-5 pb-2">
             <div>
               <p className="text-[12.5px] text-ink-muted">Simulated · play money</p>
-              <h2 className="mt-1 text-h1">{pack.name}</h2>
+              <h2 className="mt-1 font-display text-[28px] font-medium leading-tight">
+                {pack.name}
+              </h2>
               <p className="mt-1 font-mono text-[17px] tabular-nums text-ink-secondary">
                 {formatCurrency(pack.priceCents / 100)}
                 <span className="ml-1.5 font-sans text-[13px] text-ink-muted">
@@ -309,7 +253,10 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
                 </dd>
               </div>
               <div>
-                <dt className="text-ink-muted">Beats the price</dt>
+                <dt className="text-ink-muted">
+                  <BeatsSwatch />
+                  Beats the price
+                </dt>
                 <dd className="font-mono text-[15px] tabular-nums">
                   {mode.beatCostPercent != null ? formatChance(mode.beatCostPercent) : '—'}
                 </dd>
@@ -326,6 +273,7 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
                 </dd>
               </div>
             </dl>
+            <PackRateStrip brackets={mode.brackets} priceCents={pack.priceCents} />
             <p className="-mt-2 text-[12px] text-ink-muted">
               {mode.expectedValueCents != null && mode.net
                 ? `Worked out exactly from the odds below and today’s pool. One pull in ten nets ${formatCurrency(mode.net.p10Cents / 100, { signed: true })} or worse, one in ten ${formatCurrency(mode.net.p90Cents / 100, { signed: true })} or better.`
@@ -378,15 +326,13 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
 
         {phase.name === 'rolling' && (
           <div className="flex h-full flex-col items-center justify-center gap-6 pb-2">
-            <div
-              className={cn(
-                'relative rounded-lg bg-gradient-to-br p-10 shadow-elevated motion-safe:animate-bounce sm:p-12',
-                tier.gradient
-              )}
-              aria-hidden
-            >
-              <Sparkles className="h-20 w-20 text-white motion-safe:animate-spin sm:h-24 sm:w-24" />
-            </div>
+            <SealedPack
+              name={pack.name}
+              priceCents={pack.priceCents}
+              cardsPerPack={pack.cardsPerPack}
+              boosted={boosted}
+              className="w-[min(46vw,10.5rem)]"
+            />
             <div className="max-w-[44ch] text-center" role="status" aria-live="polite">
               <p className="text-h1">Opening pack…</p>
               <p className="mt-2 text-[13.5px] text-ink-secondary">
@@ -407,12 +353,12 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
                 type="button"
                 onClick={opening.skip}
                 disabled={opening.skipRequested}
-                className="btn-secondary"
+                className="btn-secondary h-11 sm:h-9"
               >
                 <FastForward className="h-4 w-4" aria-hidden />
                 {opening.skipRequested ? 'Animation skipped' : 'Skip animation'}
               </button>
-              <button type="button" onClick={opening.cancel} className="btn-ghost">
+              <button type="button" onClick={opening.cancel} className="btn-ghost h-11 sm:h-9">
                 <X className="h-4 w-4" aria-hidden />
                 Cancel
               </button>
@@ -442,28 +388,34 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
           </div>
         )}
 
-        {phase.name === 'reveal' && legacyPull && revealedPull && (
+        {phase.name === 'reveal' && revealedPull && (
           <div className="relative flex h-full flex-col">
-            <button
-              type="button"
-              onClick={opening.skip}
-              className="btn-secondary absolute right-0 top-0 z-20 h-8 text-[12.5px]"
-            >
-              <FastForward className="h-3.5 w-3.5" aria-hidden />
-              Skip
-            </button>
-            <h3 className="text-h1 mb-4 shrink-0 text-center" role="status" aria-live="polite">
-              {revealedPull.kind === 'slab'
-                ? `${revealedPull.grader || 'PSA'} ${revealedPull.grade || '10'} slab pulled`
-                : 'You pulled'}
-            </h3>
+            <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
+              <h3 className="text-h1" role="status" aria-live="polite">
+                {revealedPull.kind === 'slab'
+                  ? `${revealedPull.grader || 'PSA'} ${revealedPull.grade || '10'} slab pulled`
+                  : 'You pulled'}
+              </h3>
+              <button
+                type="button"
+                onClick={opening.skip}
+                className="btn-secondary h-11 shrink-0 sm:h-9"
+              >
+                <FastForward className="h-4 w-4" aria-hidden />
+                Skip
+              </button>
+            </div>
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
               {use3D ? (
                 <Suspense
                   fallback={
-                    <div className="flex h-full min-h-[400px] w-full items-center justify-center">
-                      <div className="h-12 w-12 animate-spin rounded-full border-2 border-border-default border-t-accent motion-reduce:animate-none" />
-                    </div>
+                    <SealedPack
+                      name={pack.name}
+                      priceCents={pack.priceCents}
+                      cardsPerPack={pack.cardsPerPack}
+                      boosted={boosted}
+                      className="w-[min(46vw,10.5rem)]"
+                    />
                   }
                 >
                   <PackOpeningScene
@@ -475,53 +427,52 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
                   />
                 </Suspense>
               ) : (
-                <motion.div
-                  initial={{ opacity: 0, y: 80, scale: 0.6 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  transition={{ type: 'spring', stiffness: 260, damping: 22 }}
-                  className="relative origin-bottom px-2 pb-4"
+                <motion.figure
+                  initial={{ opacity: 0, y: 16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: MOTION.travel / 1000, ease: [0.23, 1, 0.32, 1] }}
+                  className="flex w-[min(60vw,15rem)] flex-col items-center gap-3"
+                  data-testid="pack-reveal-2d"
                 >
-                  <div
-                    className={cn(
-                      'absolute -inset-4 rounded-xl bg-gradient-to-r opacity-60 blur-2xl motion-safe:animate-pulse',
-                      revealedPull.kind === 'slab'
-                        ? 'from-amber-400 via-yellow-300 to-orange-500'
-                        : rarityGlow(revealedPull.card.rarity)
-                    )}
-                    aria-hidden
+                  <Artwork
+                    card={{
+                      id: revealedPull.card.id,
+                      name: revealedPull.card.name,
+                      images: revealedPull.card.images ?? null,
+                      number: revealedPull.card.number ?? null,
+                      set: revealedPull.card.set
+                        ? { id: revealedPull.card.set.id, name: revealedPull.card.set.name }
+                        : null,
+                    }}
+                    size="large"
+                    priority
                   />
-                  <PackPullCardDisplay
-                    card={revealedPull.card}
-                    isSlab={revealedPull.kind === 'slab'}
-                    rarityClassName={rarityGlow(revealedPull.card.rarity)}
-                    size="reveal"
-                    showSlabEffects={revealedPull.kind === 'slab'}
-                    grader={revealedPull.grader ?? undefined}
-                    grade={revealedPull.grade ?? undefined}
-                    imageClassName="h-auto max-h-[min(60vh,500px)] w-auto max-w-[min(75vw,22rem)]"
-                  />
-                  <p
-                    className={cn(
-                      'absolute bottom-6 left-1/2 -translate-x-1/2 rounded-md px-3 py-1.5 font-mono text-[17px] font-semibold tabular-nums text-primary-foreground',
-                      revealedPull.valueCents > pack.priceCents ? 'bg-gain' : 'bg-loss'
-                    )}
-                  >
-                    {formatCurrency(revealedPull.valueCents / 100)}
-                  </p>
-                </motion.div>
+                  <figcaption className="text-center">
+                    <span className="block font-display text-[20px] leading-tight">
+                      {revealedPull.card.name}
+                    </span>
+                    <span className="mt-1 block font-mono text-[17px] tabular-nums">
+                      {formatCurrency(revealedPull.valueCents / 100)}
+                      <span
+                        className={cn(
+                          'ml-2 text-[13px]',
+                          versusPrice(revealedPull).tone === 'gain' && 'text-gain',
+                          versusPrice(revealedPull).tone === 'loss' && 'text-loss'
+                        )}
+                      >
+                        {versusPrice(revealedPull).label}
+                      </span>
+                    </span>
+                  </figcaption>
+                </motion.figure>
               )}
             </div>
           </div>
         )}
 
-        {phase.name === 'results' && legacyPull && revealedPull && (
-          <div className="flex h-full min-h-0 flex-col gap-3">
-            <div className="min-h-0 flex-1">
-              <PackPullResults
-                packPull={legacyPull}
-                rarityClassName={rarityGlow(revealedPull.card.rarity)}
-              />
-            </div>
+        {phase.name === 'results' && revealedPull && (
+          <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto">
+            <PackPullSheet pull={revealedPull} />
             <p className="shrink-0 text-[12.5px] text-ink-muted" role="status" aria-live="polite">
               Rolled the{' '}
               <span className="font-mono tabular-nums">

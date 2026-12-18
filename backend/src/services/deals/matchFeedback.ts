@@ -22,11 +22,13 @@ export const INCORRECT_MATCH_REASONS = [
   'wrong_card',
   'wrong_set',
   'wrong_print',
+  'wrong_finish',
   'wrong_language',
   'wrong_grade',
   'not_single',
   'proxy_custom',
   'sealed_or_accessory',
+  'damaged',
   'other',
 ] as const;
 
@@ -34,16 +36,22 @@ export type IncorrectMatchReason = (typeof INCORRECT_MATCH_REASONS)[number];
 
 export type MatchVerdict = 'correct' | 'incorrect';
 
-/** What the listing really was, for a rejected match. */
-const REASON_CLASS: Record<IncorrectMatchReason, Exclude<BenchmarkClass, 'exact'>> = {
+/**
+ * What the listing really was, for a rejected match. Null when the reason says
+ * nothing about identity: a damaged copy may well be the right print, so it is
+ * counted as a miss of the feed but never replayed as a wrong-identity case.
+ */
+const REASON_CLASS: Record<IncorrectMatchReason, Exclude<BenchmarkClass, 'exact'> | null> = {
   wrong_card: 'unrelated',
   wrong_set: 'wrong_set',
   wrong_print: 'wrong_print',
+  wrong_finish: 'wrong_print',
   wrong_language: 'wrong_language',
   wrong_grade: 'grade_unclear',
   not_single: 'lot',
   proxy_custom: 'proxy_custom',
   sealed_or_accessory: 'sealed',
+  damaged: null,
   other: 'unrelated',
 };
 
@@ -156,44 +164,92 @@ export function feedbackToLabelled(rows: FeedbackRow[]): LabelledListing[] {
         truth: { class: 'exact', print: card.uniqueIdentifier, grade: stored.grade ?? 'raw' },
       });
     } else if (isReason(row.reason)) {
-      out.push({ ...base, truth: { class: REASON_CLASS[row.reason] } });
+      const cls = REASON_CLASS[row.reason];
+      if (cls) out.push({ ...base, truth: { class: cls } });
     }
   }
   return out;
 }
 
-export async function loadReviewedListings(limit = 5_000): Promise<LabelledListing[]> {
-  const rows = await dbAll<FeedbackRow>(
+/** What people said about the matches they were shown, before any replay. */
+export interface ReviewTally {
+  confirmed: number;
+  rejected: number;
+  /** Rejections by one-tap reason; every reason is present, zero when unused. */
+  byReason: Record<IncorrectMatchReason, number>;
+  /** Confirmed share of everything reviewed. Null when nothing was reviewed. */
+  observedPrecision: number | null;
+}
+
+export function tallyFeedback(rows: Array<Pick<FeedbackRow, 'verdict' | 'reason'>>): ReviewTally {
+  const byReason = Object.fromEntries(INCORRECT_MATCH_REASONS.map((r) => [r, 0])) as Record<
+    IncorrectMatchReason,
+    number
+  >;
+  let confirmed = 0;
+  let rejected = 0;
+  for (const row of rows) {
+    if (row.verdict === 'correct') confirmed += 1;
+    else if (isReason(row.reason)) {
+      rejected += 1;
+      byReason[row.reason] += 1;
+    }
+  }
+  const total = confirmed + rejected;
+  return {
+    confirmed,
+    rejected,
+    byReason,
+    observedPrecision: total > 0 ? Math.round((confirmed / total) * 10_000) / 10_000 : null,
+  };
+}
+
+async function loadFeedbackRows(limit: number): Promise<FeedbackRow[]> {
+  return dbAll<FeedbackRow>(
     `SELECT id, game, ebay_listing_id, verdict, reason, listing_title, item_country, card_json
      FROM deal_match_feedback
      ORDER BY id DESC
      LIMIT ?`,
     [limit]
   );
-  return feedbackToLabelled(rows);
+}
+
+export async function loadReviewedListings(limit = 5_000): Promise<LabelledListing[]> {
+  return feedbackToLabelled(await loadFeedbackRows(limit));
 }
 
 export type BenchmarkSummary = Omit<BenchmarkReport, 'predictions'>;
 
 const summary = ({ predictions: _predictions, ...rest }: BenchmarkReport): BenchmarkSummary => rest;
 
+export interface MatchPrecisionReport {
+  synthetic: BenchmarkSummary;
+  /** Reviewed matches replayed through today's matcher. Null when none can be replayed. */
+  reviewed: BenchmarkSummary | null;
+  /** Confirmed and rejected counts as people recorded them. Null when not requested. */
+  tally: ReviewTally | null;
+}
+
 /**
  * The matcher's precision today: on the hand-labelled synthetic set, and on
- * every match a person has confirmed or rejected.
+ * every match a person has confirmed or rejected. `includeReviewed: false`
+ * returns the synthetic set alone (for readers who are not signed in).
  */
-export async function matchPrecisionReport(): Promise<{
-  synthetic: BenchmarkSummary;
-  reviewed: BenchmarkSummary | null;
-}> {
+export async function matchPrecisionReport(
+  options: { includeReviewed?: boolean } = {}
+): Promise<MatchPrecisionReport> {
   const synthetic = summary(runMatchBenchmark(LABELLED_LISTINGS, BENCHMARK_CATALOG));
-  let reviewedCases: LabelledListing[] = [];
+  if (options.includeReviewed === false) return { synthetic, reviewed: null, tally: null };
+  let rows: FeedbackRow[] = [];
   try {
-    reviewedCases = await loadReviewedListings();
+    rows = await loadFeedbackRows(5_000);
   } catch {
-    reviewedCases = [];
+    rows = [];
   }
+  const reviewedCases = feedbackToLabelled(rows);
   return {
     synthetic,
     reviewed: reviewedCases.length > 0 ? summary(runMatchBenchmark(reviewedCases, [])) : null,
+    tally: tallyFeedback(rows),
   };
 }

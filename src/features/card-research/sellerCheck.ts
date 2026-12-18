@@ -93,6 +93,12 @@ export function evaluateSellerPrice(input: SellerCheckInput): SellerCheckResult 
     next: 'Enter the seller’s price.',
   };
   if (askCents == null || askCents <= 0) return empty;
+  // The engine refuses amounts it cannot hold exactly; a mistyped figure must not take the page down.
+  if (
+    !workableCents(askCents) ||
+    (input.shippingCents != null && !workableCents(input.shippingCents))
+  )
+    return { ...empty, next: 'Check the amounts: one is too large to work out exactly.' };
 
   const delivered = cost.cashCost({
     paidPriceCents: askCents,
@@ -209,6 +215,92 @@ export function evaluateSellerPrice(input: SellerCheckInput): SellerCheckResult 
       high,
     }),
     next: nextAction(verdict, basis.cents, judgedExtra),
+  };
+}
+
+function workableCents(c: number): boolean {
+  return Number.isSafeInteger(c) && c >= 0 && cost.isWorkableDollars(c / 100);
+}
+
+/** One graded outcome for a copy bought at the seller's price. */
+export interface GradedLine {
+  key: string;
+  label: string;
+  saleCents: number | null;
+  /** Every grading cost for this outcome; null while a fee has no schedule and none was entered. */
+  gradingCents: number | null;
+  /** After paying the seller and grading; null while the delivered price or a cost is unknown. */
+  profitCents: number | null;
+  /** Against reselling raw at the basis. Needs no purchase price. */
+  vsRawCents: number | null;
+}
+
+export interface RawVersusGraded {
+  raw: { saleCents: number; netCents: number; profitCents: number | null };
+  graded: GradedLine[];
+}
+
+export interface RawVersusGradedInput {
+  askCents: number;
+  /** Buyer shipping; null while an online seller has not said. */
+  shippingCents: number | null;
+  taxCents: number;
+  basisCents: number;
+  grader: string;
+  /** Priced graded outcomes for this print, best grade first. */
+  slabs: Array<{ key: string; label: string; cents: number }>;
+  /** Defaults to the shared engine's editable estimates. */
+  assumptions?: cost.CostAssumptions;
+  /** A grading fee the collector typed; otherwise the grader's schedule, when there is one. */
+  gradingFeeCents?: number | null;
+  insuranceCents?: number | null;
+}
+
+/**
+ * Raw against graded for a copy bought at the seller's price, through the
+ * shared cost engine: resell raw at the basis, or grade and sell each slab.
+ * null when there is nothing to compare or an amount is out of the engine's
+ * exact range.
+ */
+export function rawVersusGraded(input: RawVersusGradedInput): RawVersusGraded | null {
+  if (input.slabs.length === 0 || input.basisCents <= 0 || input.askCents <= 0) return null;
+  const amounts = [
+    input.askCents,
+    input.basisCents,
+    input.taxCents,
+    ...input.slabs.map((s) => s.cents),
+  ];
+  if (input.shippingCents != null) amounts.push(input.shippingCents);
+  if (!amounts.every(workableCents)) return null;
+  const { result } = cost.quoteGradeDecision({
+    position: 'prospective',
+    grader: input.grader,
+    // Postage unstated online: what you would pay is unknown, so profit stays unknown.
+    paidPriceCents: input.shippingCents == null ? null : input.askCents,
+    buyerShippingCents: input.shippingCents,
+    purchaseTaxCents: input.taxCents,
+    rawPriceCents: input.basisCents,
+    outcomes: input.slabs.map((s) => ({ key: s.key, label: s.label, salePriceCents: s.cents })),
+    ...(input.assumptions ? { assumptions: input.assumptions } : {}),
+    serviceFeeOverrideCents: input.gradingFeeCents ?? null,
+    ...(input.insuranceCents != null ? { insuranceCents: input.insuranceCents } : {}),
+    batchSize: 1,
+  });
+  if (!result.sellRaw) return null;
+  return {
+    raw: {
+      saleCents: result.sellRaw.salePriceCents,
+      netCents: result.sellRaw.sale.netCents,
+      profitCents: result.sellRaw.profitCents,
+    },
+    graded: result.outcomes.map((o) => ({
+      key: o.key,
+      label: o.label,
+      saleCents: o.salePriceCents,
+      gradingCents: o.grading.totalCents,
+      profitCents: o.gradeProfitCents,
+      vsRawCents: o.gradingAdvantageCents,
+    })),
   };
 }
 

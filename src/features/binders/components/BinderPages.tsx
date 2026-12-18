@@ -7,93 +7,168 @@ import {
   type ReactNode,
 } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ChevronLeft, ChevronRight, Maximize2, Replace } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, MoreHorizontal } from 'lucide-react';
 import { CardArt } from '../../../components/exchange/CardArt';
 import type { Binder } from '../types';
-import { type Pocket, layoutPages, pocketCard } from '../binderLayout';
+import {
+  type Pocket,
+  dimsOf,
+  layoutPages,
+  moveWithin,
+  pocketCard,
+  pocketKind,
+  pocketPlace,
+} from '../binderLayout';
 import { coverFor, type BinderCover } from '../binderCovers';
-import { useIsMobileViewport, usePrefersReducedMotion } from '../../../hooks/useMotionPreferences';
+import { usePrefersReducedMotion } from '../../../hooks/useMotionPreferences';
 import { cn } from '@/lib/utils';
 
-function pocketLabel(p: Pocket): string {
-  const where = `Page ${Math.floor(p.index / 9) + 1}, pocket ${(p.index % 9) + 1}`;
-  return p.card ? `${where}: ${p.card.cardName ?? p.card.cardId ?? 'card'}` : `${where}: empty`;
+/** Screen-reader and tooltip text for a pocket: where it is and what is in it. */
+export function pocketLabel(p: Pocket, perPage = 9): string {
+  const { page, pocket } = pocketPlace(p.index, perPage);
+  const where = `Page ${page}, pocket ${pocket}`;
+  const name = p.card?.cardName ?? p.card?.cardId ?? 'card';
+  const kind = pocketKind(p.slot);
+  const lock = p.slot?.locked ? ', locked' : '';
+  if (kind === 'empty') return `${where}: empty`;
+  if (kind === 'vacant') return `${where}: open since ${name} was sold${lock}`;
+  if (kind === 'owned') return `${where}: ${name}, ${p.slot?.mirror ? 'mirror of a copy placed elsewhere' : 'your copy'}${lock}`;
+  return `${where}: ${name}, planned${lock}`;
 }
 
-/** A pocket: the card behind a clear sleeve (lip, gloss, edge), or an empty sleeve. */
-export function PocketFace({ pocket, small = false }: { pocket: Pocket; small?: boolean }) {
+/** The short caption under a pocket: what kind of pocket it is, in words. */
+function PocketCaption({ pocket }: { pocket: Pocket }) {
+  const kind = pocketKind(pocket.slot);
+  if (kind === 'empty') return <span className="text-ink-faint">Empty</span>;
+  const locked = pocket.slot?.locked;
+  const text =
+    kind === 'owned'
+      ? pocket.slot?.mirror
+        ? 'Mirror'
+        : 'Owned'
+      : kind === 'vacant'
+        ? pocket.slot?.vacancyReason === 'sold'
+          ? 'Sold, kept open'
+          : 'Open'
+        : 'Planned';
   return (
     <span
-      className={cn('sleeve relative block aspect-[63/88] w-full', !pocket.card && 'sleeve-empty')}
+      className={cn(
+        'inline-flex min-w-0 items-center gap-1',
+        kind === 'owned' && !pocket.slot?.mirror && 'text-gold',
+        kind === 'vacant' && 'text-warn',
+        kind === 'planned' && 'text-ink-muted',
+        pocket.slot?.mirror && 'text-ink-secondary'
+      )}
     >
-      {pocket.card ? (
-        <CardArt card={pocketCard(pocket)} flat className="rounded-[3.5%/2.5%]" />
+      {locked ? <Lock className="h-3 w-3 shrink-0" aria-hidden /> : null}
+      <span className="truncate">{text}</span>
+    </span>
+  );
+}
+
+/** A pocket: the card behind a clear sleeve, a planned print (faded), a vacancy, or an empty sleeve. */
+export function PocketFace({
+  pocket,
+  small = false,
+  caption = false,
+}: {
+  pocket: Pocket;
+  small?: boolean;
+  caption?: boolean;
+}) {
+  const kind = pocketKind(pocket.slot);
+  return (
+    <span className="block">
+      <span
+        className={cn(
+          'sleeve relative block aspect-[63/88] w-full',
+          (kind === 'empty' || kind === 'vacant') && 'sleeve-empty',
+          kind === 'planned' && 'outline-dashed outline-1 -outline-offset-2 outline-[var(--rule-strong)]'
+        )}
+      >
+        {pocket.card && kind !== 'empty' ? (
+          <span
+            className={cn(
+              'block h-full w-full',
+              kind === 'planned' && 'opacity-60',
+              kind === 'vacant' && 'opacity-[0.18] grayscale'
+            )}
+          >
+            <CardArt card={pocketCard(pocket)} flat className="rounded-[3.5%/2.5%]" />
+          </span>
+        ) : null}
+        {!small ? <span aria-hidden className="sleeve-gloss" /> : null}
+      </span>
+      {caption ? (
+        <span className="mt-1 flex h-4 items-center text-[11px] leading-none">
+          <PocketCaption pocket={pocket} />
+        </span>
       ) : null}
-      {!small ? <span aria-hidden className="sleeve-gloss" /> : null}
     </span>
   );
 }
 
 /** Small read-only first page used on album covers. */
-export function PagePreview({ binder }: { binder: Binder }) {
-  const [first] = layoutPages(binder);
+export function PagePreview({ binder, page = 0 }: { binder: Binder; page?: number }) {
+  const pages = layoutPages(binder);
+  const dims = dimsOf(binder);
   return (
-    <div className="grid grid-cols-3 gap-1">
-      {first.map((p) => (
+    <div
+      className="grid gap-1"
+      style={{ gridTemplateColumns: `repeat(${dims.cols}, minmax(0, 1fr))` }}
+    >
+      {(pages[page] ?? pages[0]).map((p) => (
         <PocketFace key={p.index} pocket={p} small />
       ))}
     </div>
   );
 }
 
-/** Arrow-key movement across a grid of `cols` columns and 3 rows. */
-function moveIn(pos: number, key: string, cols: number): number {
-  const row = Math.floor(pos / cols);
-  const col = pos % cols;
-  switch (key) {
-    case 'ArrowLeft':
-      return col > 0 ? pos - 1 : pos;
-    case 'ArrowRight':
-      return col < cols - 1 ? pos + 1 : pos;
-    case 'ArrowUp':
-      return row > 0 ? pos - cols : pos;
-    case 'ArrowDown':
-      return row < 2 ? pos + cols : pos;
-    case 'Home':
-      return 0;
-    case 'End':
-      return cols * 3 - 1;
-    default:
-      return pos;
-  }
+export interface BinderPagesProps {
+  binder: Binder;
+  /** Pages shown at once: 2 facing pages on wide screens, 1 on phones. */
+  per: 1 | 2;
+  spread: number;
+  onSpread: (spread: number) => void;
+  busy: boolean;
+  /** Drop, tap-to-tap or keyboard move of a card onto another pocket. Returns an error or null. */
+  onMove: (from: Pocket, to: Pocket) => Promise<string | null>;
+  /** Open the pocket's actions (move to, lock, fill with a copy, remove). */
+  onOpenPocket?: (p: Pocket) => void;
+  onZoom?: (p: Pocket) => void;
+  onToggleLock?: (p: Pocket) => void;
+  selectMode?: boolean;
+  selected?: ReadonlySet<number>;
+  onToggleSelect?: (p: Pocket) => void;
 }
 
 /**
  * The binder: an open album. On wide screens two pages face each other
- * across a ringed spine; on phones it is one page. Pages turn like paper.
- * Rearrange by dragging a card onto another, or with the keyboard: focus a
- * pocket, Enter to pick it up, arrows to move, Enter to swap, Escape to
- * cancel. Every swap is saved straight away.
+ * across a ringed spine; on phones it is one page with thumb-reach page
+ * buttons. Rearrange by dragging a card onto another pocket, by tapping a
+ * card then a pocket, or with the keyboard: Enter picks a card up, arrows
+ * move, Enter puts it down (swapping with what is there), Escape cancels,
+ * L locks, M opens the pocket's actions.
  */
 export function BinderPages({
   binder,
-  onSwap,
+  per,
+  spread,
+  onSpread,
   busy,
+  onMove,
+  onOpenPocket,
   onZoom,
-  onReplace,
-}: {
-  binder: Binder;
-  onSwap: (a: Pocket, b: Pocket) => Promise<string | null>;
-  busy: boolean;
-  onZoom?: (p: Pocket) => void;
-  onReplace?: (p: Pocket) => void;
-}) {
+  onToggleLock,
+  selectMode = false,
+  selected,
+  onToggleSelect,
+}: BinderPagesProps) {
   const reduced = usePrefersReducedMotion();
-  const single = useIsMobileViewport(1023);
-  const per = single ? 1 : 2;
+  const dims = dimsOf(binder);
   const pages = layoutPages(binder);
   const spreads = Math.max(1, Math.ceil(pages.length / per));
-  const [spread, setSpread] = useState(0);
   const [turn, setTurn] = useState<{ from: number; to: number } | null>(null);
   const [focus, setFocus] = useState(0);
   const [held, setHeld] = useState<Pocket | null>(null);
@@ -108,57 +183,86 @@ export function BinderPages({
     window.addEventListener('tcg:binder-cover', sync);
     return () => window.removeEventListener('tcg:binder-cover', sync);
   }, [binder.id]);
-  useEffect(() => setSpread((s) => Math.min(s, spreads - 1)), [spreads]);
+  useEffect(() => {
+    if (spread > spreads - 1) onSpread(spreads - 1);
+  }, [spread, spreads, onSpread]);
+  useEffect(() => {
+    if (selectMode) setHeld(null);
+  }, [selectMode]);
 
+  const current = Math.min(spread, spreads - 1);
   const pagesOf = (s: number) => pages.slice(s * per, s * per + per);
-  const visible = pagesOf(spread);
-  const cols = 3 * per;
-  // Flatten the visible spread to a cols×3 grid for keyboard movement.
+  const visible = pagesOf(current);
+  const cols = dims.cols * per;
+  // Flatten the visible spread to a cols x rows grid for keyboard movement.
   const grid: Pocket[] = [];
-  for (let r = 0; r < 3; r++)
+  for (let r = 0; r < dims.rows; r++)
     for (let pg = 0; pg < per; pg++)
-      for (let c = 0; c < 3; c++) {
-        const p = visible[pg]?.[r * 3 + c];
+      for (let c = 0; c < dims.cols; c++) {
+        const p = visible[pg]?.[r * dims.cols + c];
         if (p) grid.push(p);
       }
 
   const goSpread = (n: number) => {
     const next = Math.max(0, Math.min(spreads - 1, n));
-    if (next === spread || turn) return;
+    if (next === current || turn) return;
     setAnnounce(
       `Page ${next * per + 1}${per === 2 && pages[next * per + 1] ? ` and ${next * per + 2}` : ''} of ${pages.length}${held ? `. Holding ${held.card?.cardName}` : ''}`
     );
     if (reduced) {
-      setSpread(next);
+      onSpread(next);
       return;
     }
-    setTurn({ from: spread, to: next });
+    setTurn({ from: current, to: next });
   };
 
   const drop = async (from: Pocket, to: Pocket) => {
     if (from.index === to.index) return;
-    const err = await onSwap(from, to);
+    const err = await onMove(from, to);
+    const place = pocketPlace(to.index, dims.perPage);
     setAnnounce(
-      err ?? `Swapped ${from.card?.cardName ?? 'card'} with ${to.card?.cardName ?? 'card'}. Saved.`
+      err ??
+        `Moved ${from.card?.cardName ?? 'card'} to page ${place.page}, pocket ${place.pocket}. Saved.`
     );
+  };
+
+  const activate = (p: Pocket) => {
+    if (selectMode) {
+      if (p.slot) onToggleSelect?.(p);
+      return;
+    }
+    if (held) {
+      const from = held;
+      setHeld(null);
+      void drop(from, p);
+      return;
+    }
+    if (p.slot && p.card && pocketKind(p.slot) !== 'vacant') {
+      if (p.slot.locked) {
+        setAnnounce('That pocket is locked. Unlock it to move the card.');
+        onOpenPocket?.(p);
+        return;
+      }
+      setHeld(p);
+      setAnnounce(
+        `Picked up ${p.card.cardName}. Choose a pocket to put it in, or press Escape to cancel.`
+      );
+      return;
+    }
+    onOpenPocket?.(p);
   };
 
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, pos: number) => {
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
-      const next = moveIn(pos, e.key, cols);
-      if (
-        next === pos &&
-        e.key === 'ArrowRight' &&
-        pos % cols === cols - 1 &&
-        spread < spreads - 1
-      ) {
-        goSpread(spread + 1);
+      const next = moveWithin(pos, e.key, cols, dims.rows);
+      if (next === pos && e.key === 'ArrowRight' && pos % cols === cols - 1 && current < spreads - 1) {
+        goSpread(current + 1);
         setFocus(pos - (cols - 1));
         return;
       }
-      if (next === pos && e.key === 'ArrowLeft' && pos % cols === 0 && spread > 0) {
-        goSpread(spread - 1);
+      if (next === pos && e.key === 'ArrowLeft' && pos % cols === 0 && current > 0) {
+        goSpread(current - 1);
         setFocus(pos + (cols - 1));
         return;
       }
@@ -166,34 +270,31 @@ export function BinderPages({
       refs.current[next]?.focus();
       return;
     }
+    const pocket = grid[pos];
     if (e.key === 'Escape' && held) {
       e.preventDefault();
       setHeld(null);
       setAnnounce('Move cancelled.');
       return;
     }
+    if ((e.key === 'l' || e.key === 'L') && pocket?.slot && onToggleLock) {
+      e.preventDefault();
+      onToggleLock(pocket);
+      return;
+    }
+    if ((e.key === 'm' || e.key === 'M') && pocket && onOpenPocket) {
+      e.preventDefault();
+      onOpenPocket(pocket);
+      return;
+    }
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      const pocket = grid[pos];
-      if (!held) {
-        if (!pocket?.card) {
-          setAnnounce('This pocket is empty. Pick up a card first.');
-          return;
-        }
-        setHeld(pocket);
-        setAnnounce(
-          `Picked up ${pocket.card.cardName}. Move to another card and press Enter to swap, or Escape to cancel.`
-        );
-      } else if (pocket) {
-        const from = held;
-        setHeld(null);
-        void drop(from, pocket);
-      }
+      if (pocket) activate(pocket);
     }
   };
 
   const dragProps = (p: Pocket) => ({
-    draggable: Boolean(p.card) && !busy,
+    draggable: Boolean(p.card) && !busy && !selectMode && !p.slot?.locked && pocketKind(p.slot) !== 'vacant',
     onDragStart: (e: DragEvent) => {
       setDragFrom(p);
       e.dataTransfer.effectAllowed = 'move';
@@ -225,28 +326,33 @@ export function BinderPages({
   ): ReactNode => (
     <div
       className={cn(
-        'binder-page relative h-full p-3 sm:p-5',
+        'binder-page relative h-full p-3 pb-7 sm:p-5 sm:pb-8',
         side === 'left' && 'rounded-l-xl',
         side === 'right' && 'rounded-r-xl',
         side === 'single' && 'rounded-xl'
       )}
     >
       {page ? (
-        <div className="grid grid-cols-3 gap-2.5 sm:gap-3.5">
+        <div
+          className="grid gap-x-2.5 gap-y-1.5 sm:gap-x-3.5 sm:gap-y-2"
+          style={{ gridTemplateColumns: `repeat(${dims.cols}, minmax(0, 1fr))` }}
+          role="row"
+        >
           {page.map((p) => {
             const gridPos = grid.indexOf(p);
             const isHeld = held?.index === p.index;
             const isOver = overIndex === p.index && dragFrom?.index !== p.index;
-            if (!interactive) return <PocketFace key={p.index} pocket={p} />;
+            const isSelected = Boolean(selected?.has(p.index));
+            if (!interactive) return <PocketFace key={p.index} pocket={p} caption />;
             return (
-              <div key={p.index} role="gridcell" className="group/pocket relative">
+              <div key={p.index} role="gridcell" className="group/pocket relative min-w-0">
                 <motion.div
                   animate={
                     isHeld && !reduced
-                      ? { y: -10, rotate: -2, scale: 1.04 }
-                      : { y: 0, rotate: 0, scale: 1 }
+                      ? { y: -8, scale: 1.04 }
+                      : { y: 0, scale: 1 }
                   }
-                  transition={{ type: 'spring', stiffness: 380, damping: 24 }}
+                  transition={{ duration: 0.16, ease: [0.2, 0.8, 0.2, 1] }}
                 >
                   <button
                     ref={(el) => {
@@ -257,54 +363,33 @@ export function BinderPages({
                     onFocus={() => setFocus(gridPos)}
                     onKeyDown={(e) => onKey(e, gridPos)}
                     onDoubleClick={() => p.card && onZoom?.(p)}
-                    onClick={() => {
-                      if (held) {
-                        const from = held;
-                        setHeld(null);
-                        void drop(from, p);
-                      } else if (p.card) {
-                        setHeld(p);
-                        setAnnounce(`Picked up ${p.card.cardName}. Choose another card to swap.`);
-                      }
-                    }}
-                    aria-pressed={isHeld}
-                    aria-label={`${pocketLabel(p)}${isHeld ? ', picked up' : ''}`}
+                    onClick={() => activate(p)}
+                    aria-pressed={selectMode ? isSelected : isHeld}
+                    aria-label={`${pocketLabel(p, dims.perPage)}${isHeld ? ', picked up' : ''}${isSelected ? ', selected' : ''}`}
                     className={cn(
-                      'block w-full rounded-[4.6%/3.3%]',
-                      p.card && 'cursor-grab active:cursor-grabbing',
+                      'block w-full rounded-[4.6%/3.3%] text-left',
+                      p.card && !selectMode && !p.slot?.locked && 'cursor-grab active:cursor-grabbing',
                       isHeld &&
                         'shadow-[0_18px_30px_-12px_rgba(0,0,0,0.6)] outline outline-2 outline-offset-2 outline-accent',
+                      isSelected && 'outline outline-2 outline-offset-2 outline-accent',
                       isOver && 'outline outline-2 outline-offset-2 outline-[var(--gold-line)]',
                       dragFrom?.index === p.index && 'opacity-40'
                     )}
                     {...dragProps(p)}
                   >
-                    <PocketFace pocket={p} />
+                    <PocketFace pocket={p} caption />
                   </button>
                 </motion.div>
-                {p.card && (onZoom || onReplace) ? (
-                  <div className="absolute right-1 top-1 flex gap-1 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within/pocket:opacity-100 [@media(hover:hover)]:group-hover/pocket:opacity-100">
-                    {onZoom ? (
-                      <button
-                        type="button"
-                        onClick={() => onZoom(p)}
-                        className="grid h-7 w-7 place-items-center rounded-full bg-black/60 text-white backdrop-blur hover:bg-black/80"
-                        aria-label={`Zoom into ${p.card.cardName}`}
-                      >
-                        <Maximize2 className="h-3.5 w-3.5" aria-hidden />
-                      </button>
-                    ) : null}
-                    {onReplace ? (
-                      <button
-                        type="button"
-                        onClick={() => onReplace(p)}
-                        className="grid h-7 w-7 place-items-center rounded-full bg-black/60 text-white backdrop-blur hover:bg-black/80"
-                        aria-label={`Replace ${p.card.cardName}`}
-                      >
-                        <Replace className="h-3.5 w-3.5" aria-hidden />
-                      </button>
-                    ) : null}
-                  </div>
+                {onOpenPocket && !selectMode ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPocket(p)}
+                    tabIndex={-1}
+                    className="absolute right-1 top-1 grid h-8 w-8 place-items-center rounded-full bg-black/55 text-white transition-opacity hover:bg-black/75 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within/pocket:opacity-100 [@media(hover:hover)]:group-hover/pocket:opacity-100"
+                    aria-label={`Actions for page ${pocketPlace(p.index, dims.perPage).page}, pocket ${pocketPlace(p.index, dims.perPage).pocket}`}
+                  >
+                    <MoreHorizontal className="h-4 w-4" aria-hidden />
+                  </button>
                 ) : null}
               </div>
             );
@@ -316,10 +401,10 @@ export function BinderPages({
         </div>
       )}
       <span
-        className="absolute bottom-2 font-mono text-[10.5px] text-ink-faint"
+        className="absolute bottom-2 font-mono text-[10.5px] text-ink-muted"
         style={side === 'left' ? { left: 14 } : { right: 14 }}
       >
-        {page ? Math.floor(page[0].index / 9) + 1 : ''}
+        {page ? Math.floor(page[0].index / dims.perPage) + 1 : ''}
       </span>
     </div>
   );
@@ -334,43 +419,61 @@ export function BinderPages({
       : [pagesOf(turn.to)[0]]
     : visible;
 
+  const counter =
+    per === 2
+      ? `Pages ${current * 2 + 1}–${Math.min(pages.length, current * 2 + 2)} of ${pages.length}`
+      : `Page ${current + 1} of ${pages.length}`;
+
+  const nav = (where: 'top' | 'thumb') => (
+    <div
+      className={cn(
+        'flex items-center justify-between gap-3',
+        where === 'top' && 'mb-4 hidden lg:flex',
+        where === 'thumb' &&
+          'sticky bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-20 mt-4 rounded-full border border-border-subtle bg-surface-raised/95 p-1.5 shadow-sm backdrop-blur lg:hidden'
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => goSpread(current - 1)}
+        disabled={current === 0 || Boolean(turn)}
+        className="btn-secondary h-11 min-w-11 rounded-full disabled:opacity-40"
+        aria-label="Previous page"
+      >
+        <ChevronLeft className="h-4 w-4" aria-hidden />
+        <span className="hidden sm:inline">Previous</span>
+      </button>
+      <p className="font-mono text-[13px] tabular-nums text-ink-secondary" aria-live="polite">
+        {counter}
+      </p>
+      <button
+        type="button"
+        onClick={() => goSpread(current + 1)}
+        disabled={current >= spreads - 1 || Boolean(turn)}
+        className="btn-secondary h-11 min-w-11 rounded-full disabled:opacity-40"
+        aria-label="Next page"
+      >
+        <span className="hidden sm:inline">Next</span>
+        <ChevronRight className="h-4 w-4" aria-hidden />
+      </button>
+    </div>
+  );
+
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() => goSpread(spread - 1)}
-          disabled={spread === 0 || Boolean(turn)}
-          className="btn-secondary h-10 rounded-full disabled:opacity-40"
-        >
-          <ChevronLeft className="h-4 w-4" aria-hidden />
-          Previous
-        </button>
-        <p className="font-mono text-[13px] tabular-nums text-ink-secondary">
-          {per === 2
-            ? `Pages ${spread * 2 + 1}–${Math.min(pages.length, spread * 2 + 2)}`
-            : `Page ${spread + 1}`}{' '}
-          of {pages.length}
-        </p>
-        <button
-          type="button"
-          onClick={() => goSpread(spread + 1)}
-          disabled={spread >= spreads - 1 || Boolean(turn)}
-          className="btn-secondary h-10 rounded-full disabled:opacity-40"
-        >
-          Next
-          <ChevronRight className="h-4 w-4" aria-hidden />
-        </button>
-      </div>
+      {nav('top')}
 
       {/* The open album, framed by its cover. */}
       <div
         className="binder-shell mx-auto rounded-[22px] p-2.5 sm:p-3.5"
-        style={{ background: cover.bg, maxWidth: per === 2 ? '68rem' : '34rem' }}
+        style={{
+          background: cover.bg,
+          maxWidth: per === 2 ? (dims.cols === 2 ? '52rem' : '68rem') : dims.cols === 2 ? '26rem' : '34rem',
+        }}
       >
         <div
           role="grid"
-          aria-label={`${binder.name}, ${per === 2 ? `pages ${spread * 2 + 1} and ${spread * 2 + 2}` : `page ${spread + 1}`}`}
+          aria-label={`${binder.name}, ${per === 2 ? `pages ${current * 2 + 1} and ${current * 2 + 2}` : `page ${current + 1}`}`}
           aria-busy={busy}
           className="relative grid [perspective:2200px]"
           style={{ gridTemplateColumns: per === 2 ? '1fr 1fr' : '1fr' }}
@@ -399,9 +502,9 @@ export function BinderPages({
                 }
                 initial={{ rotateY: 0 }}
                 animate={{ rotateY: forward ? -180 : 180 }}
-                transition={{ duration: 0.75, ease: [0.645, 0.045, 0.355, 1] }}
+                transition={{ duration: 0.42, ease: [0.645, 0.045, 0.355, 1] }}
                 onAnimationComplete={() => {
-                  setSpread(turn.to);
+                  onSpread(turn.to);
                   setTurn(null);
                   requestAnimationFrame(() =>
                     refs.current[Math.min(focus, grid.length - 1)]?.focus()
@@ -418,13 +521,6 @@ export function BinderPages({
                     per === 2 ? (forward ? 'right' : 'left') : 'single',
                     false
                   )}
-                  <motion.div
-                    aria-hidden
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-l from-black/30 to-transparent"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: [0, 0.8, 0] }}
-                    transition={{ duration: 0.75 }}
-                  />
                 </div>
                 <div className="absolute inset-0 [backface-visibility:hidden] [transform:rotateY(180deg)]">
                   {per === 2 ? (
@@ -443,9 +539,12 @@ export function BinderPages({
         </div>
       </div>
 
+      {nav('thumb')}
+
       <p className="mx-auto mt-4 max-w-[46rem] text-center text-[12.5px] text-ink-muted">
-        Drag a card onto another to swap them; each swap is saved. Keyboard: Enter picks a card up,
-        arrows move, Enter swaps. Double-click a card to zoom in.
+        {selectMode
+          ? 'Tap cards to select them, then choose what to do with them.'
+          : 'Drag a card to another pocket, or tap a card and then a pocket. Keyboard: Enter picks up and puts down, arrows move, L locks, M opens a pocket’s actions.'}
       </p>
       <div aria-live="polite" className="sr-only">
         {announce}

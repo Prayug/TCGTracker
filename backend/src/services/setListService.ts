@@ -156,21 +156,28 @@ export const getEnrichedSets = async (): Promise<EnrichedPokemonSet[]> => {
 export const enrichSetById = async (setId: string): Promise<EnrichedPokemonSet | null> => {
   const hasMeta = await loadSetMeta();
 
-  const row = await new Promise<RawSetRow | undefined>((resolve, reject) => {
-    getDb().get(
-      `
-      SELECT setId as id, setName as name, MAX(setReleaseDate) as releaseDate, COUNT(*) as total
+  const lookup = (withLanguage: boolean) =>
+    new Promise<RawSetRow | undefined>((resolve, reject) => {
+      getDb().get(
+        `
+      SELECT setId as id, setName as name, MAX(setReleaseDate) as releaseDate, COUNT(*) as total,
+        ${withLanguage ? "SUM(CASE WHEN language = 'ja' THEN 1 ELSE 0 END)" : 'NULL'} as jaCount
       FROM catalog_cards
       WHERE setId = ? OR setName = ?
       GROUP BY setId, setName
       LIMIT 1
       `,
-      [setId, setId],
-      (err, result) => {
-        if (err) reject(err);
-        else resolve(result as RawSetRow | undefined);
-      }
-    );
+        [setId, setId],
+        (err, result) => {
+          if (err) reject(err);
+          else resolve(result as RawSetRow | undefined);
+        }
+      );
+    });
+  // Older catalogs have no language column; the set is then described without one.
+  const row = await lookup(true).catch((err) => {
+    if (isMissingLanguageColumn(err)) return lookup(false);
+    throw err;
   });
 
   if (!row) return null;
@@ -196,5 +203,6 @@ export const enrichSetById = async (setId: string): Promise<EnrichedPokemonSet |
     era,
     eraLabel: getEraLabel(era),
     images: resolveSetImages(apiMeta?.images, apiMeta?.id || normalizedId || row.id),
+    ...(setLanguageOf(row) ? { language: setLanguageOf(row) } : {}),
   };
 };

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { EraExplorer } from './EraExplorer';
+import { RecentSearchChips } from './RecentSearchChips';
 import { GradeComparisonStage } from '../market/components/GradeComparisonStage';
 import { fetchTopGradedPremiums, type GradedSpreadRow } from '../../services/gradedPricesApi';
 import { Link, useNavigate } from 'react-router-dom';
@@ -150,10 +151,16 @@ export function DiscoverShowcase({
   search,
   onSearch,
   onAdvanced,
+  advancedOpen = false,
+  advancedAs = 'rail',
 }: {
   search: ReactNode;
   onSearch: (q: string, patch?: Record<string, string>) => void;
   onAdvanced: () => void;
+  /** The filter panel is open (the URL has panel=filters). */
+  advancedOpen?: boolean;
+  /** Wide screens open the filter rail beside the results; phones open a dialog. */
+  advancedAs?: 'rail' | 'dialog';
 }) {
   const { game, isOnePiece } = useGame();
   const trending = useTrending(game);
@@ -169,11 +176,20 @@ export function DiscoverShowcase({
               source and date.
             </p>
           </div>
-          <button type="button" onClick={onAdvanced} className="btn-ghost -mr-2 text-[13px]">
+          <button
+            type="button"
+            onClick={onAdvanced}
+            data-filters-trigger
+            aria-expanded={advancedOpen}
+            aria-controls={advancedAs === 'rail' && advancedOpen ? 'catalog-rail' : undefined}
+            aria-haspopup={advancedAs === 'dialog' ? 'dialog' : undefined}
+            className="btn-ghost -mr-2 min-h-[44px] text-[13px] lg:min-h-0"
+          >
             <SlidersHorizontal className="h-4 w-4" aria-hidden /> Filters
           </button>
         </div>
         <div className="max-w-[44rem]">{search}</div>
+        <RecentSearchChips game={game} onSearch={onSearch} />
         <WaysIn onSearch={onSearch} />
       </header>
 

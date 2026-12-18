@@ -232,6 +232,50 @@ def test_repeat_with_the_same_operation_id_is_not_recomputed(client, front_photo
     assert a["grading"] == b["grading"]
 
 
+def _multipart(boundary: str, fields: dict[str, str], files: dict[str, bytes]) -> bytes:
+    out = b""
+    for name, value in fields.items():
+        out += f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+    for name, data in files.items():
+        out += (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{name}.jpg"\r\n'
+            "Content-Type: image/jpeg\r\n\r\n"
+        ).encode() + data + b"\r\n"
+    return out + f"--{boundary}--\r\n".encode()
+
+
+def test_a_multipart_retry_with_a_fresh_boundary_is_replayed(client, front_photo, stub_grader):
+    # Browsers and HTTP clients pick a new multipart boundary for every send, so
+    # a genuine retry differs in its raw bytes. It must replay, not conflict.
+    op = str(uuid.uuid4())
+    jpeg = synth.to_jpeg_bytes(front_photo[0])
+    responses = []
+    for boundary in ("----retry-boundary-one", "----retry-boundary-two"):
+        body = _multipart(boundary, {"cardName": "Invented"}, {"image": jpeg})
+        responses.append(
+            client.post(
+                "/api/grade-card",
+                data=body,
+                content_type=f"multipart/form-data; boundary={boundary}",
+                headers={"X-Operation-Id": op},
+            )
+        )
+    first, second = responses
+    assert first.status_code == 200, first.get_json()
+    assert second.status_code == 200, second.get_json()
+    assert second.get_json()["replayed"] is True
+    assert len(stub_grader) == 1
+    # A different photo under the same id is still a conflict.
+    other = _multipart("----retry-boundary-three", {"cardName": "Invented"}, {"image": jpeg[:-200] + b"\x00" * 200})
+    third = client.post(
+        "/api/grade-card",
+        data=other,
+        content_type="multipart/form-data; boundary=----retry-boundary-three",
+        headers={"X-Operation-Id": op},
+    )
+    assert third.status_code == 409 and third.get_json()["code"] == "operation_id_conflict"
+
+
 def test_without_an_operation_id_each_request_computes(client, front_photo, stub_grader):
     payload = {"image": _b64(front_photo[0])}
     client.post("/api/grade-card", json=payload)

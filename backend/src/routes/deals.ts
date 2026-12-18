@@ -79,8 +79,11 @@ const asyncHandler =
   (fn: (req: AuthRequest, res: Response) => Promise<unknown>) =>
   (req: AuthRequest, res: Response) => {
     fn(req, res).catch((err: Error) => {
+      // A malformed query or body is the caller's mistake, not a server fault.
+      if (err instanceof z.ZodError) return fail(res, 'Invalid deals request', 400);
       logger.error('Deals route error', { error: err.message });
-      fail(res, err.message, 500);
+      // Internal messages (SQL, file paths) stay in the log.
+      return fail(res, 'Deals are unavailable right now', 500);
     });
   };
 
@@ -212,12 +215,15 @@ router.post(
   })
 );
 
-/** Per-class precision and recall: the synthetic set, and matches people reviewed. */
+/**
+ * Per-class precision and recall: the synthetic set for everyone, plus the
+ * matches people reviewed (aggregate counts) for signed-in readers.
+ */
 router.get(
   '/match-precision',
-  authenticate,
-  asyncHandler(async (_req, res) => {
-    return ok(res, await matchPrecisionReport());
+  optionalAuth,
+  asyncHandler(async (req, res) => {
+    return ok(res, await matchPrecisionReport({ includeReviewed: Boolean(req.user) }));
   })
 );
 

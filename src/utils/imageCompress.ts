@@ -67,6 +67,25 @@ export function fitWithin(
   };
 }
 
+/**
+ * A photo data URL as a Blob. Decoded here rather than with fetch(), which the
+ * app's Content-Security-Policy refuses for data: URLs (no data: in connect-src).
+ */
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(',');
+  if (!dataUrl.startsWith('data:image/') || comma < 0) {
+    throw new Error('This file is not a photo.');
+  }
+  const header = dataUrl.slice(5, comma);
+  const mime = header.split(';')[0];
+  const body = dataUrl.slice(comma + 1);
+  if (!/;base64$/i.test(header)) return new Blob([decodeURIComponent(body)], { type: mime });
+  const binary = atob(body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
 export async function compressImage(
   input: Blob | string,
   options: CompressOptions = {}
@@ -76,8 +95,7 @@ export async function compressImage(
 
   let blob: Blob;
   if (typeof input === 'string') {
-    if (!input.startsWith('data:image/')) throw new Error('This file is not a photo.');
-    blob = await (await fetch(input)).blob();
+    blob = dataUrlToBlob(input);
   } else {
     blob = input;
   }

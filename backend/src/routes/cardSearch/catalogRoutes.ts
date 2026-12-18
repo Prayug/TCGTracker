@@ -37,6 +37,8 @@ export const BROWSE_SORTS = [
   'date-new',
   'date-old',
   'rarity',
+  // Closest match first: for pickers and the command palette, not offered as a page sort.
+  'relevance',
 ] as const;
 export type BrowseSort = (typeof BROWSE_SORTS)[number];
 
@@ -227,6 +229,8 @@ function primaryOrder(a: BrowseEntry, b: BrowseEntry, sort: BrowseSort): number 
       return missingLast(a.releaseDate, b.releaseDate, (x, y) => (x < y ? -1 : x > y ? 1 : 0));
     case 'rarity':
       return missingLast(rarityTier(a.rarity), rarityTier(b.rarity), (x, y) => y - x);
+    case 'relevance':
+      return 0;
   }
 }
 
@@ -657,7 +661,12 @@ export function createCatalogBrowser(deps: { now: () => number }) {
     };
   }
 
-  function toPayload(card: UniverseCard, entry: BrowseEntry, mark?: RecordMark): unknown {
+  function toPayload(
+    card: UniverseCard,
+    entry: BrowseEntry,
+    mark: RecordMark | undefined,
+    searched: boolean
+  ): unknown {
     const quote = quotes.get(entry.id)?.quote ?? null;
     const [mapped] = mapCatalogRowsToPokemonCards([
       {
@@ -682,6 +691,8 @@ export function createCatalogBrowser(deps: { now: () => number }) {
         asOf: quote?.asOf ?? null,
         source: quote?.source ?? null,
       },
+      // How a searched card matched: `exact` prints lead every sort.
+      ...(searched ? { searchMatch: { exact: entry.exactId, score: 2000 - entry.rank } } : {}),
     };
   }
 
@@ -757,7 +768,9 @@ export function createCatalogBrowser(deps: { now: () => number }) {
     });
 
     return {
-      data: page.map(({ card, entry }) => toPayload(card, entry, marks.get(entry.id))),
+      data: page.map(({ card, entry }) =>
+        toPayload(card, entry, marks.get(entry.id), request.query.trim() !== '')
+      ),
       total,
       universe: universe.cards.length,
       offset,

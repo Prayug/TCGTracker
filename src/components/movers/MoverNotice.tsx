@@ -37,16 +37,26 @@ export function MoverNotice({
       {explore || (view.canRetry && onRetry) ? (
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
           {view.canRetry && onRetry ? (
-            <button type="button" onClick={onRetry} className="btn-secondary h-8 text-[12.5px]">
+            <button
+              type="button"
+              onClick={onRetry}
+              className="btn-secondary h-11 text-[12.5px] md:h-8"
+            >
               Try again
             </button>
           ) : null}
           {explore ? (
             <>
-              <Link to="/browse" className="text-accent hover:underline">
+              <Link
+                to="/browse"
+                className="inline-flex min-h-11 items-center text-accent hover:underline md:min-h-0"
+              >
                 Search the catalog
               </Link>
-              <Link to="/sets" className="text-accent hover:underline">
+              <Link
+                to="/sets"
+                className="inline-flex min-h-11 items-center text-accent hover:underline md:min-h-0"
+              >
                 Browse recent sets
               </Link>
             </>

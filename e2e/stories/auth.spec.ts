@@ -52,7 +52,7 @@ async function signOut(page: Page): Promise<void> {
   await page.getByRole('button', { name: /^Account/ }).click();
   await page.getByRole('menuitem', { name: /Sign out/i }).click();
   await expect.poll(() => sessionUser(page)).toBeNull();
-  await expect(page.getByRole('button', { name: /^Account: Collector/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Account: Guest/ })).toBeVisible();
 }
 
 async function signIn(page: Page, actor: Actor): Promise<void> {

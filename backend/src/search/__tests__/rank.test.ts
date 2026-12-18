@@ -213,6 +213,87 @@ describe('Pokemon ranking', () => {
   });
 });
 
+describe('descriptor words', () => {
+  const rayquaza = [
+    { cardId: 'swsh7-111', cardNumber: '111', rarity: 'Rare Holo VMAX' },
+    { cardId: 'swsh7-218', cardNumber: '218', rarity: 'Rare Secret' },
+    { cardId: 'swsh7-217', cardNumber: '217', rarity: 'Rare Rainbow' },
+  ].map((row) =>
+    toPokemonSearchEntry({
+      ...row,
+      cardName: 'Rayquaza VMAX',
+      setId: 'swsh7',
+      setName: 'Evolving Skies',
+    })
+  );
+  const rank = (query: string, entries = rayquaza) => {
+    const q = parseSearchQuery(query);
+    return rankHits(
+      entries.map((e) => scorePokemonEntry(q, e)).filter((h): h is SearchHit => h != null)
+    ).map((h) => h.id);
+  };
+
+  it('still finds a card when the query adds set, edition or finish words', () => {
+    expect(ids(searchPokemon('charizard base set'))).toEqual(['base1-4']);
+    expect(ids(searchPokemon('1st edition charizard'))[0]).toBe('base1-4');
+    expect(ids(searchPokemon('charizard holo 4/102'))[0]).toBe('base1-4');
+    expect(searchPokemon('charizard holo 4/102')[0].identity).toBe(true);
+  });
+
+  it('lets a rarity word pick the print among namesakes', () => {
+    expect(rank('rayquaza vmax secret')[0]).toBe('swsh7-218');
+    expect(rank('rayquaza vmax rainbow')[0]).toBe('swsh7-217');
+    expect(rank('rayquaza vmax')).toHaveLength(3);
+  });
+
+  it('keeps a name made of descriptor words an exact match', () => {
+    const entries = [
+      toPokemonSearchEntry({
+        cardId: 'swsh7-151',
+        cardName: 'Full Face Guard',
+        setId: 'swsh7',
+        setName: 'Evolving Skies',
+        cardNumber: '151',
+      }),
+    ];
+    const q = parseSearchQuery('full face guard');
+    expect(scorePokemonEntry(q, entries[0])?.score).toBe(400);
+    expect(rank('gold', entries)).toEqual([]);
+  });
+
+  it('reads One Piece rarity words the same way', () => {
+    const entries = [
+      toOnePieceSearchEntry({
+        id: 'OP-05::OP05-119::Monkey.D.Luffy',
+        cardSetId: 'OP05-119',
+        cardImageId: 'OP05-119',
+        name: 'Monkey.D.Luffy',
+        setId: 'OP-05',
+        setName: 'Awakening of the New Era',
+        rarity: 'SEC',
+      }),
+      toOnePieceSearchEntry({
+        id: 'OP-05::OP05-033::Monkey.D.Luffy',
+        cardSetId: 'OP05-033',
+        cardImageId: 'OP05-033',
+        name: 'Monkey.D.Luffy',
+        setId: 'OP-05',
+        setName: 'Awakening of the New Era',
+        rarity: 'C',
+      }),
+    ];
+    const q = parseSearchQuery('luffy sec');
+    const hits = entries
+      .map((e) => scoreOnePieceEntry(q, e))
+      .filter((h): h is SearchHit => h != null)
+      .sort(compareHits);
+    expect(hits.map((h) => h.id)).toEqual([
+      'OP-05::OP05-119::Monkey.D.Luffy',
+      'OP-05::OP05-033::Monkey.D.Luffy',
+    ]);
+  });
+});
+
 describe('One Piece ranking', () => {
   it('lists every art of OP05-119, base art first, and nothing else', () => {
     const hits = searchOnePiece('OP05-119');

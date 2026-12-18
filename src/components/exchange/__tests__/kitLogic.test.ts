@@ -121,6 +121,15 @@ describe('receipt text', () => {
     );
   });
 
+  it('names an edition other than the plain print, once', () => {
+    const r = clone();
+    r.print.edition = 'first_edition';
+    r.print.editionLabel = '1st Edition';
+    expect(receiptRestLine(r)).toBe('1st Edition Holofoil · NM · Dec 18');
+    r.line.finish = '1st Edition Holofoil';
+    expect(receiptRestLine(r)).toBe('1st Edition Holofoil · NM · Dec 18');
+  });
+
   it('marks an old reading, keeps a grade as written and never invents a date or price', () => {
     const r = clone();
     r.line.stale = true;

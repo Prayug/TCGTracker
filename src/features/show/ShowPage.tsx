@@ -12,6 +12,7 @@ import { VAULT_UPDATED_EVENT, vaultClient } from '../vault/sync';
 import { searchShowCatalog, type ShowSearchHit } from './searchAdapter';
 import { StackLine } from './StackLine';
 import { useShowTable, type ShowTable, type SyncState } from './useShowTable';
+import { ShowExample } from './ShowExample';
 
 const MODE_LABEL: Record<show.ShowMode, string> = {
   collecting: 'Collecting',
@@ -309,19 +310,22 @@ export function ShowPage() {
   if (!user) {
     return (
       <PageShell>
-        <div className="mx-auto max-w-xl py-8">
-          <h1 className="font-serif text-[30px] leading-tight text-ink-primary">Card show</h1>
-          <p className="mt-2 text-[15px] text-ink-secondary">
-            Sign in to take a budget to a show, price piles at the table and record what you buy
-            straight into your vault.
-          </p>
-          <button
-            type="button"
-            onClick={() => openAuthModal('login')}
-            className="mt-5 h-12 rounded-md bg-accent px-6 text-[16px] font-medium text-accent-foreground"
-          >
-            Sign in
-          </button>
+        <div className="mx-auto grid max-w-5xl gap-x-12 gap-y-6 py-6 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] md:py-10">
+          <div>
+            <h1 className="font-serif text-[30px] leading-tight text-ink-primary">Card show</h1>
+            <p className="mt-2 max-w-[52ch] text-[15px] text-ink-secondary">
+              Take a budget to a show. Price a pile at the table, see the most to offer and why, and
+              record what you buy straight into your vault, even with no signal.
+            </p>
+            <button
+              type="button"
+              onClick={() => openAuthModal('login')}
+              className="mt-5 h-12 rounded-md bg-accent px-6 text-[16px] font-medium text-accent-foreground"
+            >
+              Sign in to start a table
+            </button>
+          </div>
+          <ShowExample className="border-t border-rule pt-4 md:border-l md:border-t-0 md:pl-8 md:pt-1" />
         </div>
       </PageShell>
     );

@@ -196,6 +196,26 @@ def test_a_one_piece_code_from_an_unindexed_set_is_unknown(onepiece):
     assert "OP88-001" in result["reason"]
 
 
+def test_a_japanese_one_piece_card_is_not_matched_to_the_english_print(onepiece):
+    # One Piece prints the same code in English and Japanese. With only the
+    # English print indexed, a card read as Japanese is not in the index.
+    result = _ask(onepiece, "onepiece", number="OP77-002", name="Invented Navigator", language="ja")
+    assert result["status"] == "unknown"
+    assert "ja" in result["reason"] and "en" in result["reason"]
+    assert _ids(result) == ["OP77-002"]  # shown as a near miss to pick from, never as a match
+    english = _ask(onepiece, "onepiece", number="OP77-002", name="Invented Navigator", language="en")
+    assert english["status"] == "ambiguous" or english["status"] == "matched"
+    assert _ids(english)[0] == "OP77-002"
+
+
+def test_the_language_read_picks_the_print_in_that_language(pokemon):
+    result = _ask(pokemon, "pokemon", number="4", name="Emberdrake", language="ja")
+    assert result["status"] in ("matched", "ambiguous")
+    assert _ids(result) == ["zj1-4"]
+    english_set_japanese_card = _ask(pokemon, "pokemon", number="4", name="Emberdrake", setCode="zz1", language="ja")
+    assert english_set_japanese_card["status"] == "unknown"
+
+
 def test_nothing_read_is_unknown_with_a_next_step(pokemon):
     result = identify(pokemon, "pokemon", build_read({}, None, "pokemon", None))
     assert result["status"] == "unknown"

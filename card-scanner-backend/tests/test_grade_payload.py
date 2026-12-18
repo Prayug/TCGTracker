@@ -105,6 +105,65 @@ def test_the_estimate_follows_the_documented_blend_of_the_axes_used(worn_grade):
     assert worn_grade["axes"]["centering"]["score"] == 10.0
 
 
+@pytest.fixture(scope="module")
+def front_only_worn_grade():
+    worn = synth.make_card(corner_whitening=("top-left",))
+    photo, _ = synth.place_on_table(worn, scale=1.3, angle_deg=3)
+    return grade_card_image(synth.to_pil(photo))
+
+
+def test_a_one_sided_axis_reports_its_side_score_on_a_half_step(front_only_worn_grade, worn_grade):
+    # Regression: a front-only corner reading of 9.3 was sent as the axis score
+    # while the same axis said 9.5 for its only side.
+    for grade in (front_only_worn_grade, worn_grade):
+        for axis in AXES:
+            entry = grade["axes"][axis]
+            _assert_axis_shape(entry)
+            measured_sides = [s for s in entry["sides"].values() if s is not None and s["status"] == "measured"]
+            if len(measured_sides) == 1:
+                assert entry["score"] == measured_sides[0]["score"]
+            # The legacy mirror carries the same number as the contract field.
+            assert grade[axis]["score"] == entry["score"]
+
+
+def test_the_estimate_can_be_recomputed_from_the_reported_axes(front_only_worn_grade, clean_grade, worn_grade):
+    # A client that applies the documented blend to the axis scores it was sent
+    # gets the estimate back, unless a flaw lowered it.
+    for grade in (front_only_worn_grade, clean_grade, worn_grade):
+        overall = grade["overall"]
+        scores = [grade["axes"][axis]["score"] for axis in overall["axesUsed"]]
+        blend = round(0.25 * (sum(scores) / len(scores)) + 0.75 * min(scores), 1)
+        assert overall["estimate"] <= blend
+    overall = front_only_worn_grade["overall"]
+    if not any(c["affectsScore"] and c["severity"] in ("moderate", "heavy", "severe") for c in front_only_worn_grade["claims"]):
+        scores = [front_only_worn_grade["axes"][axis]["score"] for axis in overall["axesUsed"]]
+        assert overall["estimate"] == round(0.25 * (sum(scores) / len(scores)) + 0.75 * min(scores), 1)
+
+
+def test_the_same_photo_grades_the_same_every_time(front_only_worn_grade):
+    worn = synth.make_card(corner_whitening=("top-left",))
+    photo, _ = synth.place_on_table(worn, scale=1.3, angle_deg=3)
+    again = grade_card_image(synth.to_pil(photo))
+    for key in ("axes", "overall", "claims", "reflections", "cannotRuleOut", "models"):
+        assert again[key] == front_only_worn_grade[key], key
+
+
+def test_glare_on_a_corner_is_never_scored_as_whitening(front_photo, back_photo):
+    # The brief's example: glare covers the lower right corner. The flare is
+    # bright like whitening, so the corner must be left unscored, not penalised.
+    photo, corners = front_photo
+    glared = synth.add_glare(photo, (int(corners[2][0]) - 10, int(corners[2][1]) - 10), 90)
+    grade = grade_card_image(synth.to_pil(glared), synth.to_pil(back_photo[0]))
+    assert not [c for c in grade["claims"] if c["side"] == "front" and c["category"] in ("corners", "edges")]
+    front_corners = grade["axes"]["corners"]["sides"]["front"]
+    assert front_corners["status"] == "withheld" and front_corners["score"] is None
+    assert "bottom right corner" in front_corners["reason"]
+    correction = grade["capture"]["front"]["correction"]
+    assert correction["code"] == "glare" and "lower right corner" in correction["message"]
+    assert "retake the front" in correction["message"]
+    assert any(r["side"] == "front" and r["region"]["x"] > 0.5 and r["region"]["y"] > 0.5 for r in grade["reflections"])
+
+
 def test_a_withheld_surface_widens_the_range_instead_of_inventing_a_score(clean_grade):
     overall = clean_grade["overall"]
     assert "surface" not in overall["axesUsed"]

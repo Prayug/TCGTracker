@@ -277,7 +277,7 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
     <div className="space-y-6">
       <PageHeader
         title="Vault"
-        meta={`${summary.uniqueCards} cards · ${summary.copies} copies · ${setOptions.length} sets`}
+        meta={`${summary.uniqueCards} card${summary.uniqueCards === 1 ? '' : 's'} · ${summary.copies} cop${summary.copies === 1 ? 'y' : 'ies'} · ${setOptions.length} set${setOptions.length === 1 ? '' : 's'}`}
         actions={
           <>
             <Link to="/browse" className="btn-primary">
@@ -335,8 +335,9 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
       {/* A merge waiting or a conflict needs the collector before anything else. */}
       {syncAttention ? <VaultSyncPanel /> : null}
 
-      {/* Outside the ledger, the headline figures stay on one quiet line. */}
-      {mode !== 'holdings' && mode !== 'ledger' && mode !== 'showcase' ? (
+      {/* By set and Activity keep the headline figures on one quiet line. The
+          ledger, shelf and portfolio history state their own, from the lots. */}
+      {mode === 'sets' || mode === 'activity' ? (
         <p
           aria-label="Collection summary"
           className="-mt-4 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-[13px] text-ink-secondary"
@@ -362,7 +363,10 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
           <span className="inline-flex items-baseline gap-1.5">
             <span className="text-ink-muted">Cost recorded</span>
             <span className="font-mono tabular-nums">
-              {Math.round(summary.costCoverage * 100)}%
+              {/* A share of value only means something once something is priced. */}
+              {summary.marketValue > 0
+                ? `${Math.round(summary.costCoverage * 100)}% of value`
+                : `${summary.entries - summary.missingCostEntries} of ${summary.entries} holdings`}
             </span>
           </span>
         </p>

@@ -258,8 +258,9 @@ export function ImportDialog({
                         checked={zeroUnknown}
                         onChange={(e) => setZeroUnknown(e.target.checked)}
                       />
-                      A paid amount of 0 means not recorded ({plan.zeroCostRows} rows otherwise
-                      count as a confirmed $0.00)
+                      A paid amount of 0 means not recorded ({plan.zeroCostRows}{' '}
+                      {plan.zeroCostRows === 1 ? 'row otherwise counts' : 'rows otherwise count'} as
+                      a confirmed $0.00)
                     </label>
                   ) : null}
                 </div>

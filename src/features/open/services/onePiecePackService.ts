@@ -474,15 +474,15 @@ export class OnePiecePackService {
   async getOdds(
     code: string,
     options: RequestOptions = {}
-  ): Promise<{ rows: OddsRow[]; meta: RarityPoolMeta }> {
+  ): Promise<{ rows: OddsRow[]; meta: RarityPoolMeta; chase: PullCard[] }> {
     const cfg = getSetConfig(code);
-    if (!cfg) return { rows: [], meta: { count: 0 } };
+    if (!cfg) return { rows: [], meta: { count: 0 }, chase: [] };
     const pools = await this.getPools(code, options);
     const meta: RarityPoolMeta = {
       count:
         pools.AA.length + pools.SP.length + pools.TR.length + pools.MANGA.length + pools.SEC.length,
     };
-    return { rows: buildOddsRows(cfg, meta), meta };
+    return { rows: buildOddsRows(cfg, meta), meta, chase: topChasePulls(pools) };
   }
 
   // ---- Simulated collection (this browser only; never the vault) ----
@@ -536,6 +536,28 @@ export class OnePiecePackService {
       /* noop */
     }
   }
+}
+
+/** Chase rarities whose cards headline a set. */
+const CHASE_POOLS = ['SAA', 'MANGA', 'TR', 'SP', 'SEC', 'LAA', 'AA'] as const;
+
+/**
+ * The set's most valuable chase cards, by catalog market price, one per
+ * card id. Cards with no price are left out rather than ranked as $0.
+ */
+export function topChasePulls(pools: RarityPools, limit = 5): PullCard[] {
+  const seen = new Set<string>();
+  const priced: PullCard[] = [];
+  for (const key of CHASE_POOLS) {
+    for (const card of pools[key] ?? []) {
+      if (seen.has(card.id) || !(card.marketPrice != null && card.marketPrice > 0)) continue;
+      seen.add(card.id);
+      priced.push(card);
+    }
+  }
+  return priced
+    .sort((a, b) => (b.marketPrice ?? 0) - (a.marketPrice ?? 0) || a.id.localeCompare(b.id))
+    .slice(0, limit);
 }
 
 export function rarityRank(rarity: string): number {

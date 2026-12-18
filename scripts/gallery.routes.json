@@ -21,6 +21,9 @@
   { "name": "capture-invalid", "path": "/capture/not-a-session" },
   { "name": "packs", "path": "/packs" },
   { "name": "boosters", "path": "/open", "games": ["onepiece"] },
+  { "name": "show", "path": "/show" },
+  { "name": "journal", "path": "/journal" },
+  { "name": "replay", "path": "/replay/swsh7-215" },
   { "name": "settings", "path": "/settings" },
   { "name": "verify-email", "path": "/verify-email" },
   { "name": "not-found", "path": "/no-such-page" }

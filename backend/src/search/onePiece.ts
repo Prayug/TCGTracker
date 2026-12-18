@@ -16,6 +16,7 @@ export interface OnePieceSearchSource {
   set_id: string;
   set_name: string;
   sub_types?: string | null;
+  rarity?: string | null;
 }
 
 /** What a result says about how it matched; `exact` results name the print asked for. */
@@ -39,6 +40,7 @@ function entriesFor(cards: readonly OnePieceSearchSource[]): OnePieceSearchEntry
         setId: raw.set_id ?? '',
         setName: raw.set_name ?? '',
         subTypes: raw.sub_types,
+        rarity: raw.rarity,
       })
     );
     entriesByCatalog.set(cards, entries);

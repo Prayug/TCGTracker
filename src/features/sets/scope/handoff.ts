@@ -119,3 +119,29 @@ export function binderDraftForScope(input: {
     slots,
   };
 }
+
+/**
+ * The wishlist page with these exact prints proposed as targets: one `print`
+ * parameter per slot (`cardId|variantKey`, the variant left out for a One
+ * Piece print, whose catalog id is already one printing), plus the scope and
+ * set they came from.
+ */
+export function wishlistTargetsPath(input: {
+  setId: string;
+  game: 'pokemon' | 'onepiece';
+  scopeText: string;
+  statuses: SlotStatus[];
+  viewBySlot: ReadonlyMap<string, SetSlotView>;
+}): string {
+  const params = new URLSearchParams();
+  params.set('from', 'sets');
+  params.set('set', input.setId);
+  params.set('game', input.game);
+  params.set('scope', input.scopeText);
+  for (const status of input.statuses) {
+    const view = input.viewBySlot.get(status.slot.slotId);
+    const variant = view?.variantKey ?? null;
+    params.append('print', variant ? `${status.slot.cardId}|${variant}` : status.slot.cardId);
+  }
+  return `/wishlist?${params.toString()}`;
+}

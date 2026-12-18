@@ -38,13 +38,19 @@ Every non-2xx body is:
 | `image_undecodable`        | 400  | bytes are not a readable image (truncated, not an image, bad base64)                   |                                                                                                        |
 | `image_format_unsupported` | 415  | readable container this build cannot decode (for example HEIC without the HEIF plugin) | `detail.format`                                                                                        |
 | `image_too_large`          | 413  | over the byte cap or the decoded-pixel cap                                             | `detail.limit` is `"bytes"` or `"pixels"`, plus `maxBytes`/`actualBytes` or `maxPixels`/`actualPixels` |
-| `quality_rejected`         | 422  | the photo cannot be graded as taken                                                    | `correction` (see below), `quality`, `retakeRecommended: true`                                         |
+| `quality_rejected`         | 422  | the photo cannot be graded as taken                                                    | `correction` (see below), `quality`, `retakeRecommended: true`, `acceptedSides`                        |
 | `not_ready`                | 503  | a dependency for this endpoint is missing                                              | `missing: string[]`, `fallback`                                                                        |
 | `operation_id_invalid`     | 400  | `X-Operation-Id` is not a UUID                                                         |                                                                                                        |
 | `operation_id_conflict`    | 409  | the same operation id was used with a different request body                           |                                                                                                        |
 | `operation_in_progress`    | 409  | the first request with this id is still running; retry later with the same id          | `retryAfterMs`                                                                                         |
 | `invalid_request`          | 400  | malformed JSON or bad field                                                            | `detail.field`                                                                                         |
+| `not_found`                | 404  | no such route                                                                          |                                                                                                        |
+| `method_not_allowed`       | 405  | the route exists but not for this HTTP method                                          |                                                                                                        |
 | `internal_error`           | 500  | unexpected failure; nothing was stored                                                 |                                                                                                        |
+
+`acceptedSides` on `quality_rejected` lists the photos of the same request that
+passed (`["front"]` when only the back failed), so the client keeps the front and
+asks for a new back only.
 
 `correction` is exactly one instruction the collector can act on:
 
@@ -70,9 +76,13 @@ Correction codes: `no_card`, `framing_clipped`, `framing_too_small`,
 
 - First request with an id: computed, stored, returned with `operationId` and
   `replayed: false`, and the header `X-Operation-Replayed: false`.
-- Same id and same body again: the stored response is returned byte for byte
-  (including stored 4xx results), with `X-Operation-Replayed: true`. Nothing is
-  recomputed and no photo is read a second time.
+- Same id and same body again: the stored response is returned unchanged
+  (including stored 4xx results) except that `replayed` is `true`, with
+  `X-Operation-Replayed: true`. Nothing is recomputed and no photo is decoded a
+  second time.
+- "Same body" means the same raw bytes for a JSON body. A multipart body is
+  compared by its fields and file contents, not its raw bytes, because a retry
+  is re-encoded with a fresh boundary.
 - Same id, different body: `409 operation_id_conflict`.
 - Same id while the first is still running: the second request waits up to
   `SCANNER_OPERATION_WAIT_MS` (default 20000) for the first, then gets
@@ -120,16 +130,19 @@ Liveness only. Never loads a model, never touches the network.
         "version": "cv-2.0.0",
         "reason": null,
         "experimental": false,
-        "mode": "active"
+        "mode": "active",
+        "covers": ["capture", "centering", "corners", "edges"]
       },
       {
         "id": "onnx-corners",
         "kind": "onnx",
         "ready": false,
         "version": "sha256:1a2b3c4d5e6f",
-        "reason": "Experimental: no held-out evaluation on real graded cards. Runs in shadow mode and does not change scores.",
+        "reason": "Experimental: no evaluation on real held-out graded cards. Runs in shadow mode and does not change scores.",
         "experimental": true,
-        "mode": "shadow"
+        "mode": "shadow",
+        "loaded": true,
+        "training": "synthetic-bootstrap"
       },
       {
         "id": "ollama-llm",
@@ -146,7 +159,7 @@ Liveness only. Never loads a model, never touches the network.
     "ocr": {
       "ready": false,
       "engine": null,
-      "reason": "No OCR engine installed. Identification uses typed or client-read hints."
+      "reason": "OCR is off. Identification uses typed or client-read hints. Set SCANNER_ENABLE_OCR=1 to use a local engine."
     }
   },
   "limits": { "maxBytes": 12582912, "maxPixels": 40000000, "maxRequestBytes": 67108864 },
@@ -221,11 +234,17 @@ or multipart `image` plus form field `side`.
     ],
     "uncertaintyPx": 0.8,
     "uncertaintyMm": 0.07,
-    "sideSupport": { "top": 0.97, "right": 0.95, "bottom": 0.96, "left": 0.98 }
+    "sideSupport": { "top": 0.97, "right": 0.95, "bottom": 0.96, "left": 0.98 },
+    "edgeObserved": true,
+    "tiltDeg": 3.0,
+    "keystone": 0.0001,
+    "aspect": 0.7161,
+    "reason": null
   },
   "resolution": { "pxPerMm": 12.4, "cardShortSidePx": 781 },
   "surfaceUsable": false,
   "surfaceReason": "Glare covers the lower right corner.",
+  "finishHint": "non-holo",
   "original": "data:image/jpeg;base64,…",
   "rectified": "data:image/jpeg;base64,… or null when no card was found",
   "originalSize": [1200, 1600],
@@ -238,7 +257,14 @@ Check ids: `framing`, `corners_visible`, `blur`, `resolution`, `glare`,
 Status is `pass`, `warn`, `fail` or `unknown` (the check could not run, for
 example sleeve detection when no card was found).
 
-`corners` are TL, TR, BR, BL as fractions of the original photo.
+`corners` are TL, TR, BR, BL as fractions of the original photo, or `null`
+when no card was found (`found: false`, with `reason` saying why).
+`method` names how the outline was found (`edge-fit:<variant>`, or `frame` when
+the card fills the photo); treat it as informational. `edgeObserved` is false
+when a cut edge of the card was not seen, which withholds centering.
+`finishHint` is a coarse, uncalibrated guess: `non-holo`, `reverse-holo`,
+`standard-holo`, `textured`, or `unknown` when no card was found. Do not show
+it as an identification of the print's finish.
 `uncertaintyPx` is the robust residual of the fitted card edges in original
 pixels; `uncertaintyMm` converts it with the measured card scale.
 `original` and `rectified` carry no EXIF, GPS or other metadata. `rectified` is
@@ -282,7 +308,8 @@ Response:
       "setCode": "base1",
       "name": "Charizard",
       "language": "en",
-      "imageSignature": true
+      "imageSignature": true,
+      "cardLocated": true
     },
     "candidates": [
       {
@@ -295,6 +322,7 @@ Response:
         "denominator": "102",
         "language": "en",
         "rarity": "Rare Holo",
+        "variant": null,
         "score": 0.97,
         "evidence": [
           { "kind": "collector_number", "matched": true, "detail": "Collector number 4 matches." },
@@ -316,6 +344,16 @@ Response:
   in which case each has `score` below the match threshold and the status still
   says `unknown`.
 - `requiresConfirmation` is always true. The service never assigns a price.
+- A set code or a language read from the card is part of the print. When no
+  fitting print in the index has that set or that language (for example a
+  Japanese One Piece card whose code is indexed only in English), the status is
+  `unknown`, the reason says what is missing, and the near misses are listed
+  only to pick from.
+- `read.cardLocated` is `true` or `false` when a photo was sent (whether a card
+  outline was found in it) and `null` for a hints-only request. `language`
+  accepts `en` and `ja` (also `jp`, `japanese`, `english`).
+- `variant` names a parallel or alternate printing that shares the collector
+  number (`null` for the regular print).
 - Evidence kinds: `collector_number`, `denominator`, `set_code`, `name`,
   `language`, `image`. Each lists whether it matched and a plain sentence.
 - With no index for the game: `503 not_ready` with `missing: ["referenceIndex.pokemon"]`
@@ -370,7 +408,8 @@ the fields below. New consumers should read only the new fields.
               "leftRight": { "ratio": 52.4, "low": 50.9, "high": 53.9 },
               "topBottom": { "ratio": 55.1, "low": 53.0, "high": 57.2 },
               "bordersMm": { "left": 3.1, "right": 2.8, "top": 3.4, "bottom": 2.8 },
-              "sigmaMm": { "left": 0.08, "right": 0.07, "top": 0.1, "bottom": 0.09 }
+              "sigmaMm": { "left": 0.08, "right": 0.07, "top": 0.1, "bottom": 0.09 },
+              "boundSigmas": 2.0
             }
           },
           "back": null
@@ -454,12 +493,20 @@ the fields below. New consumers should read only the new fields.
     "models": [
       { "id": "classical-cv", "kind": "classical", "mode": "active", "version": "cv-2.0.0" },
       {
+        "id": "classical-surface",
+        "kind": "classical",
+        "mode": "shadow",
+        "version": "cv-2.0.0",
+        "output": { "front": 4.0, "back": null }
+      },
+      {
         "id": "onnx-corners",
         "kind": "onnx",
         "mode": "shadow",
         "version": "sha256:1a2b3c4d5e6f",
-        "output": { "score": 7.0 }
-      }
+        "output": { "front": 7.0, "back": null }
+      },
+      { "id": "onnx-surface", "kind": "onnx", "mode": "off", "version": null }
     ],
     "estimatedGradedValue": null
   }
@@ -481,12 +528,22 @@ Rules the Node and TypeScript sides must preserve:
 - `overall.status` is `withheld` with `estimate: null` when fewer than two axes
   were measured or when centering, corners and edges are all withheld.
   `axesUsed` lists exactly the axes that fed `estimate`.
-- Axis scores and per-side scores are on half steps. `overall.estimate` is not:
+- `models` lists every scoring model with its `mode` for this run: always
+  `classical-cv` (active) and `classical-surface`, then `onnx-corners`,
+  `onnx-edges` and `onnx-surface`. `output` maps each side to that model's raw
+  score for it (`null` for a side not photographed or not scored by the model);
+  it is absent for a model whose `mode` is `off`. Only `active` models changed a
+  score; a `shadow` output is for the record and must not be shown as a grade.
+- Axis scores and per-side scores are on half steps. A one-sided axis equals
+  its side's score. A two-sided axis is `0.7 x worse + 0.3 x better` of the two
+  side scores, snapped to the nearest half step. `overall.estimate` is not:
   with `method: "bottleneck"` it is `0.25 x mean + 0.75 x lowest` of the axes in
   `axesUsed`, then lowered (never raised) by the flaws in `claims` that have
   `affectsScore: true`, clamped to 1..10 and rounded to one decimal.
   `overall.low` and `overall.high` are whole grades and widen when the surface
-  is withheld.
+  is withheld; both are `null` when `overall.status` is `withheld`. Applying the
+  blend to the axis scores in the response reproduces `estimate` exactly unless
+  a claim with `severity` of `moderate` or worse lowered it.
 - `overall.distribution` is `{ status: "withheld", reason, bins: [] }` until a
   calibration fitted on real graded cards exists. The service states no chance
   of a 10 or of any other grade, and the legacy `psaDistribution` is always

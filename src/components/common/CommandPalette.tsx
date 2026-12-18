@@ -373,9 +373,10 @@ export const CommandPalette: React.FC = () => {
       return {
         id: `card-${card.id}`,
         label: card.name,
-        sublabel: `${card.set.name}${card.rarity ? ` · ${card.rarity}` : ''}${
-          cents != null ? ` · ${money(cents)}` : ''
-        }`,
+        // The number names the exact print: two cards can share a name and a set.
+        sublabel: `${card.set.name}${card.number ? ` · No. ${card.number}` : ''}${
+          card.rarity ? ` · ${card.rarity}` : ''
+        }${cents != null ? ` · ${money(cents)}` : ''}`,
         icon: card.images?.small ? (
           <img src={card.images.small} alt="" className="h-8 w-6 rounded-sm object-cover" />
         ) : (
@@ -464,6 +465,7 @@ export const CommandPalette: React.FC = () => {
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={onInputKeyDown}
                 placeholder="Search cards, or jump to a view…"
+                aria-label="Search cards, or jump to a view"
                 className="flex-1 bg-transparent text-sm text-ink-primary placeholder:text-ink-muted focus:outline-none"
                 role="combobox"
                 aria-expanded="true"

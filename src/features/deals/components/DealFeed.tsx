@@ -1,6 +1,5 @@
 /* @refresh reset */
-import { Percent } from 'lucide-react';
-import { PageEmptyState } from '../../../components/common/PageEmptyState';
+import { EmptyState } from '../../../components/exchange/States';
 import type { EmptyAction, EmptyView } from '../feedView';
 import type { Deal, DealFeedTab } from '../types';
 import { DealCard } from './DealCard';
@@ -40,36 +39,51 @@ export function DealFeed({
     const action = emptyView.action;
     return (
       <div data-empty-kind={emptyView.kind}>
-        <PageEmptyState
-          icon={Percent}
+        <EmptyState
           title={emptyView.title}
-          message={emptyView.message}
           action={
             action ? (
-              <button type="button" onClick={() => onEmptyAction(action)} className="btn-secondary">
+              <button
+                type="button"
+                onClick={() => onEmptyAction(action)}
+                className="btn-secondary h-11 sm:h-9"
+              >
                 {ACTION_LABELS[action]}
               </button>
             ) : undefined
           }
-        />
+        >
+          {emptyView.message || null}
+        </EmptyState>
       </div>
     );
   }
 
+  const review = tab === 'review';
+  // The best deal opens the page large; the review queue stays a plain list to work through.
+  const [lead, ...rest] = review ? [null, ...deals] : deals;
+  const card = (deal: Deal, isLead = false) => (
+    <DealCard
+      key={deal.listingId}
+      deal={deal}
+      lead={isLead}
+      review={review}
+      saved={savedIds.has(deal.listingId) || Boolean(deal.saved)}
+      onOpen={() => onOpen(deal)}
+      onSave={() => onSave(deal)}
+      onDismiss={() => onDismiss(deal)}
+      onOpenCard={() => onOpenCard(deal)}
+    />
+  );
+
   return (
-    <div className="grid grid-cols-1 gap-x-10 lg:grid-cols-2">
-      {deals.map((deal) => (
-        <DealCard
-          key={deal.listingId}
-          deal={deal}
-          review={tab === 'review'}
-          saved={savedIds.has(deal.listingId) || Boolean(deal.saved)}
-          onOpen={() => onOpen(deal)}
-          onSave={() => onSave(deal)}
-          onDismiss={() => onDismiss(deal)}
-          onOpenCard={() => onOpenCard(deal)}
-        />
-      ))}
+    <div>
+      {lead ? card(lead, true) : null}
+      {rest.length ? (
+        <div className="grid grid-cols-1 gap-x-10 lg:grid-cols-2">
+          {rest.map((deal) => card(deal as Deal))}
+        </div>
+      ) : null}
     </div>
   );
 }

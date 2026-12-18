@@ -42,17 +42,17 @@ export interface CostModel {
   buyShipping: number;
 }
 
-function costModelFrom(sale: cost.SaleTerms, buyShippingCents: number): CostModel {
-  return {
+function costModelFrom(sale: cost.SaleTerms, buyShippingCents: number): Readonly<CostModel> {
+  return Object.freeze({
     sellFeePct: (sale.marketplaceFeePpm + sale.paymentFeePpm) / cost.PPM,
     sellFixedFee: cost.fromCents(sale.fixedFeeCents),
     sellShipping: cost.fromCents(sale.sellerShippingCents),
     buyShipping: cost.fromCents(buyShippingCents),
-  };
+  });
 }
 
 /** The shared engine's default terms: a raw card in a tracked envelope, a slab with insurance. */
-export const COST_MODELS: Record<MarketKind, CostModel> = {
+export const COST_MODELS: Readonly<Record<MarketKind, Readonly<CostModel>>> = {
   raw: costModelFrom(
     cost.DEFAULT_COST_ASSUMPTIONS.rawSale,
     cost.DEFAULT_COST_ASSUMPTIONS.rawPurchaseShippingCents
@@ -63,21 +63,42 @@ export const COST_MODELS: Record<MarketKind, CostModel> = {
   ),
 };
 
+interface EngineTerms {
+  sale: cost.SaleTerms;
+  buyShippingCents: number;
+}
+
+// Worked out once per cost model (treated as immutable; the shared ones are
+// frozen): a report prices millions of round trips.
+const engineTerms = new WeakMap<CostModel, EngineTerms>();
+
+function termsOf(costs: CostModel): EngineTerms {
+  let terms = engineTerms.get(costs);
+  if (!terms) {
+    terms = {
+      sale: {
+        marketplaceFeePpm: cost.rateFromFraction(costs.sellFeePct),
+        paymentFeePpm: 0,
+        fixedFeeCents: cost.toCents(costs.sellFixedFee),
+        sellerShippingCents: cost.toCents(costs.sellShipping),
+      },
+      buyShippingCents: cost.toCents(costs.buyShipping),
+    };
+    engineTerms.set(costs, terms);
+  }
+  return terms;
+}
+
 export function saleTermsFor(costs: CostModel): cost.SaleTerms {
-  return {
-    marketplaceFeePpm: cost.rateFromFraction(costs.sellFeePct),
-    paymentFeePpm: 0,
-    fixedFeeCents: cost.toCents(costs.sellFixedFee),
-    sellerShippingCents: cost.toCents(costs.sellShipping),
-  };
+  return { ...termsOf(costs).sale };
 }
 
 function buyCostCents(price: number, costs: CostModel): number {
-  return cost.toCents(price) + cost.toCents(costs.buyShipping);
+  return cost.toCents(price) + termsOf(costs).buyShippingCents;
 }
 
 function saleProceedsCents(price: number, costs: CostModel): number {
-  return cost.netSale(cost.toCents(price), saleTermsFor(costs)).netCents;
+  return cost.netSale(cost.toCents(price), termsOf(costs).sale).netCents;
 }
 
 export function buyCost(price: number, costs: CostModel): number {
@@ -96,7 +117,7 @@ export function netReturn(buyPrice: number, sellPrice: number, costs: CostModel)
 
 /** Lowest sale price, in whole cents, whose proceeds cover what the card cost. */
 export function breakEvenPrice(buyPrice: number, costs: CostModel): number {
-  const terms = saleTermsFor(costs);
+  const terms = termsOf(costs).sale;
   const hurdle = buyCostCents(buyPrice, costs);
   const covers = (cents: number) => cost.netSale(cents, terms).netCents >= hurdle;
   const keep = cost.PPM - terms.marketplaceFeePpm - terms.paymentFeePpm;

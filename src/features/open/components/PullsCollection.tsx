@@ -104,7 +104,7 @@ export const PullsCollection: React.FC<PullsCollectionProps> = ({ refreshKey = 0
               <span
                 key={rarity}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold',
+                  'inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 text-xs font-medium',
                   opRarityStyle(rarity as PullCard['rarity']).badge
                 )}
               >

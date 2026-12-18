@@ -9,9 +9,12 @@ never spans two splits:
   family    near-duplicate images (re-uploads, resized copies)
 
 A group's split comes from a hash of the seed and the group's smallest physical
-key, never from record order, so adding data later does not move an existing
-held-out card into training. A record linked to nothing splits exactly as it
-did when only the physical key was used.
+key, never from record order, so adding unlinked data later does not move an
+existing held-out card into training. A new record that links two existing
+groups merges them, and the merged group can change split: compare `leaks()`
+and the previous splits before reusing a model trained on the old split. A
+record linked to nothing splits exactly as it did when only the physical key
+was used.
 """
 
 from __future__ import annotations

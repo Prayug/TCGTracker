@@ -9,7 +9,6 @@ import { binderService } from '../../binders/services/binderService';
 import {
   centsToDollars,
   completionMilestones,
-  gapsByRarity,
   progressTimeline,
   scopeLabel,
   type ScopeLot,
@@ -19,6 +18,7 @@ import {
 } from '../scope/setScope';
 import { binderDraftForScope, missingLine, moneyText } from '../scope/handoff';
 import { wishKey, type SetSlotView } from '../scope/setView';
+import { BudgetPlanPanel, CompletionValuePanel, RarestGapsPanel } from './GapPanels';
 
 const TARGETS = [25, 50, 75, 90, 100];
 const TOP_MISSING = 5;
@@ -42,6 +42,7 @@ function day(iso: string): string {
  * carries the same scope, count, cost and price coverage as the summary.
  */
 export function MissingPanel({
+  setId,
   setName,
   game,
   summary,
@@ -54,7 +55,10 @@ export function MissingPanel({
   onWantAll,
   onExportMissing,
   onOpen,
+  onShowSlots,
 }: {
+  /** Catalog id of the set, carried into hand-offs. */
+  setId: string;
   setName: string;
   game: 'pokemon' | 'onepiece';
   summary: ScopeSummary;
@@ -68,6 +72,8 @@ export function MissingPanel({
   onWantAll: (keys: string[]) => void;
   onExportMissing: () => void;
   onOpen: (view: SetSlotView) => void;
+  /** Opens the checklist on exactly these slots. */
+  onShowSlots: (slotIds: string[], what: string) => void;
 }) {
   const { showToast } = useToast();
   const { user, openAuthModal } = useAuth();
@@ -92,13 +98,12 @@ export function MissingPanel({
         .slice(0, TOP_MISSING),
     [missing]
   );
-  const rarityGaps = useMemo(() => gapsByRarity(summary), [summary]);
   const progress = useMemo(
     () => progressTimeline(slots, lots, summary.scope),
     [slots, lots, summary.scope]
   );
 
-  const startBinder = async () => {
+  const startBinder = async (statuses: SlotStatus[] = orderedStatuses, what = label) => {
     if (!user) {
       openAuthModal();
       return;
@@ -106,9 +111,9 @@ export function MissingPanel({
     setSavingBinder(true);
     try {
       const binder = await binderService.createBinder(
-        binderDraftForScope({ setName, game, summary, statuses: orderedStatuses, viewBySlot })
+        binderDraftForScope({ setName, game, summary, statuses, viewBySlot })
       );
-      showToast(`Binder created with ${orderedStatuses.length} pockets (${label})`, 'success');
+      showToast(`Binder created with ${statuses.length} pockets (${what})`, 'success');
       navigate(`/binders?b=${binder.id}`);
     } catch (e) {
       showToast((e as Error).message || 'The binder was not saved', 'error');
@@ -241,67 +246,36 @@ export function MissingPanel({
             ) : null}
           </div>
 
-          {rarityGaps.length > 1 ? (
-            <div className="mt-6">
-              <h3 className="text-h3">Gaps by rarity</h3>
-              <p className="text-meta text-ink-muted">
-                {label}, the rarities with the fewest slots first. A gap with no price is counted,
-                and its cost is left out.
-              </p>
-              <div className="mt-2 overflow-x-auto">
-                <table className="ledger ledger-tight">
-                  <caption className="sr-only">
-                    Missing slots of the {label} by rarity, with their cost
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Rarity</th>
-                      <th scope="col" className="num">
-                        Missing
-                      </th>
-                      <th scope="col" className="num">
-                        Cost
-                      </th>
-                      <th scope="col" className="num">
-                        Priced
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rarityGaps.map((gap) => (
-                      <tr key={gap.rarity ?? 'none'}>
-                        <th scope="row" className="text-left font-normal">
-                          {gap.rarity ?? 'No rarity listed'}
-                        </th>
-                        <td className="num whitespace-nowrap">
-                          {gap.missing}
-                          <span className="text-ink-muted"> of {gap.required}</span>
-                        </td>
-                        <td className="num">
-                          {gap.missingPricedCount > 0 ? (
-                            <>
-                              {gap.missingUnpricedCount > 0 ? (
-                                <span className="mr-1 whitespace-nowrap font-sans text-[12px] text-ink-muted">
-                                  at least
-                                </span>
-                              ) : null}
-                              <Price value={centsToDollars(gap.missingCostCents)} size="sm" />
-                            </>
-                          ) : (
-                            <span className="font-sans text-[12.5px] text-ink-muted">No price</span>
-                          )}
-                        </td>
-                        <td className="num whitespace-nowrap">
-                          {gap.missingPricedCount}
-                          <span className="text-ink-muted"> of {gap.missing}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : null}
+          <div className="mt-6 grid gap-x-10 gap-y-6 md:grid-cols-2">
+            <RarestGapsPanel
+              summary={summary}
+              scopeText={label}
+              viewBySlot={viewBySlot}
+              onShowSlots={onShowSlots}
+            />
+            <CompletionValuePanel summary={summary} scopeText={label} />
+          </div>
+
+          <div className="mt-6">
+            <BudgetPlanPanel
+              summary={summary}
+              scopeText={label}
+              setId={setId}
+              game={game}
+              viewBySlot={viewBySlot}
+              wished={wished}
+              onShowSlots={onShowSlots}
+              onWant={(keys, count) => {
+                onWantAll(keys);
+                showToast(
+                  `${keys.length} of the ${count} planned ${count === 1 ? 'print' : 'prints'} marked as wanted (${label})`,
+                  'success'
+                );
+              }}
+              onBinder={(statuses, what) => void startBinder(statuses, what)}
+              savingBinder={savingBinder}
+            />
+          </div>
         </>
       ) : null}
 

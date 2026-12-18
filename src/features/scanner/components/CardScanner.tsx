@@ -13,7 +13,7 @@ import {
 import { AttemptFailure } from '../../capture/components/AttemptFailure';
 import { CaptureTask } from '../../capture/components/CaptureTask';
 import { ReadinessNotice } from '../../capture/components/ReadinessNotice';
-import { describeReadiness } from '../../capture/readiness';
+import { capabilityLines, describeReadiness } from '../../capture/readiness';
 import { useCaptureDraft } from '../../capture/useCaptureDraft';
 import { useReadiness } from '../../capture/useReadiness';
 import { useVisionAttempt } from '../../capture/useVisionAttempt';
@@ -107,7 +107,12 @@ export const CardScanner: React.FC = () => {
       />
 
       <div className="mt-5 max-w-3xl space-y-5">
-        <ReadinessNotice view={view} checking={checking} onRefresh={refresh} />
+        <ReadinessNotice
+          view={view}
+          checking={checking}
+          onRefresh={refresh}
+          capabilities={capabilityLines(readiness, game)}
+        />
 
         {confirmed ? (
           <ConfirmedPrint

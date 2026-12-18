@@ -2,7 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, Download, Heart, Plus } from 'lucide-react';
 import { AddToVaultModal } from '../../vault/components/AddToVaultModal';
-import { setTrackerService, type SetTrackerCard } from '../../../services/setTrackerService';
+import {
+  setTrackerService,
+  type SetSlotQuote,
+  type SetTrackerCard,
+} from '../../../services/setTrackerService';
 import { setWishlistService } from '../../../services/setWishlistService';
 import { vaultService } from '../../../services/vaultService';
 import { onePieceApi } from '../../../services/onepieceApi';
@@ -14,6 +18,8 @@ import { sortSetRows, type SetCardSort } from '../../../utils/setCardSort';
 import { formatReleaseYear } from '../../../utils/setEra';
 import { CardArt } from '../../../components/exchange/CardArt';
 import { Basis, Price, Unavailable } from '../../../components/exchange/Price';
+import { CardRow, CardRowList, type CardRowItem } from '../../../components/exchange/CardRow';
+import { cardPath } from '../../../components/exchange/paths';
 import { SetLogo } from './SetLogo';
 import { ScopeControl } from './ScopeControl';
 import { ScopeHistory } from './ScopeHistory';
@@ -99,6 +105,10 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
   const sort = (Object.keys(SORT_LABEL).find((s) => s === params.get('sort')) ??
     'number') as SetCardSort;
   const layout: Layout = params.get('view') === 'list' ? 'list' : 'grid';
+  // A hand-off (rarest gaps, a budget plan) opens the checklist on exact slots.
+  const pickJoined = params.getAll('pick').join('\n');
+  const picked = useMemo(() => new Set(pickJoined ? pickJoined.split('\n') : []), [pickJoined]);
+  const pickedWhat = params.get('picked');
   const scopeKey = SCOPE_PARAMS.map((k) => params.get(k) ?? '').join('|');
   const scope = useMemo(() => {
     const [kind, parts, rarity] = scopeKey.split('|');
@@ -231,6 +241,14 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
     [summary.statuses, cardOf]
   );
   const visible = useMemo(() => {
+    if (picked.size > 0) {
+      return sortSetRows(
+        summary.statuses.filter((s) => picked.has(s.slot.slotId)),
+        sort,
+        cardOf,
+        slotPrice
+      );
+    }
     const list = summary.statuses.filter((s) =>
       show === 'owned'
         ? s.owned
@@ -241,7 +259,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
             : true
     );
     return sortSetRows(list, sort, cardOf, slotPrice);
-  }, [summary.statuses, show, sort, wish, cardOf]);
+  }, [summary.statuses, show, sort, wish, cardOf, picked]);
 
   const toggleWish = (key: string) => {
     setWishlistService.toggleWishlist(setId, key);
@@ -266,10 +284,48 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
     );
   };
 
+  const clearPicked = (next: URLSearchParams) => {
+    next.delete('pick');
+    next.delete('picked');
+  };
+
   const showMissing = () => {
-    setParam('show', 'missing', 'all');
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        clearPicked(next);
+        next.set('show', 'missing');
+        return next;
+      },
+      { replace: true, preventScrollReset: true }
+    );
     document.getElementById('list-h')?.scrollIntoView({ block: 'start' });
   };
+
+  const showSlots = (slotIds: string[], what: string) => {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        clearPicked(next);
+        next.delete('show');
+        for (const id of slotIds) next.append('pick', id);
+        next.set('picked', what);
+        return next;
+      },
+      { replace: false, preventScrollReset: true }
+    );
+    document.getElementById('list-h')?.scrollIntoView({ block: 'start' });
+  };
+
+  const showAllAgain = () =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        clearPicked(next);
+        return next;
+      },
+      { replace: true, preventScrollReset: true }
+    );
 
   if (loading && cards.length === 0) {
     return (
@@ -348,6 +404,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
       <ScopeHistory setId={catalogSetId} setName={setName} game={game} summary={summary} />
 
       <MissingPanel
+        setId={catalogSetId}
         setName={setName}
         game={game}
         summary={summary}
@@ -363,6 +420,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
         }}
         onExportMissing={() => exportCsv(true)}
         onOpen={open}
+        onShowSlots={showSlots}
       />
 
       <section aria-labelledby="list-h">
@@ -422,11 +480,22 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
               key={s}
               type="button"
               role="radio"
-              aria-checked={show === s}
-              onClick={() => setParam('show', s, 'all')}
+              aria-checked={picked.size === 0 && show === s}
+              onClick={() =>
+                setParams(
+                  (prev) => {
+                    const next = new URLSearchParams(prev);
+                    clearPicked(next);
+                    if (s === 'all') next.delete('show');
+                    else next.set('show', s);
+                    return next;
+                  },
+                  { replace: true, preventScrollReset: true }
+                )
+              }
               className={cn(
                 'h-8 rounded-full border px-3 text-[13px] font-medium',
-                show === s
+                picked.size === 0 && show === s
                   ? 'border-ink-primary bg-ink-primary text-surface-base'
                   : 'border-border-strong text-ink-secondary hover:text-ink-primary'
               )}
@@ -443,7 +512,19 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
           ))}
         </div>
 
-        {show === 'wishlist' && wanted.required > 0 ? (
+        {picked.size > 0 ? (
+          <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-ink-secondary">
+            <span>
+              Showing {visible.length} chosen {visible.length === 1 ? 'print' : 'prints'}
+              {pickedWhat ? `: ${pickedWhat}` : ''}.
+            </span>
+            <button type="button" onClick={showAllAgain} className="text-accent hover:underline">
+              Back to the whole checklist
+            </button>
+          </p>
+        ) : null}
+
+        {picked.size === 0 && show === 'wishlist' && wanted.required > 0 ? (
           <p className="mt-3 text-meta text-ink-secondary" data-testid="wanted-line">
             {wantedLine(label, wanted)}
           </p>
@@ -480,81 +561,52 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
             })}
           </ul>
         ) : (
-          <div className="mt-3 overflow-x-auto">
-            <table className="ledger ledger-tight">
-              <caption className="sr-only">
-                {setName} checklist, {label}
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col" className="num w-14">
-                    No.
-                  </th>
-                  <th scope="col">Card</th>
-                  <th scope="col" className="hidden md:table-cell">
-                    Rarity
-                  </th>
-                  <th scope="col" className="num">
-                    Market
-                  </th>
-                  <th scope="col" className="hidden sm:table-cell">
-                    Status
-                  </th>
-                  <th scope="col">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map((status) => {
-                  const view = viewBySlot.get(status.slot.slotId)!;
-                  const c = view.card;
-                  const key = wishKey(status.slot);
-                  return (
-                    <tr key={status.slot.slotId}>
-                      <td className="num text-ink-muted">{c.number}</td>
-                      <th scope="row" className="text-left font-normal">
-                        <button
-                          type="button"
-                          onClick={() => open(view)}
-                          className="block max-w-[40vw] truncate text-left font-medium hover:underline sm:max-w-none"
-                        >
-                          {c.name}
-                          {view.tag ? (
-                            <span className="font-normal text-ink-muted"> · {view.tag}</span>
-                          ) : null}
-                        </button>
-                      </th>
-                      <td className="hidden text-ink-secondary md:table-cell">{c.rarity || '—'}</td>
-                      <td className="num">
-                        <Price value={slotPrice(status)} size="sm" />
-                      </td>
-                      <td className="hidden sm:table-cell">
-                        {status.owned ? (
-                          <span className="text-[12.5px] font-medium text-gold">
-                            Owned{status.copies > 1 ? ` ×${status.copies}` : ''}
-                          </span>
-                        ) : wish.has(key) ? (
-                          <span className="text-[12.5px] text-ink-secondary">Wanted</span>
-                        ) : (
-                          <span className="text-[12.5px] text-ink-muted">Missing</span>
-                        )}
-                      </td>
-                      <td className="w-[4.5rem] text-right">
-                        <RowActions
-                          name={slotName(view)}
-                          owned={status.owned}
-                          wished={wish.has(key)}
-                          onWish={() => toggleWish(key)}
-                          onAdd={() => setAdding(view)}
+          <CardRowList label={`${setName} checklist, ${label}`} className="mt-3">
+            {visible.map((status) => {
+              const view = viewBySlot.get(status.slot.slotId)!;
+              const key = wishKey(status.slot);
+              const wished = wish.has(key);
+              const quote = slotQuote(view);
+              return (
+                <CardRow
+                  key={status.slot.slotId}
+                  item={checklistRowItem(view, status, quote)}
+                  href={cardPath(view.card.id)}
+                  action={{
+                    label: status.owned ? 'Add a copy' : 'Add to vault',
+                    onClick: () => setAdding(view),
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-[13px]">
+                    <p className="min-w-0 text-ink-secondary">
+                      {quote?.line ??
+                        (status.slot.priceCents == null
+                          ? 'No price on file for this print.'
+                          : `${moneyText(status.slot.priceCents)} · ${rowFinish(view) ?? 'Market price'}`)}
+                      {wished && !status.owned ? (
+                        <span className="text-ink-muted"> · Wanted</span>
+                      ) : null}
+                    </p>
+                    {!status.owned ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleWish(key)}
+                        aria-pressed={wished}
+                        className="btn-ghost h-11 sm:h-9"
+                      >
+                        <Heart
+                          className="h-4 w-4"
+                          fill={wished ? 'currentColor' : 'none'}
+                          aria-hidden
                         />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        {wished ? 'Wanted' : 'Want this print'}
+                      </button>
+                    ) : null}
+                  </div>
+                </CardRow>
+              );
+            })}
+          </CardRowList>
         )}
       </section>
 
@@ -567,6 +619,8 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
           void reload();
         }}
         game={game}
+        finish={adding?.variantKey ?? null}
+        marketReferenceCents={adding?.slot.priceCents ?? null}
       />
     </div>
   );
@@ -574,6 +628,47 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
 
 function slotName(view: SetSlotView): string {
   return view.tag ? `${view.card.name} (${view.tag})` : view.card.name;
+}
+
+/** The shared quote the API sent for this slot's finish, when it sent one. */
+function slotQuote(view: SetSlotView): SetSlotQuote | null {
+  return view.card.finishes?.find((f) => f.slotId === view.slot.slotId)?.quote ?? null;
+}
+
+/** The finish a row is: its tag for a reverse, parallel or other finish, else the primary finish. */
+function rowFinish(view: SetSlotView): string | null {
+  if (view.tag) return view.tag;
+  return view.card.finishes?.find((f) => f.slotId === view.slot.slotId)?.label ?? null;
+}
+
+function shortDay(day: string | null | undefined): string | null {
+  if (!day) return null;
+  const date = new Date(`${day}T12:00:00Z`);
+  return Number.isNaN(date.getTime())
+    ? null
+    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+/** One checklist slot as a kit card row: the slot's own finish, price and copies. */
+function checklistRowItem(
+  view: SetSlotView,
+  status: SlotStatus,
+  quote: SetSlotQuote | null
+): CardRowItem {
+  const c = view.card;
+  const observed = shortDay(quote?.observedDay ?? c.priceDate ?? null);
+  return {
+    id: status.slot.slotId,
+    art: { id: c.id, name: c.name, images: c.images, number: c.number, set: c.set },
+    name: c.name,
+    number: c.number || null,
+    finish: rowFinish(view),
+    // The page is already one game's set; the row does not repeat it.
+    game: null,
+    price: slotPrice(status),
+    basis: observed ? `NM · ${observed}` : null,
+    owned: status.copies,
+  };
 }
 
 /**

@@ -1,9 +1,8 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
-import { getDb } from '../db/database';
-import { BinderService } from '../services/binderService';
-import { generateBinderPlan } from '../services/binderPlannerService';
-import { authenticate, optionalAuth, AuthRequest } from '../middleware/auth';
+import { AlbumError, BinderService, MAX_ALBUM_PAGES } from '../services/binderService';
+import { createPlannerRouter } from '../planner/routes';
+import { authenticate, AuthRequest } from '../middleware/auth';
 import { validate } from '../middleware/validation';
 import { logger } from '../utils/logger';
 
@@ -31,21 +30,6 @@ const createBinderSchema = z.object({
   }),
 });
 
-const planSchema = z.object({
-  body: z.object({
-    prompt: z.string().min(1, 'Prompt is required'),
-    budgetDollars: z.number().positive().optional(),
-    pokemonTypes: z.array(z.string()).optional(),
-    rarityPreferences: z.array(z.string()).optional(),
-    eraBias: z.string().optional(),
-    specificSets: z.array(z.string()).optional(),
-    excludeSets: z.array(z.string()).optional(),
-    themeKeywords: z.array(z.string()).optional(),
-    compositionRules: z.array(z.string()).optional(),
-    maxSingleCardPrice: z.number().optional(),
-  }),
-});
-
 const updateSlotSchema = z.object({
   body: z.object({
     cardId: z.string().optional(),
@@ -64,91 +48,12 @@ const asyncHandler =
   };
 
 export const createBinderRouter = (binderService: BinderService) => {
-  // Planning is public (matches vault/wishlist guest UX). Saving binders still requires auth.
-  router.post(
-    '/plan',
-    optionalAuth,
-    validate(planSchema),
-    asyncHandler(async (req: AuthRequest, res: Response) => {
-      const db = getDb();
-      const plan = await generateBinderPlan(db, req.user?.id ?? 0, req.body.prompt, {
-        budgetDollars: req.body.budgetDollars,
-        pokemonTypes: req.body.pokemonTypes,
-        rarityPreferences: req.body.rarityPreferences,
-        eraBias: req.body.eraBias,
-        specificSets: req.body.specificSets,
-        excludeSets: req.body.excludeSets,
-        themeKeywords: req.body.themeKeywords,
-        compositionRules: req.body.compositionRules,
-        maxSingleCardPrice:
-          req.body.maxSingleCardPrice != null
-            ? Math.round(req.body.maxSingleCardPrice * 100)
-            : undefined,
-      });
-      res.json({ plan });
-    })
-  );
+  // Albums first: their paths must win over '/:id' below.
+  registerAlbumRoutes(router, binderService);
 
-  router.get(
-    '/plan/constraints',
-    asyncHandler(async (_req, res) => {
-      res.json({
-        themes: [
-          { id: 'warm', label: 'Warm', types: ['Fire', 'Fighting', 'Lightning'] },
-          { id: 'sunny', label: 'Sunny', types: ['Fire', 'Lightning', 'Grass'] },
-          { id: 'icy', label: 'Icy', types: ['Water', 'Psychic'] },
-          { id: 'cool', label: 'Cool', types: ['Water', 'Psychic', 'Darkness'] },
-          { id: 'earthy', label: 'Earthy', types: ['Grass', 'Fighting'] },
-          { id: 'colorful', label: 'Colorful', types: ['Psychic', 'Fairy', 'Dragon'] },
-          { id: 'dark', label: 'Dark', types: ['Darkness', 'Psychic', 'Metal'] },
-          { id: 'pastel', label: 'Pastel', types: ['Fairy', 'Psychic', 'Grass'] },
-          { id: 'neon', label: 'Neon', types: ['Lightning', 'Psychic', 'Fire'] },
-          { id: 'nature', label: 'Nature', types: ['Grass', 'Water', 'Fighting'] },
-          { id: 'mystic', label: 'Mystic', types: ['Psychic', 'Darkness', 'Dragon'] },
-          { id: 'royal', label: 'Royal', types: ['Psychic', 'Metal', 'Fairy'] },
-        ],
-        pokemonTypes: [
-          'Fire',
-          'Water',
-          'Grass',
-          'Lightning',
-          'Psychic',
-          'Fighting',
-          'Darkness',
-          'Metal',
-          'Fairy',
-          'Dragon',
-          'Colorless',
-        ],
-        rarities: [
-          'Common',
-          'Uncommon',
-          'Rare',
-          'Holo',
-          'Reverse Holo',
-          'V',
-          'VMAX',
-          'VSTAR',
-          'Full Art',
-          'Alternate Art',
-          'Secret Rare',
-          'Ultra Rare',
-          'Trainer Gallery',
-          'Radiant',
-          'Rainbow',
-        ],
-        compositionRules: [
-          { id: 'no_duplicate_names', label: 'No Duplicate Pokémon' },
-          { id: 'at_least_2_v', label: 'At Least 2 V/VMAX/VSTAR' },
-          { id: 'at_least_1_full_art', label: 'At Least 1 Full Art' },
-          { id: 'mix_of_types', label: 'Mix of Types' },
-          { id: 'all_same_type', label: 'All Same Type' },
-          { id: 'all_different_types', label: 'All Different Types' },
-          { id: 'single_evolution_line', label: 'Single Evolution Line' },
-        ],
-      });
-    })
-  );
+  // The planner (planning is public; saving a plan needs an account). Its
+  // paths must also win over '/:id' below.
+  router.use(createPlannerRouter(binderService));
 
   router.get(
     '/',
@@ -286,45 +191,241 @@ export const createBinderRouter = (binderService: BinderService) => {
     })
   );
 
-  router.post(
-    '/:id/refresh',
-    authenticate,
-    asyncHandler(async (req: AuthRequest, res: Response) => {
-      const binderId = parseInt(req.params.id, 10);
-      const binder = await binderService.getBinder(binderId, req.user!.id);
-      if (!binder) return res.status(404).json({ error: 'Binder not found' });
-
-      const db = getDb();
-      const plan = await generateBinderPlan(
-        db,
-        req.user!.id,
-        binder.theme_description || '',
-        binder.constraints_json ? JSON.parse(binder.constraints_json) : {}
-      );
-
-      await binderService.updateBinder(binderId, req.user!.id, {
-        total_cost_cents: plan.totalCost,
-      } as any);
-
-      for (let i = 0; i < plan.slots.length; i++) {
-        const slot = plan.slots[i];
-        const existingSlot = (await binderService.getBinderWithSlots(binderId, req.user!.id))
-          ?.slots[i];
-        if (existingSlot) {
-          await binderService.updateSlot(existingSlot.id, binderId, req.user!.id, {
-            card_id: slot.cardId,
-            card_snapshot: JSON.stringify(slot),
-            market_price_cents: slot.marketPrice ? Math.round(slot.marketPrice * 100) : null,
-          });
-        }
-      }
-
-      const updated = await binderService.getBinderWithSlots(binderId, req.user!.id);
-      res.json({ binder: updated, plan });
-    })
-  );
-
   return router;
 };
 
 export default router;
+
+// ---------------------------------------------------------------------------
+// Album handlers: layouts, pocket types, placement, sharing. Answers carry the
+// album as `binder` (camelCase); errors are { error, code, ...details }.
+// ---------------------------------------------------------------------------
+
+const albumLayout = z.enum(['2x2', '3x3', '3x4']);
+const albumVersion = z.number().int().positive();
+const pocketIndex = z.number().int().min(0).max(MAX_ALBUM_PAGES * 12);
+const slotIdList = z.array(z.number().int().positive()).min(1).max(MAX_ALBUM_PAGES * 12);
+
+const albumSchemas = {
+  create: z.object({
+    name: z.string().trim().min(1).max(80),
+    game: z.enum(['pokemon', 'onepiece']),
+    layout: albumLayout.default('3x3'),
+    pages: z.number().int().min(1).max(MAX_ALBUM_PAGES).default(4),
+    themeDescription: z.string().trim().max(300).optional(),
+  }),
+  update: z.object({
+    expectedVersion: albumVersion.optional(),
+    name: z.string().trim().min(1).max(80).optional(),
+    themeDescription: z.string().trim().max(300).nullable().optional(),
+    pages: z.number().int().min(1).max(MAX_ALBUM_PAGES).optional(),
+    cover: z
+      .union([
+        z.object({ kind: z.literal('swatch'), id: z.string().min(1).max(40) }),
+        z.object({ kind: z.literal('art'), cardId: z.string().min(1).max(200) }),
+      ])
+      .nullable()
+      .optional(),
+  }),
+  arrange: z.object({
+    expectedVersion: albumVersion,
+    placements: z
+      .array(z.object({ slotId: z.number().int().positive(), index: pocketIndex }))
+      .min(1)
+      .max(MAX_ALBUM_PAGES * 12),
+  }),
+  lock: z.object({ expectedVersion: albumVersion, slotIds: slotIdList, locked: z.boolean() }),
+  clear: z.object({ expectedVersion: albumVersion, slotIds: slotIdList }),
+  plan: z.object({
+    expectedVersion: albumVersion,
+    index: pocketIndex,
+    cardId: z.string().min(1).max(200),
+    cardSnapshot: z.string().max(20_000).optional(),
+    marketPriceCents: z.number().int().min(0).optional(),
+  }),
+  fill: z.object({
+    index: pocketIndex,
+    lotId: z.string().min(1).max(100),
+    mirror: z.boolean().optional(),
+    expectedVersion: albumVersion.optional(),
+  }),
+  layout: z.object({
+    layout: albumLayout,
+    expectedVersion: albumVersion.optional(),
+    dryRun: z.boolean().optional(),
+    resolution: z.enum(['keep-order', 'unlock']).optional(),
+  }),
+};
+
+function registerAlbumRoutes(r: Router, binderService: BinderService) {
+  const handle =
+    (fn: (req: AuthRequest, res: Response) => Promise<unknown>) =>
+    (req: AuthRequest, res: Response) => {
+      fn(req, res).catch((err: unknown) => {
+        if (err instanceof AlbumError) {
+          res.status(err.status).json({ error: err.message, code: err.code, ...err.details });
+          return;
+        }
+        logger.error('Album route error:', err);
+        res.status(500).json({ error: 'Internal server error', code: 'internal' });
+      });
+    };
+  const albumId = (req: AuthRequest): number => {
+    const n = Number(req.params.id);
+    if (!Number.isInteger(n) || n <= 0) throw new AlbumError(404, 'not_found', 'Binder not found');
+    return n;
+  };
+  const parse = <T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, req: AuthRequest): T => {
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
+      throw new AlbumError(
+        400,
+        'invalid_request',
+        issues.map((i) => `${i.path || 'body'}: ${i.message}`).join('; '),
+        { issues }
+      );
+    }
+    return parsed.data;
+  };
+
+  r.get(
+    '/next-pocket',
+    authenticate,
+    handle(async (req, res) => {
+      const cardId = typeof req.query.cardId === 'string' && req.query.cardId ? req.query.cardId : undefined;
+      const game =
+        req.query.game === 'pokemon' || req.query.game === 'onepiece' ? req.query.game : undefined;
+      res.json({ pocket: await binderService.nextAttainablePocket(req.user!.id, { cardId, game }) });
+    })
+  );
+
+  r.get(
+    '/shared/:token',
+    handle(async (req, res) => {
+      const album = await binderService.getSharedAlbum(String(req.params.token));
+      if (!album) {
+        res.status(404).json({ error: 'This preview link is not active.', code: 'not_found' });
+        return;
+      }
+      res.set('Cache-Control', 'private, no-store');
+      res.json({ album });
+    })
+  );
+
+  r.get(
+    '/albums',
+    authenticate,
+    handle(async (req, res) => {
+      res.json({ binders: await binderService.listAlbums(req.user!.id) });
+    })
+  );
+
+  r.post(
+    '/albums',
+    authenticate,
+    handle(async (req, res) => {
+      const input = parse(albumSchemas.create, req);
+      res.status(201).json({ binder: await binderService.createAlbum(req.user!.id, input) });
+    })
+  );
+
+  r.get(
+    '/albums/:id',
+    authenticate,
+    handle(async (req, res) => {
+      const binder = await binderService.getAlbum(albumId(req), req.user!.id);
+      if (!binder) throw new AlbumError(404, 'not_found', 'Binder not found');
+      res.json({ binder });
+    })
+  );
+
+  r.patch(
+    '/albums/:id',
+    authenticate,
+    handle(async (req, res) => {
+      const input = parse(albumSchemas.update, req);
+      res.json({ binder: await binderService.updateAlbum(albumId(req), req.user!.id, input) });
+    })
+  );
+
+  r.post(
+    '/albums/:id/arrange',
+    authenticate,
+    handle(async (req, res) => {
+      const { expectedVersion, placements } = parse(albumSchemas.arrange, req);
+      res.json({
+        binder: await binderService.arrange(albumId(req), req.user!.id, expectedVersion, placements),
+      });
+    })
+  );
+
+  r.post(
+    '/albums/:id/lock',
+    authenticate,
+    handle(async (req, res) => {
+      const { expectedVersion, slotIds, locked } = parse(albumSchemas.lock, req);
+      res.json({
+        binder: await binderService.setLocked(albumId(req), req.user!.id, expectedVersion, slotIds, locked),
+      });
+    })
+  );
+
+  r.post(
+    '/albums/:id/clear',
+    authenticate,
+    handle(async (req, res) => {
+      const { expectedVersion, slotIds } = parse(albumSchemas.clear, req);
+      res.json({
+        binder: await binderService.clearPockets(albumId(req), req.user!.id, expectedVersion, slotIds),
+      });
+    })
+  );
+
+  r.post(
+    '/albums/:id/plan',
+    authenticate,
+    handle(async (req, res) => {
+      const { expectedVersion, ...input } = parse(albumSchemas.plan, req);
+      res.json({
+        binder: await binderService.planPocket(albumId(req), req.user!.id, expectedVersion, input),
+      });
+    })
+  );
+
+  r.post(
+    '/albums/:id/fill',
+    authenticate,
+    handle(async (req, res) => {
+      const input = parse(albumSchemas.fill, req);
+      res.json({ binder: await binderService.fillPocket(req.user!.id, albumId(req), input) });
+    })
+  );
+
+  r.post(
+    '/albums/:id/layout',
+    authenticate,
+    handle(async (req, res) => {
+      const input = parse(albumSchemas.layout, req);
+      res.json(await binderService.changeLayout(albumId(req), req.user!.id, input));
+    })
+  );
+
+  r.post(
+    '/albums/:id/share',
+    authenticate,
+    handle(async (req, res) => {
+      const token = await binderService.setShared(albumId(req), req.user!.id, true);
+      res.json({ token, path: `/binders?preview=${token}` });
+    })
+  );
+
+  r.delete(
+    '/albums/:id/share',
+    authenticate,
+    handle(async (req, res) => {
+      await binderService.setShared(albumId(req), req.user!.id, false);
+      res.json({ success: true });
+    })
+  );
+}

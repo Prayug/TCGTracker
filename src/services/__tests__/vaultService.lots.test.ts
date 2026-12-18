@@ -57,6 +57,22 @@ describe('vaultService on lots', () => {
     expect(costStatus(cards[2])).toBe(costStatus(gift));
   });
 
+  it('getVaultStats never fills an unknown cost in at market (brief: $40, $0 gift, unknown at $60)', () => {
+    const marked = {
+      ...umbreon,
+      tcgplayer: { prices: { holofoil: { market: 60 } } },
+    } as unknown as PokemonCard;
+    vaultService.addToVault(marked, 40, 1, 'near-mint');
+    vaultService.addToVault(marked, 0, 1, 'near-mint');
+    vaultService.addToVault(marked, null, 1, 'near-mint');
+    const stats = vaultService.getVaultStats('pokemon');
+    expect(stats.currentValue).toBe(180);
+    expect(stats.totalValue).toBe(40); // what was really paid, not $40 + $0 + $60
+    expect(stats.profit).toBe(80); // $120 comparable market - $40 known basis
+    expect(stats.profitPercentage).toBe(200);
+    expect(stats.assumedCostCount).toBe(1);
+  });
+
   it('editing or removing a Pokemon holding leaves One Piece alone, with or without a game argument', () => {
     const p = vaultService.addToVault(umbreon, 40, 2, 'raw', 'note', 'pokemon');
     const o = vaultService.addToVault(luffy, 3, 4, 'raw', undefined, 'onepiece');

@@ -44,8 +44,11 @@ export function DealFeedStatus({
       {view.detail ? <p className="text-ink-secondary">{view.detail}</p> : null}
       {view.showingAsOf != null ? (
         <p className="text-ink-muted">
-          These deals are from {formatAge(now - view.showingAsOf)}. Check a listing on eBay before
-          relying on its price.
+          {/* Offline and reconnecting already give the age in their detail line. */}
+          {view.state === 'offline' || view.state === 'reconnecting'
+            ? ''
+            : `These deals are from ${formatAge(now - view.showingAsOf)}. `}
+          Check a listing on eBay before relying on its price.
         </p>
       ) : null}
       {declined ? <p className="text-ink-muted">{declined}</p> : null}

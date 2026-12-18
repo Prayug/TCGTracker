@@ -155,3 +155,47 @@ export async function sendMatchFeedback(
     { withCredentials: true }
   );
 }
+
+export interface MatchClassMetrics {
+  class: string;
+  support: number;
+  truePositives: number;
+  predicted: number;
+  precision: number | null;
+  recall: number | null;
+  review: number;
+  wrongAccepts: number;
+}
+
+export interface MatchBenchmarkSummary {
+  cases: number;
+  accepted: number;
+  acceptedCorrect: number;
+  acceptPrecision: number | null;
+  exactRecall: number | null;
+  reviewRate: number;
+  classes: MatchClassMetrics[];
+}
+
+export interface MatchPrecision {
+  /** Hand-labelled synthetic listings, hard negatives included. */
+  synthetic: MatchBenchmarkSummary;
+  /** Matches people reviewed, replayed through today's matcher (signed-in only). */
+  reviewed: MatchBenchmarkSummary | null;
+  /** What people said, before replay (signed-in only). */
+  tally: {
+    confirmed: number;
+    rejected: number;
+    byReason: Partial<Record<IncorrectMatchReason, number>>;
+    observedPrecision: number | null;
+  } | null;
+}
+
+/** How often matching is right: the synthetic benchmark, plus reviewed matches when signed in. */
+export async function fetchMatchPrecision(signal?: AbortSignal): Promise<MatchPrecision> {
+  const response = await axios.get<{ data: MatchPrecision }>(
+    buildApiUrl('/api/deals/match-precision'),
+    { withCredentials: true, signal }
+  );
+  return response.data.data;
+}

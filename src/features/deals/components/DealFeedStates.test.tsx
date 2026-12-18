@@ -132,7 +132,9 @@ describe('feed status on screen', () => {
     expect(el).toHaveAttribute('data-feed-state', 'reconnecting');
     expect(el).toHaveTextContent('Cannot reach TCGTracker');
     expect(el).toHaveTextContent('Trying again in 8s. Showing deals from 4 min ago.');
-    expect(el).toHaveTextContent('These deals are from 4 min ago.');
+    // The age is said once, not twice.
+    expect(el).not.toHaveTextContent('These deals are from');
+    expect(el).toHaveTextContent('Check a listing on eBay before relying on its price.');
   });
 
   it('shows offline, quota and a stale crawl as different things', () => {
@@ -301,8 +303,12 @@ describe('a deal on screen', () => {
     const d = deal({ matchChecks: [{ field: 'set', status: 'assumed' }] });
     render(<DealDetail deal={d} onClose={noop} onVerdict={onVerdict} verdictNote={null} />);
     expect(screen.getByText('Assumed')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Different print or finish' }));
-    expect(onVerdict).toHaveBeenCalledWith(d, 'incorrect', 'wrong_print');
+    fireEvent.click(screen.getByRole('button', { name: 'Different finish' }));
+    expect(onVerdict).toHaveBeenCalledWith(d, 'incorrect', 'wrong_finish');
+    fireEvent.click(screen.getByRole('button', { name: 'Damaged copy' }));
+    expect(onVerdict).toHaveBeenLastCalledWith(d, 'incorrect', 'damaged');
+    fireEvent.click(screen.getByRole('button', { name: 'Different grade or label' }));
+    expect(onVerdict).toHaveBeenLastCalledWith(d, 'incorrect', 'wrong_grade');
     fireEvent.click(screen.getByRole('button', { name: 'Yes, right card' }));
     expect(onVerdict).toHaveBeenLastCalledWith(d, 'correct', null);
     const link = screen.getByRole('link', { name: /View on eBay/ });

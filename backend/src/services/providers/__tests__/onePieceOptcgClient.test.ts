@@ -201,9 +201,11 @@ describe('One Piece routes when the provider cannot be reached', () => {
     expect(base.status).toBe(200);
     expect(base.body.data.cardImageId).toBe('OP05-119');
     expect(base.body.data.marketPrice).toBe(27.17);
+    // The family comes back in catalog id order (base print, then its parallel),
+    // never in price order.
     expect(base.body.variants.map((card: { cardImageId: string }) => card.cardImageId)).toEqual([
-      'OP05-119_p1',
       'OP05-119',
+      'OP05-119_p1',
     ]);
 
     const alternate = await request(app).get('/api/cards/onepiece/card/OP05-119_p1');

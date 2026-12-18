@@ -2,14 +2,15 @@
 
 Small working log for the long autonomous build. Refreshed at each checkpoint and re-read after every context compaction. The brief is `docs/moonshot/brief.txt`: it is the spec.
 
-## Where things stand (Fri Dec 18 2026, 08:40 PT / 16:40 UTC)
+## Where things stand (Fri Dec 18 2026, 08:55 PT / 16:55 UTC)
 
 - The build moved from the owner's Mac to a cloud session at 05:00 PT (13:00 UTC). The cloud session works on the branch `moonshot/collectors-annual-3hc5kv` (covered by the `moonshot/*` Vercel rule below). The cloud machine was suspended from 13:02 to 15:00 UTC; no work was lost.
-- Wave 1 foundations finished and independently reviewed: vault (solid after fixes), cost (solid after fixes), price (gaps remain: list surfaces vs detail headline), movers (gaps remain: notifyMarketDataChanged had no caller). Finished by their builders, independent review cut short: sets, browse, labels, deals, e2e harness and seed, scanner/grading client.
-- Design: direction C, "the contact sheet", chosen by the build owner from screenshots of three compositions, with grafts from A and B. The kit is in `src/components/exchange`, shown at `/dev/specimen`; `docs/design/collectors-exchange.md` describes it.
+- Wave 1 foundations finished and independently reviewed: vault (solid after fixes), cost (solid after fixes), price (gaps remain, then closed by a price closer: list price equals the research headline, One Piece shared image ids answer 409 with candidates, the quarantine list is admin only), movers (gaps remain; `notifyMarketDataChanged` is now called once per committed import batch).
+- Design: direction C, "the contact sheet", chosen by the build owner from screenshots of three compositions, with grafts from A and B. The kit is in `src/components/exchange`, shown at `/dev/specimen`; `docs/design/collectors-exchange.md` describes it. Compositions A and B are deleted.
 - At 15:55 UTC the model the session used reached its usage limit and every running engineer stopped mid-task. The session continued on another model from 16:05 UTC. Partial work was checked (both type-checks, targeted tests, Python suites) and handed to finishers.
-- Running at 16:40 UTC, each closed by an independent reviewer: card research, Home, vault UI (two stages), sets UI, Card Show Mode UI, Market Replay and Decision Journal UI, alerts, shell and settings, a kit finisher and a backend price-reconciliation closer.
-- Checkpoints pushed (work in progress, formatting hook skipped while files were being edited): `aed96270` (15:42 UTC) and `7e58498f` (16:30 UTC). Neither started a deployment or a CI run.
+- Closed by an independent reviewer since then: alerts (solid after fixes), Card Show Mode (gaps remain: offline kit, camera start, pockets and declined-offer UI cut), Market Replay and Decision Journal (solid after fixes), shell and settings (gaps remain), sets UI first pass (gaps remain).
+- Running at 16:55 UTC: card research (continuation, then review), Home review, vault UI stage 2 then review, Discover search then review, labels review, pack pipeline and pack design then review, deals pipeline and deals design then review, sets UI continuation then review, Market Overview then review.
+- Checkpoints pushed (work in progress, formatting hook skipped while files were being edited): `aed96270` (15:42 UTC), `7e58498f` (16:30 UTC) and `04a3b95a` (16:50 UTC). None started a deployment or a CI run.
 - The live site: the Mac backend was down from 03:09 to 04:41 PT and was restarted at the owner's request. Nothing in this branch is deployed, and nothing here may be deployed without the owner.
 - The owner's window ends 13:00 PT (21:00 UTC). From about 20:00 UTC: integration, full verification, visual review and the handoff.
 

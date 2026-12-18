@@ -25,6 +25,7 @@ import {
   receiptFileName,
   type ScoreWords,
 } from './journalModel';
+import { JournalExample } from './JournalExample';
 
 const PAGE = 50;
 
@@ -302,16 +303,20 @@ export function JournalPage() {
         isLoading ? (
           <LoadingRows rows={4} />
         ) : (
-          <EmptyState
-            title="Sign in to keep a decision journal"
-            action={
-              <button type="button" className="btn-primary h-11" onClick={() => openAuthModal()}>
-                Sign in
-              </button>
-            }
-          >
-            Entries are private to your account. Each one keeps what the app said when you decided.
-          </EmptyState>
+          <div className="grid gap-x-12 gap-y-6 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+            <EmptyState
+              title="Sign in to keep a decision journal"
+              action={
+                <button type="button" className="btn-primary h-11" onClick={() => openAuthModal()}>
+                  Sign in
+                </button>
+              }
+            >
+              Entries are private to your account. Each one keeps what the app said when you
+              decided.
+            </EmptyState>
+            <JournalExample className="md:pt-6" />
+          </div>
         )
       ) : (
         <section aria-labelledby="journal-ledger-title" className="space-y-3">

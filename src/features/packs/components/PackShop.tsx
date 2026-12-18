@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ChevronDown, Sparkles, Trash2 } from 'lucide-react';
+import { ChevronDown, Trash2 } from 'lucide-react';
 import { tieredPackService, TieredPackService } from '../../../services/tieredPackService';
 import { useGame } from '../../../contexts/GameContext';
 import { PackOpeningModal } from './PackOpeningModal';
 import { PackOddsTable } from './PackOddsTable';
 import { PackModeNav } from './PackModeNav';
 import { PageHeader } from '../../../components/layout/PageShell';
-import { CardArt } from '../../../components/exchange/CardArt';
+import { Artwork } from '../../../components/exchange/Artwork';
+import { Price } from '../../../components/exchange/Price';
+import { BeatsSwatch, PackRateStrip } from './PackRateStrip';
 import { EmptyState, ErrorState, LoadingRows } from '../../../components/exchange/States';
 import { formatCurrency } from '../../../utils/cardDisplay';
 import { formatChance, getPullTheme, packModeSummary } from '../packPresentation';
@@ -23,14 +25,12 @@ import type { CatalogPack, PackCatalog, PackRequestError } from '../types';
 const WARMING_POLL_MS = 2000;
 const WARMING_POLL_LIMIT = 90;
 
-/** A flat colour band per tier, so packs read as distinct objects without glows. */
-const TIER_BAND: Record<string, string> = {
-  starter: 'bg-tier-starter',
-  bronze: 'bg-tier-bronze',
-  silver: 'bg-tier-silver',
-  gold: 'bg-tier-gold',
-  platinum: 'bg-tier-platinum',
-};
+function shortDay(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime())
+    ? iso
+    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
 
 type CatalogState =
   | { status: 'loading' }
@@ -130,10 +130,10 @@ export const PackShop: React.FC<PackShopProps> = ({
       <PageHeader
         title={playMoneyPacksLabel(isOnePiece)}
         meta="Simulated · play money"
-        description={`Open simulated packs with every pull rate shown up front. Nothing is bought or sold, and results are not a forecast.${
+        description={`Every pull rate is shown before you open. Play money only: nothing is bought or sold, and a result is not a forecast. ${
           isOnePiece
-            ? ' Each bracket lands a One Piece card at its market price.'
-            : ' Each bracket can land a raw card or a PSA 10 from the pool.'
+            ? 'Each bracket lands a One Piece card at its market price.'
+            : 'Each bracket can land a raw card or a PSA 10 from the pool.'
         }`}
       />
 
@@ -175,7 +175,9 @@ export const PackShop: React.FC<PackShopProps> = ({
           <>
             <p className="mb-4 max-w-[72ch] text-[12.5px] text-ink-muted" role="status">
               {pool.status === 'ready'
-                ? `Odds and averages below are exact for today’s pool of ${(pool.cards ?? 0).toLocaleString('en-US')} cards.`
+                ? `Odds and averages below are exact for today’s pool of ${(pool.cards ?? 0).toLocaleString('en-US')} cards, each at its latest market price${
+                    pool.pricesTo ? ` up to ${shortDay(pool.pricesTo)}` : ''
+                  }. The boldest segments, like the “Beats the price” swatch, are brackets priced above the pack.`
                 : pool.status === 'warming'
                   ? `Getting the card pool ready${
                       pool.progress && pool.progress.total > 0
@@ -193,36 +195,25 @@ export const PackShop: React.FC<PackShopProps> = ({
                 return (
                   <li
                     key={pack.id}
-                    className="flex flex-col rounded-lg border border-border-default bg-surface-raised"
+                    className="flex flex-col rounded-lg border border-border bg-surface-raised"
                   >
-                    {/* The pack itself: a foil wrapper with a crimp and a tier band. */}
-                    <div className="relative overflow-hidden rounded-t-lg border-b border-border-default bg-surface-inset px-5 pb-4 pt-6">
-                      <span
-                        className={`absolute inset-x-0 top-0 h-1.5 ${TIER_BAND[pack.tier] ?? 'bg-ink-muted'}`}
-                        aria-hidden
-                      />
-                      <span
-                        className="absolute inset-x-0 top-1.5 h-2 bg-[repeating-linear-gradient(90deg,transparent_0_6px,var(--border-default)_6px_7px)] opacity-70"
-                        aria-hidden
-                      />
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <h3 className="text-[22px] leading-tight">{pack.name}</h3>
-                          <p className="text-[13px] text-ink-muted">{pack.description}</p>
-                        </div>
-                        <span className="shrink-0 rounded-full border border-border-strong px-2 py-0.5 text-[11.5px] text-ink-muted">
-                          Simulated
-                        </span>
+                    <div className="flex items-start justify-between gap-4 border-b border-rule px-5 pb-4 pt-5">
+                      <div className="min-w-0">
+                        <h3 className="font-display text-[26px] font-medium leading-tight">
+                          {pack.name}
+                        </h3>
+                        <p className="mt-0.5 text-[13px] text-ink-muted">{pack.description}</p>
                       </div>
-                      <p className="mt-3 font-mono text-[28px] leading-none tabular-nums">
-                        {formatCurrency(pack.priceCents / 100)}
-                        <span className="ml-1.5 font-sans text-[12.5px] text-ink-muted">
-                          play money · {pack.cardsPerPack} card{pack.cardsPerPack === 1 ? '' : 's'}
+                      <p className="shrink-0 text-right">
+                        <Price value={pack.priceCents / 100} size="lg" />
+                        <span className="mt-1 block text-[12px] text-ink-muted">
+                          Simulated · {pack.cardsPerPack} card{pack.cardsPerPack === 1 ? '' : 's'}
                         </span>
                       </p>
                     </div>
 
                     <div className="flex flex-1 flex-col gap-4 p-5">
+                      <PackRateStrip brackets={mode.brackets} priceCents={pack.priceCents} />
                       <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[12.5px]">
                         <div>
                           <dt className="text-ink-muted">Average pull</dt>
@@ -233,7 +224,10 @@ export const PackShop: React.FC<PackShopProps> = ({
                           </dd>
                         </div>
                         <div>
-                          <dt className="text-ink-muted">Beats the price</dt>
+                          <dt className="text-ink-muted">
+                            <BeatsSwatch />
+                            Beats the price
+                          </dt>
                           <dd className="font-mono tabular-nums">
                             {mode.beatCostPercent != null
                               ? formatChance(mode.beatCostPercent)
@@ -305,11 +299,10 @@ export const PackShop: React.FC<PackShopProps> = ({
 
                       <button
                         type="button"
-                        className="btn-primary mt-auto w-full justify-center"
+                        className="btn-primary mt-auto h-11 w-full justify-center"
                         disabled={!canOpen}
                         onClick={() => setSelectedPackId(pack.id)}
                       >
-                        <Sparkles className="h-4 w-4" aria-hidden />
                         {boosted ? 'Open boosted pack' : 'Open pack'}
                       </button>
                       {!canOpen ? (
@@ -356,7 +349,20 @@ export const PackShop: React.FC<PackShopProps> = ({
                     <th scope="row" className="text-left font-normal">
                       <span className="flex items-center gap-3">
                         <span className="w-8 shrink-0">
-                          <CardArt card={card ?? { name: 'Pack pull' }} flat />
+                          <Artwork
+                            card={
+                              card
+                                ? {
+                                    id: card.id,
+                                    name: card.name,
+                                    images: card.images ?? null,
+                                    number: card.number ?? null,
+                                    set: card.set ? { id: card.set.id, name: card.set.name } : null,
+                                  }
+                                : { name: 'Pack pull' }
+                            }
+                            flat
+                          />
                         </span>
                         <span className="min-w-0">
                           <span className="block max-w-[40vw] truncate font-medium sm:max-w-none">
@@ -388,7 +394,11 @@ export const PackShop: React.FC<PackShopProps> = ({
             Simulated collection
           </h2>
           {savedPulls.length > 0 ? (
-            <button type="button" className="btn-ghost h-8" onClick={() => collection.clear(game)}>
+            <button
+              type="button"
+              className="btn-ghost h-11 sm:h-8"
+              onClick={() => collection.clear(game)}
+            >
               Clear
             </button>
           ) : null}
@@ -434,7 +444,7 @@ export const PackShop: React.FC<PackShopProps> = ({
                     <th scope="row" className="text-left font-normal">
                       <span className="flex items-center gap-3">
                         <span className="w-8 shrink-0">
-                          <CardArt
+                          <Artwork
                             card={{
                               id: pull.cardId,
                               name: pull.cardName,
@@ -467,7 +477,7 @@ export const PackShop: React.FC<PackShopProps> = ({
                     <td className="w-10 text-right">
                       <button
                         type="button"
-                        className="btn-icon"
+                        className="btn-icon h-11 w-11 sm:h-9 sm:w-9"
                         aria-label={`Remove ${pull.cardName} from the simulated collection`}
                         onClick={() => collection.remove(pull.key)}
                       >

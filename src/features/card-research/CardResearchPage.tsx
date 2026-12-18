@@ -19,7 +19,7 @@ import { SlabPriceHistory } from './SlabPriceHistory';
 import { AddToVaultModal } from '../vault/components/AddToVaultModal';
 import { vaultService } from '../../services/vaultService';
 import { cardWishlistService } from '../../services/cardWishlistService';
-import { unifiedAlertService } from '../../services/unifiedAlertService';
+import { CardAlertControl } from '../alerts/CardAlertControl';
 import { formatCurrency } from '../../utils/cardDisplay';
 import { PRICE_RANGES, type PriceRangeKey, slicePriceHistory } from '../../utils/chartDomain';
 import { artOf } from '../print-family/frames';
@@ -78,7 +78,10 @@ export function CardResearchPage() {
   const [vaultOpen, setVaultOpen] = useState(false);
   const [ownedTick, setOwnedTick] = useState(0);
   const [wished, setWished] = useState(false);
-  const [holder, setHolder] = useState<string | null>(null);
+  const [alertOpen, setAlertOpen] = useState(false);
+  // The graded holder picked on the sheet, for this card only: another print starts unmarked.
+  const [picked, setPicked] = useState<{ cardId: string; key: string } | null>(null);
+  const holder = picked && picked.cardId === id ? picked.key : null;
 
   useEffect(() => {
     if (card) setWished(cardWishlistService.isWishlisted(card.id, cardGame));
@@ -111,6 +114,13 @@ export function CardResearchPage() {
   });
   // Restated (carried-forward) rows repeat an older reading; they are not observations, so the
   // chart and the range read only observed days and a run of missing days shows as a gap.
+  // One object per print and price: the vault form resets whenever its card changes, so a fresh
+  // object on every render would wipe a price typed while the quote or the vault re-renders.
+  const vaultFinish = r.isOP ? null : r.finish;
+  const vaultCard = useMemo(
+    () => (card ? toVaultCard(card, vaultFinish, quote.value) : null),
+    [card, vaultFinish, quote.value]
+  );
   const ranged = useMemo(
     () => slicePriceHistory(r.history, range).filter((p) => p.price > 0 && !p.carriedForward),
     [r.history, range]
@@ -168,16 +178,6 @@ export function CardResearchPage() {
     const on = cardWishlistService.toggle(card, cardGame);
     setWished(on);
     showToast(on ? 'Added to wishlist' : 'Removed from wishlist', on ? 'success' : 'info');
-  };
-
-  const watchPrice = async () => {
-    if (!card || !quote.value) return;
-    const target = Math.round(quote.value * 0.9 * 100) / 100;
-    await unifiedAlertService.createAlert(card.id, card.name, target, 'below');
-    showToast(
-      `Watching: alert when below ${formatCurrency(target)} (10% under today). Edit it in Wishlist.`,
-      'success'
-    );
   };
 
   if (!card && r.cardLoading) {
@@ -328,13 +328,51 @@ export function CardResearchPage() {
   const lotLines = lotsForPrint(lots, card.id, finishForLots);
   const paidCents = latestPaidCents(lots, card.id, finishForLots);
 
+  const sellerComps = [
+    ...(finish?.low && finish.low > 0
+      ? [
+          {
+            key: 'ask',
+            label: 'Lowest ask',
+            cents: Math.round(finish.low * 100),
+            detail: `Lowest listing for ${printLabel}: an asking price, not a sale.`,
+          },
+        ]
+      : []),
+    ...(r.ungradedGuide?.price && r.ungradedGuide.price > 0
+      ? [
+          {
+            key: 'sold',
+            label: 'Sold, any condition',
+            cents: Math.round(r.ungradedGuide.price * 100),
+            detail: 'PriceCharting ungraded sold average: eBay sales in any condition.',
+          },
+        ]
+      : []),
+  ];
+
+  // Raw against graded at the seller's price: one grader's priced grades, best first (PSA when
+  // it has prices, since it is the only grader with a fee schedule on file).
+  const pricedGraded = r.gradedRows.filter((g) => g.price != null && g.price > 0);
+  const slabGrader = pricedGraded.some((g) => g.grader === 'psa')
+    ? 'psa'
+    : (pricedGraded[0]?.grader ?? 'psa');
+  const sellerSlabs = pricedGraded
+    .filter((g) => g.grader === slabGrader)
+    .slice(0, 3)
+    .map((g) => ({
+      key: `${g.grader}:${g.grade}`,
+      label: gradeLabel(g),
+      cents: Math.round((g.price ?? 0) * 100),
+    }));
+
   const onPick = (pick: SheetPick) => {
     if (pick.kind === 'finish') pickFinish(pick.finishKey);
     else if (pick.kind === 'print') {
       // Replace, so Back still returns to search in one step.
       navigate(cardPath(pick.cardId), { replace: true, state: location.state });
     } else {
-      setHolder(`${pick.grader}:${pick.grade}`);
+      setPicked({ cardId: id, key: `${pick.grader}:${pick.grade}` });
       goToSection('sales');
     }
   };
@@ -378,27 +416,48 @@ export function CardResearchPage() {
       </div>
     );
 
+  // On a phone the anchored bar carries the seller check and Add; the rest stay one tap away here.
   const actions = (
     <div className="flex flex-wrap gap-2">
-      <button type="button" className="btn-primary" onClick={toSeller}>
+      <button type="button" className="btn-primary hidden md:inline-flex" onClick={toSeller}>
         Check a seller’s price
       </button>
-      <button type="button" className="btn-secondary" onClick={() => setVaultOpen(true)}>
+      <button
+        type="button"
+        className="btn-secondary hidden md:inline-flex"
+        onClick={() => setVaultOpen(true)}
+      >
         <Plus className="h-4 w-4" /> {ownedCopies > 0 ? 'Add another copy' : 'Add to collection'}
       </button>
-      <button type="button" className="btn-secondary" onClick={watchPrice} disabled={!quote.value}>
-        <Bell className="h-4 w-4" /> Watch price
+      <button
+        type="button"
+        className="btn-secondary h-11 md:h-9"
+        aria-expanded={alertOpen}
+        aria-controls="price-alert"
+        onClick={() => setAlertOpen((open) => !open)}
+      >
+        <Bell className="h-4 w-4" aria-hidden /> Price alert
       </button>
-      <button type="button" className="btn-secondary" onClick={toggleWish} aria-pressed={wished}>
-        <Heart className={cn('h-4 w-4', wished && 'fill-current text-loss')} />{' '}
+      <button
+        type="button"
+        className="btn-secondary h-11 md:h-9"
+        onClick={toggleWish}
+        aria-pressed={wished}
+      >
+        <Heart className={cn('h-4 w-4', wished && 'fill-current text-loss')} aria-hidden />{' '}
         {wished ? 'On wishlist' : 'Wishlist'}
       </button>
-      <Link to="/trade" className="btn-ghost">
-        <Scale className="h-4 w-4" /> Compare in trade
+      <Link to="/trade" className="btn-ghost h-11 md:h-9">
+        <Scale className="h-4 w-4" aria-hidden /> Compare in trade
       </Link>
       {tcgUrl ? (
-        <a href={tcgUrl} target="_blank" rel="noopener noreferrer" className="btn-ghost">
-          <ExternalLink className="h-4 w-4" /> View listings
+        <a
+          href={tcgUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn-ghost h-11 md:h-9"
+        >
+          <ExternalLink className="h-4 w-4" aria-hidden /> View listings
         </a>
       ) : null}
     </div>
@@ -504,7 +563,23 @@ export function CardResearchPage() {
               </div>
             </div>
           ) : null}
-          <div className="mt-5 hidden md:block">{actions}</div>
+          <div className="mt-5">
+            {actions}
+            {alertOpen ? (
+              <div id="price-alert" className="mt-3 max-w-[34rem] border-t border-rule pt-3">
+                {/* The alert is for exactly the print on screen: this card, game and finish. */}
+                <CardAlertControl
+                  card={{
+                    id: card.id,
+                    name: card.name,
+                    game: cardGame,
+                    finish: r.isOP ? null : r.finish,
+                  }}
+                  referenceCents={quote.value != null ? Math.round(quote.value * 100) : null}
+                />
+              </div>
+            ) : null}
+          </div>
 
           <SectionNav
             links={nav}
@@ -529,6 +604,9 @@ export function CardResearchPage() {
                   basis={sellerBasis}
                   observed={observed90}
                   paidCents={paidCents}
+                  comps={sellerComps}
+                  grader={slabGrader}
+                  slabs={sellerSlabs}
                   onLogPurchase={() => setVaultOpen(true)}
                 />
               </div>
@@ -825,36 +903,35 @@ export function CardResearchPage() {
             </section>
             <ExtensionSlot placement="end" context={extContext} />
           </div>
+          {/* Phone: the price stays in reach with the one action that matters at a table. */}
+          <div className="fixed inset-x-0 bottom-[calc(3.6rem+env(safe-area-inset-bottom))] z-30 flex items-center gap-2 border-t border-rule-strong bg-surface-base px-4 py-2 md:hidden">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[11.5px] text-ink-muted">
+                {finishName ?? card.number ?? card.set?.name}
+              </span>
+              <Price value={quote.value} size="md" unavailableLabel="No price on file" />
+            </span>
+            <button
+              type="button"
+              onClick={() => setVaultOpen(true)}
+              aria-label={ownedCopies > 0 ? 'Add another copy' : 'Add to collection'}
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-border-control text-ink-primary"
+            >
+              <Plus className="h-5 w-5" aria-hidden />
+            </button>
+            <button
+              type="button"
+              onClick={toSeller}
+              className="inline-flex h-11 shrink-0 items-center rounded-md bg-ink-primary px-4 text-[14px] font-medium text-surface-base"
+            >
+              Check a seller’s price
+            </button>
+          </div>
         </section>
       </div>
 
-      {/* Phone: the price stays in reach with the one action that matters at a table. */}
-      <div className="fixed inset-x-0 bottom-[calc(3.6rem+env(safe-area-inset-bottom))] z-30 flex items-center gap-2 border-t border-rule-strong bg-surface-base px-4 py-2 md:hidden">
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[11.5px] text-ink-muted">
-            {finishName ?? card.number ?? card.set?.name}
-          </span>
-          <Price value={quote.value} size="md" unavailableLabel="No price on file" />
-        </span>
-        <button
-          type="button"
-          onClick={() => setVaultOpen(true)}
-          aria-label={ownedCopies > 0 ? 'Add another copy' : 'Add to collection'}
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-border-control text-ink-primary"
-        >
-          <Plus className="h-5 w-5" aria-hidden />
-        </button>
-        <button
-          type="button"
-          onClick={toSeller}
-          className="inline-flex h-11 shrink-0 items-center rounded-md bg-ink-primary px-4 text-[14px] font-medium text-surface-base"
-        >
-          Check a seller’s price
-        </button>
-      </div>
-
       <AddToVaultModal
-        card={toVaultCard(card, r.isOP ? null : r.finish, quote.value)}
+        card={vaultCard}
         finish={r.isOP ? null : r.finish}
         marketReferenceCents={quote.value != null ? Math.round(quote.value * 100) : null}
         isOpen={vaultOpen}

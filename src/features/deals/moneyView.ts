@@ -5,8 +5,43 @@
  * only chooses what to say, and says so when a figure is missing instead of
  * showing a zero.
  */
+import { cost } from '@tcgtracker/shared';
 import type { Deal, DealMoney } from './types';
 import { isLiveAuction } from './types';
+
+/**
+ * The most to bid so that the card, delivered (bid, shipping and tax), still
+ * leaves `marginPercent` of what it would bring back sold at market after
+ * selling fees and postage (the server's exit figure from the shared cost
+ * engine). Unstated shipping counts at its allowance, so the ceiling errs low.
+ * Null when there is no exit figure, the margin is unusable, or no bid works.
+ */
+export function bidCeilingCents(
+  money: DealMoney | null | undefined,
+  marginPercent: number
+): number | null {
+  if (!money?.exit || money.exit.proceedsCents <= 0) return null;
+  if (!Number.isFinite(marginPercent) || marginPercent < 0 || marginPercent >= 100) return null;
+  const budget = cost.applyRate(
+    money.exit.proceedsCents,
+    1_000_000 - cost.rateFromPercent(marginPercent),
+    'floor'
+  );
+  const shipping = money.shippingCents ?? money.shippingAllowanceCents;
+  const taxPpm = money.taxRatePpm ?? 0;
+  const delivered = (bid: number) =>
+    cost.cashCost({
+      paidPriceCents: bid,
+      buyerShippingCents: shipping,
+      purchaseTaxPpm: money.taxRatePpm,
+      taxShipping: true,
+    }).totalCents as number;
+  // Closed form first, then settle on the exact cent either side of the tax rounding.
+  let bid = cost.divRound(budget * 1_000_000, 1_000_000 + taxPpm, 'floor') - shipping;
+  while (bid > 0 && delivered(bid) > budget) bid -= 1;
+  while (bid >= 0 && delivered(bid + 1) <= budget) bid += 1;
+  return bid > 0 ? bid : null;
+}
 
 export function formatCents(cents: number): string {
   const sign = cents < 0 ? '-' : '';

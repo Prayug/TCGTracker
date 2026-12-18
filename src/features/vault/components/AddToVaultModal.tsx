@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { PokemonCard, CardCondition } from '../../../types/pokemon';
 import { GradingResult } from '../../../types/grading';
 import { vaultService } from '../../../services/vaultService';
@@ -59,8 +59,15 @@ export const AddToVaultModal: React.FC<AddToVaultModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { showToast } = useToast();
 
+  // Fill the form when it opens, or when it opens for another card or finish,
+  // and never while it stays open: a parent re-render can hand over a new card
+  // object or a refreshed reference, and that must not wipe what was typed.
+  const filledFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!isOpen || !card) return;
+    const key = isOpen && card ? `${card.id}|${finish ?? ''}` : null;
+    if (key === filledFor.current) return;
+    filledFor.current = key;
+    if (!key) return;
     // Only prefill a cost the caller actually knows. Market price is shown as
     // a reference, never silently used as the purchase price.
     const pref =
@@ -73,7 +80,7 @@ export const AddToVaultModal: React.FC<AddToVaultModalProps> = ({
     setQuantity(1);
     setCondition(initialCondition ?? 'raw');
     setNotes(initialNotes ?? '');
-  }, [isOpen, card, initialCondition, initialNotes, initialPurchasePrice]);
+  }, [isOpen, card, finish, initialCondition, initialNotes, initialPurchasePrice]);
 
   const resetForm = () => {
     setPurchasePrice('');

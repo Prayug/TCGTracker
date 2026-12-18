@@ -5,6 +5,7 @@ import { useGame } from '../../../contexts/GameContext';
 import { fetchDeals } from '../../../services/dealsApi';
 import { deriveEmptyView, deriveFeedView } from '../feedView';
 import { listingTitleLooksNonEnglish } from '../listingLanguage';
+import { bidCeilingCents } from '../moneyView';
 import { createDealPoller, parseRetryAfter } from '../poller';
 import type { DealPoller, LoadError, PollerState } from '../poller';
 import { loadDeviceSnapshot, saveDeviceSnapshot } from '../snapshotCache';
@@ -125,21 +126,11 @@ function sortDeals(deals: Deal[], sort: DealSort): Deal[] {
   }
 }
 
+/** An auction's bid ceiling for the reader's margin, after resale fees (shared cost engine). */
 function withAuctionMargin(deal: Deal, margin: number): Deal {
   if (deal.listingType !== 'auction') return deal;
-  const ship = Number.isFinite(deal.shipping) && deal.shipping > 0 ? deal.shipping : 0;
-  if (!Number.isFinite(deal.marketValue) || deal.marketValue <= 0) {
-    return { ...deal, desiredAuctionMargin: margin, maxBid: null };
-  }
-  if (!Number.isFinite(margin) || margin < 0 || margin >= 100) {
-    return { ...deal, desiredAuctionMargin: margin, maxBid: null };
-  }
-  const maxBid = Math.round((deal.marketValue * (1 - margin / 100) - ship) * 100) / 100;
-  return {
-    ...deal,
-    desiredAuctionMargin: margin,
-    maxBid: maxBid > 0 ? maxBid : null,
-  };
+  const cents = bidCeilingCents(deal.money, margin);
+  return { ...deal, desiredAuctionMargin: margin, maxBid: cents == null ? null : cents / 100 };
 }
 
 export function useDeals() {

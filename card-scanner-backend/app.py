@@ -158,7 +158,11 @@ def create_app(settings: Settings | None = None, *, now: Callable[[], datetime] 
         return image_intake.load_image(data, max_bytes=settings.max_bytes, max_pixels=settings.max_pixels, field=name)
 
     def _request_fingerprint() -> str:
-        parts = [request.method.encode(), request.path.encode(), request.get_data(cache=True) or b""]
+        parts = [request.method.encode(), request.path.encode()]
+        if request.mimetype != "multipart/form-data":
+            parts.append(request.get_data(cache=True) or b"")
+        # A multipart retry is re-encoded with a fresh boundary, so its raw bytes
+        # differ: it is compared by its fields and files instead.
         for name in sorted(request.files):
             stream = request.files[name].stream
             data = stream.read()

@@ -11,8 +11,10 @@ a group never spans two splits:
   session    the same capture session or scrape batch
 
 A group's split comes from a hash of the seed and the group's stable key, not
-from file order, so adding data later never moves an existing test card into
-training. Only a real, held-out, non-leaking label counts as evaluation data.
+from file order. A rebuild passes the previous manifest, so earlier rows keep
+their split and a new image that would link a held-out group to a training
+group is refused instead of silently moving one of them. Only a real,
+held-out, non-leaking label counts as evaluation data.
 
 No torch here: this module is used by training, evaluation and the tests.
 """
@@ -159,6 +161,7 @@ def build_manifest(
     seed: int,
     fractions: dict[str, float] | None = None,
     family_max_bits: int = FAMILY_MAX_BITS,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Group and split source images.
@@ -167,15 +170,33 @@ def build_manifest(
     `imageHash`, `side`, `captureType` ("raw" | "slab" | "synthetic"),
     `gradeVisible`, `synthetic`, and `label` = {grade, source, scope}, where
     scope is "overall" (one grade for the whole card) or "axis".
+
+    `previous` is the manifest an earlier build wrote. Its rows keep their split,
+    and new rows linked to them join that split. A new row that links groups
+    which were in different splits is refused: whichever way the merged group
+    went, a card would cross between training and evaluation.
     """
     ordered = sorted((dict(r) for r in rows), key=lambda r: str(r["id"]))
     ids = [str(r["id"]) for r in ordered]
     if len(set(ids)) != len(ids):
         raise ValueError("manifest rows must have unique ids")
     groups = assign_groups(ordered, family_max_bits=family_max_bits)
+    earlier = {str(row["id"]): str(row["split"]) for row in (previous or {}).get("rows") or []}
+    kept: dict[str, set[str]] = defaultdict(set)
+    for row, group in zip(ordered, groups):
+        if str(row["id"]) in earlier:
+            kept[group].add(earlier[str(row["id"])])
+    for group, splits in sorted(kept.items()):
+        if len(splits) > 1:
+            members = sorted(str(r["id"]) for r, g in zip(ordered, groups) if g == group and str(r["id"]) not in earlier)
+            raise ValueError(
+                f"{', '.join(members) or 'a changed row'} links images that an earlier build put in "
+                f"{' and '.join(sorted(splits))}; a held-out card would cross into training or a trained "
+                "card into evaluation. Fix the specimen, cert or session ids by hand."
+            )
     for row, group in zip(ordered, groups):
         row["group"] = group
-        row["split"] = split_for_group(group, seed, fractions)
+        row["split"] = next(iter(kept[group])) if kept.get(group) else split_for_group(group, seed, fractions)
     manifest = {
         "version": MANIFEST_VERSION,
         "seed": seed,

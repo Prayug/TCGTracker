@@ -1,5 +1,11 @@
 import { env } from '../config/env';
-import type { MoneyFlowResponse, MoneyFlowWindowDays } from '@tcgtracker/shared';
+import type {
+  MoneyFlowEra,
+  MoneyFlowFinish,
+  MoneyFlowResponse,
+  MoneyFlowSpecial,
+  MoneyFlowWindowDays,
+} from '@tcgtracker/shared';
 import type { MoverMarketStatus, MoverStatus, MoversFailure } from './moversApi';
 
 export type {
@@ -8,6 +14,33 @@ export type {
   MoneyFlowExemplar,
   MoneyFlowWindowDays,
 } from '@tcgtracker/shared';
+
+/** One tracked print and its move in integer cents (backend moneyFlowAggregate.ts). */
+export interface MoneyFlowMember {
+  key: string;
+  cardId: string | null;
+  name: string;
+  setId: string | null;
+  setName: string | null;
+  finish: MoneyFlowFinish;
+  era: MoneyFlowEra;
+  specials: MoneyFlowSpecial[];
+  previousCents: number;
+  currentCents: number;
+  moveCents: number;
+  changePercent: number;
+}
+
+/**
+ * The overview as served. `members` lists the tracked prints the figures were
+ * computed from; servers before it was added omit both fields.
+ */
+export type MoneyFlowPayload = MoneyFlowResponse & {
+  members?: MoneyFlowMember[];
+  membersTotal?: number;
+  /** Another game's series found on a Pokémon feed and left out of the read. */
+  otherGameExcluded?: number;
+};
 
 /** State of the data behind the overview, as the server reports it. */
 export interface MoneyFlowMarket {
@@ -26,7 +59,7 @@ export interface MoneyFlowQuery {
 
 export interface MoneyFlowResult {
   /** The overview, or null when there is nothing complete to show. */
-  data: MoneyFlowResponse | null;
+  data: MoneyFlowPayload | null;
   /** Null when the server predates market states or was not reached. */
   market: MoneyFlowMarket | null;
   /** The server is still building its first overview for this window. */
@@ -42,6 +75,78 @@ export interface FetchMoneyFlowOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
+
+/** The last good overview for a query, kept on this device and shown dated while a new one loads. */
+export interface SavedMoneyFlow {
+  data: MoneyFlowPayload;
+  market: MoneyFlowMarket | null;
+  /** When this device received it (ISO). */
+  savedAt: string;
+}
+
+export interface MoneyFlowCache {
+  read(key: string): SavedMoneyFlow | null;
+  write(key: string, value: SavedMoneyFlow): void;
+}
+
+const SAVED_PREFIX = 'tcg_money_flow_v1:';
+
+/** Inline images are dropped from the saved copy; the rows fall back to drawn plates. */
+function withoutInlineImages(data: MoneyFlowPayload): MoneyFlowPayload {
+  const keep = (src: string | null) => (src && src.startsWith('data:') ? null : src);
+  const exemplars = <
+    T extends { exemplars: Array<{ imageSmall: string | null; imageLarge: string | null }> },
+  >(
+    c: T
+  ): T => ({
+    ...c,
+    exemplars: c.exemplars.map((e) => ({
+      ...e,
+      imageSmall: keep(e.imageSmall),
+      imageLarge: keep(e.imageLarge),
+    })),
+  });
+  const rows = <T extends { imageSmall: string | null; imageLarge: string | null }>(r: T): T => ({
+    ...r,
+    imageSmall: keep(r.imageSmall),
+    imageLarge: keep(r.imageLarge),
+  });
+  return {
+    ...data,
+    eras: data.eras.map(exemplars),
+    finishes: data.finishes.map(exemplars),
+    eraFinishes: data.eraFinishes.map(exemplars),
+    specials: data.specials.map(exemplars),
+    rotationInto: data.rotationInto.map(exemplars),
+    rotationOut: data.rotationOut.map(exemplars),
+    mostActive: data.mostActive.map(exemplars),
+    topGainers: data.topGainers.map(rows),
+    topLosers: data.topLosers.map(rows),
+  };
+}
+
+export const deviceMoneyFlowCache: MoneyFlowCache = {
+  read(key) {
+    try {
+      const raw = globalThis.localStorage?.getItem(SAVED_PREFIX + key);
+      if (!raw) return null;
+      const saved = JSON.parse(raw) as SavedMoneyFlow;
+      return saved && saved.data && typeof saved.savedAt === 'string' ? saved : null;
+    } catch {
+      return null;
+    }
+  },
+  write(key, value) {
+    try {
+      globalThis.localStorage?.setItem(
+        SAVED_PREFIX + key,
+        JSON.stringify({ ...value, data: withoutInlineImages(value.data) })
+      );
+    } catch {
+      // A full or blocked storage only costs the offline copy.
+    }
+  },
+};
 
 /** The server answers from a stored summary, so a slow answer is a failed one. */
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -134,7 +239,7 @@ export async function fetchMoneyFlow(
       return failed({ kind: 'server', status: response.status, retryAfterMs: null });
     }
     return {
-      data: body as MoneyFlowResponse,
+      data: body as MoneyFlowPayload,
       market,
       computing: false,
       unsupported: false,

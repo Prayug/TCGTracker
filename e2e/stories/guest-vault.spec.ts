@@ -6,7 +6,8 @@ import { test, expect, type Page } from '../support/test';
 
 async function lookUpCharizard(page: Page): Promise<void> {
   await page.goto('/');
-  const lookup = page.getByRole('combobox', { name: 'Look up any card' });
+  await page.getByRole('main').getByRole('button', { name: 'Look up a card' }).click();
+  const lookup = page.getByRole('combobox', { name: 'Search cards, or jump to a view' });
   await lookup.fill('Charizard Base');
   const result = page.getByRole('option', { name: /Charizard.*Base.*No\. 4/ }).first();
   await expect(result).toBeVisible();
@@ -49,14 +50,16 @@ test('guest: look up a print, record a holding, find it after a reload', async (
     page.getByRole('region', { name: 'Collectible identity' }).getByText(/You own\s*1\s*copy/)
   ).toBeVisible();
 
+  // The shelf files the print under its set with the finish that was chosen.
   await page.goto('/vault');
   const vault = page.getByRole('main');
   await expect(vault.getByRole('heading', { level: 1, name: 'Vault' })).toBeVisible();
-  await expect(vault.getByRole('heading', { name: 'Charizard' }).first()).toBeVisible();
-  await expect(vault.getByText('$400.00').first()).toBeVisible();
+  const frame = vault.getByRole('button', { name: /Charizard, 1st Edition Holofoil/ });
+  await expect(frame).toBeVisible();
 
+  // The ledger holds the lot at the price paid, and still does after a reload.
+  await vault.getByRole('tab', { name: 'Ledger' }).click();
+  await expect(vault.getByText('$400.00').first()).toBeVisible();
   await page.reload();
-  await expect(
-    page.getByRole('main').getByRole('heading', { name: 'Charizard' }).first()
-  ).toBeVisible();
+  await expect(page.getByRole('main').getByText('$400.00').first()).toBeVisible();
 });

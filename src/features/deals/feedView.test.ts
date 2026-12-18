@@ -269,3 +269,19 @@ describe('why the feed is empty', () => {
     expect(empty({ meta: null }).kind).toBe('no_data');
   });
 });
+
+describe('not configured', () => {
+  it('does not repeat the status line, and says what still works', () => {
+    const view = deriveEmptyView({
+      meta: { ebayConfigured: false } as Parameters<typeof deriveEmptyView>[0]['meta'],
+      tab: 'best',
+      serverDeals: 0,
+      tabDeals: 0,
+      changedFilters: [],
+      defaultBar: { minDiscount: 12, minSavings: 5 },
+    });
+    expect(view.kind).toBe('not_configured');
+    expect(view.title).not.toBe('eBay is not connected');
+    expect(view.message).toMatch(/Saved/);
+  });
+});

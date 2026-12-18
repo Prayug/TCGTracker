@@ -20,7 +20,19 @@ vi.mock('../../../components/exchange/CardArt', () => ({
 vi.mock('../../../components/exchange/StepPriceChart', () => ({
   StepPriceChart: ({ title }: { title: string }) => <div data-testid="chart">{title}</div>,
 }));
-vi.mock('../../vault/components/AddToVaultModal', () => ({ AddToVaultModal: () => null }));
+const { addToVaultProps } = vi.hoisted(() => ({
+  addToVaultProps: [] as Array<{
+    isOpen: boolean;
+    finish?: string | null;
+    marketReferenceCents?: number | null;
+  }>,
+}));
+vi.mock('../../vault/components/AddToVaultModal', () => ({
+  AddToVaultModal: (props: (typeof addToVaultProps)[number]) => {
+    addToVaultProps.push(props);
+    return null;
+  },
+}));
 vi.mock('../../../components/common/Toast', () => ({
   useToast: () => ({ showToast: vi.fn() }),
 }));
@@ -206,7 +218,9 @@ describe('set page: one scope on every panel', () => {
     expect(within(figures).getByText('3 of 4 slots priced', { exact: false })).toBeInTheDocument();
     expect(within(figures).getByText('at least')).toBeInTheDocument();
     expect(
-      screen.getByText('Numbered checklist: 4 missing · at least $40.30 to complete · 3 of 4 priced')
+      screen.getByText(
+        'Numbered checklist: 4 missing · at least $40.30 to complete · 3 of 4 priced'
+      )
     ).toBeInTheDocument();
     expect(screen.getByText('Numbered checklist: 0 of 4 owned')).toBeInTheDocument();
     expect(
@@ -359,5 +373,94 @@ describe('set page: switching game or set while a request is out', () => {
         'onepiece'
       )
     );
+  });
+});
+
+describe('set page: checklist rows, gaps and hand-offs', () => {
+  beforeEach(() => {
+    addToVaultProps.length = 0;
+    // jsdom has no layout; the hand-offs scroll the checklist into view.
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.spyOn(setTrackerService, 'getSetCards').mockResolvedValue({
+      set: SET,
+      cards: pokemonCards(),
+    });
+  });
+
+  it('draws the list as kit card rows: one per slot, its own finish and price, unknown as unknown', async () => {
+    renderPage('/sets/tst?view=list&scope=master');
+    const list = await screen.findByRole('list', { name: /Test Harbor checklist/ });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows).toHaveLength(6);
+    const buoyReverse = rows.find((r) => r.getAttribute('data-card-id') === 'tst-2::reverse')!;
+    expect(buoyReverse.textContent).toContain('Reverse holo');
+    expect(buoyReverse.textContent).toContain('No price');
+    const gullReverse = rows.find((r) => r.getAttribute('data-card-id') === 'tst-1::reverse')!;
+    expect(gullReverse.textContent).toContain('$0.25');
+    expect(gullReverse.textContent).toContain('Not owned');
+  });
+
+  it('adds a copy in the row’s own finish, with that finish’s market reference in cents', async () => {
+    renderPage('/sets/tst?view=list&scope=master');
+    const list = await screen.findByRole('list', { name: /Test Harbor checklist/ });
+    const gullReverse = within(list)
+      .getAllByRole('listitem')
+      .find((r) => r.getAttribute('data-card-id') === 'tst-1::reverse')!;
+    fireEvent.click(within(gullReverse).getByRole('button', { name: 'Add to vault' }));
+    const open = addToVaultProps.filter((p) => p.isOpen).pop()!;
+    expect(open.finish).toBe('reverseHolofoil');
+    expect(open.marketReferenceCents).toBe(25);
+  });
+
+  it('a budget plan buys the cheapest priced gaps and opens the checklist on exactly those prints', async () => {
+    renderPage('/sets/tst?view=list');
+    await screen.findByTestId('scope-reconcile');
+    fireEvent.change(screen.getByLabelText('Budget'), { target: { value: '0.35' } });
+    expect(screen.getByText(/of the numbered checklist\./).textContent).toContain(
+      '2 prints for $0.30'
+    );
+    expect(screen.getByText(/\$0\.05 left over/).textContent).toContain(
+      '1 with no price, not planned'
+    );
+
+    const wishlist = screen.getByRole('link', { name: 'Wishlist targets' }).getAttribute('href')!;
+    const query = new URLSearchParams(wishlist.split('?')[1]);
+    expect(query.getAll('print')).toEqual(['tst-1|normal', 'tst-2|normal']);
+    expect(query.get('set')).toBe('tst');
+    expect(query.get('scope')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show the 2' }));
+    const list = await screen.findByRole('list', { name: /Test Harbor checklist/ });
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((r) => r.getAttribute('data-card-id'))
+    ).toEqual(['tst-1::primary', 'tst-2::primary']);
+    expect(screen.getByTestId('where').textContent).toContain('pick=tst-1%3A%3Aprimary');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the whole checklist' }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('list', { name: /Test Harbor checklist/ })).getAllByRole('listitem')
+      ).toHaveLength(4)
+    );
+  });
+
+  it('names the rarest gaps and opens the checklist on that group alone', async () => {
+    renderPage('/sets/tst?view=list');
+    await screen.findByTestId('scope-reconcile');
+    const heading = screen.getByRole('heading', { name: 'Rarest gaps' });
+    const panel = heading.parentElement!;
+    const groups = within(panel)
+      .getAllByRole('listitem')
+      .map((li) => li.querySelector('p')?.textContent);
+    expect(groups).toEqual(['Rare Holo', 'Rare Ultra', 'Common']);
+    fireEvent.click(within(panel).getAllByRole('button', { name: 'Show it' })[0]);
+    const list = await screen.findByRole('list', { name: /Test Harbor checklist/ });
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((r) => r.getAttribute('data-card-id'))
+    ).toEqual(['tst-4::primary']);
   });
 });

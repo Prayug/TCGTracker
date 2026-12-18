@@ -15,11 +15,15 @@ import {
   isMoneyFlowRelevantPrint,
   normalizeMoneyFlowDays,
   type MoneyFlowFinish,
-  type MoneyFlowResponse,
   type MoneyFlowWindowDays,
 } from '@tcgtracker/shared';
 import { logger } from '../utils/logger';
-import { buildMoneyFlowFromTagged, type TaggedMover } from './moneyFlowAggregate';
+import { isOnePieceCatalogId } from './onePieceCatalogId';
+import {
+  buildMoneyFlowFromTagged,
+  type MoneyFlowOverview,
+  type TaggedMover,
+} from './moneyFlowAggregate';
 import { fillMoneyFlowPayloadImages } from './moneyFlowImages';
 import { pokemonPsa10Feed, pokemonRawFeed, type MoverFeed } from './moverFeeds';
 import {
@@ -40,10 +44,12 @@ import {
   type MoversSummary,
 } from './moverSummaryService';
 
-export type { TaggedMover } from './moneyFlowAggregate';
+export type { MoneyFlowMember, MoneyFlowOverview, TaggedMover } from './moneyFlowAggregate';
 export { buildMoneyFlowFromTagged } from './moneyFlowAggregate';
 
-const FLOW_VERSION = `flow-1/${MOVER_ALGO_VERSION}`;
+// flow-3: the payload lists its member rows and sets other games' slabs aside;
+// older stored payloads are rebuilt.
+const FLOW_VERSION = `flow-3/${MOVER_ALGO_VERSION}`;
 const FIRST_WAIT_MS = 2500;
 const REFRESH_RETRY_MS = 60 * 1000;
 
@@ -59,7 +65,7 @@ export interface MoneyFlowMarket {
 
 /** The overview payload, or only its state while there is nothing to show yet. */
 export type MoneyFlowEnvelope =
-  | (MoneyFlowResponse & { game: string; market: MoneyFlowMarket })
+  | (MoneyFlowOverview & { game: string; market: MoneyFlowMarket })
   | { days: number; game: string; date: null; market: MoneyFlowMarket };
 
 export interface MoneyFlowDeps {
@@ -70,7 +76,7 @@ export interface MoneyFlowDeps {
 const defaultDeps: MoneyFlowDeps = { now: () => new Date() };
 
 interface StoredFlow {
-  flow: MoneyFlowResponse;
+  flow: MoneyFlowOverview;
   dataVersion: string;
   computeMs: number;
 }
@@ -142,6 +148,16 @@ export function collapseSlabMembers(members: MoverMember[]): MoverMember[] {
   return [...best.values()];
 }
 
+/**
+ * The PSA 10 feed reads every graded series, One Piece slabs included; the
+ * overview's segments are Pokémon eras, so other games' prints are set aside
+ * and counted rather than mixed in.
+ */
+export function splitOtherGame(members: MoverMember[]): { kept: MoverMember[]; dropped: number } {
+  const kept = members.filter((m) => !isOnePieceCatalogId(m.cardId ?? m.key));
+  return { kept, dropped: members.length - kept.length };
+}
+
 async function buildFlow(windowDays: MoneyFlowWindowDays, deps: MoneyFlowDeps): Promise<FlowEntry> {
   const started = performance.now();
   const seq = marketInvalidationSeq();
@@ -166,8 +182,10 @@ async function buildFlow(windowDays: MoneyFlowWindowDays, deps: MoneyFlowDeps): 
     return kept;
   }
 
-  const rawTagged = (raw.members ?? []).map((m) => toTagged(m, 'raw'));
-  const slabTagged = collapseSlabMembers(slab.members ?? []).map((m) => toTagged(m, 'psa10'));
+  const rawSplit = splitOtherGame(raw.members ?? []);
+  const slabSplit = splitOtherGame(slab.members ?? []);
+  const rawTagged = rawSplit.kept.map((m) => toTagged(m, 'raw'));
+  const slabTagged = collapseSlabMembers(slabSplit.kept).map((m) => toTagged(m, 'psa10'));
   const beforeFilter = rawTagged.length + slabTagged.length;
   const tagged = [...rawTagged, ...slabTagged].filter((m) =>
     isMoneyFlowRelevantPrint({
@@ -180,13 +198,16 @@ async function buildFlow(windowDays: MoneyFlowWindowDays, deps: MoneyFlowDeps): 
   const filteredOutCount = Math.max(0, beforeFilter - tagged.length);
 
   const asOfDate = raw.summary.asOfDate || slab.summary.asOfDate;
-  const flow = buildMoneyFlowFromTagged(
-    windowDays,
-    tagged,
-    asOfDate,
-    filteredOutCount,
-    deps.now().toISOString()
-  );
+  const flow: MoneyFlowOverview = {
+    ...buildMoneyFlowFromTagged(
+      windowDays,
+      tagged,
+      asOfDate,
+      filteredOutCount,
+      deps.now().toISOString()
+    ),
+    otherGameExcluded: rawSplit.dropped + slabSplit.dropped,
+  };
   await fillMoneyFlowPayloadImages(flow);
 
   const computeMs = Math.round(performance.now() - started);

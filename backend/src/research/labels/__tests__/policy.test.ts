@@ -359,6 +359,67 @@ describe('maturity', () => {
   });
 });
 
+describe('a label as the clock moves on', () => {
+  // Seeded histories with gaps, copies and a second feed; the clock walks day
+  // by day over a fixed history, the way the forward trackers see it.
+  let state = 5;
+  const next = () => {
+    state = (state * 1103515245 + 12345) % 2 ** 31;
+    return state / 2 ** 31;
+  };
+  const histories = Array.from({ length: 60 }, () => {
+    const out: LabelObservation[] = [quote(T, 20)];
+    let price = 20;
+    for (let d = 1; d <= 130; d++) {
+      if (next() < 0.75) continue;
+      price = Math.max(0.5, price * (1 + (next() - 0.5) * 0.2));
+      const copy = next() < 0.1 ? { observedOn: addDays(T, Math.max(0, d - 20)) } : {};
+      out.push(quote(addDays(T, d), Math.round(price * 100) / 100, copy));
+      if (next() < 0.1) out.push({ date: addDays(T, d), price: price * 3, basis: 'psa10:other' });
+    }
+    return out;
+  });
+
+  it.each([7, 30, 90])('%i days: resolves or goes missing once, then never changes', (horizon) => {
+    const window = labelWindow(T, horizon);
+    let settled = 0;
+    for (const observations of histories) {
+      let final: ReturnType<typeof resolveLabel> | null = null;
+      for (let d = 0; d <= horizon + 40; d++) {
+        const now = addDays(T, d);
+        const label = resolveLabel({ asOf: T, horizonDays: horizon, observations, now });
+        if (final) {
+          // Status, dates and return are final. Only the diagnosis of a missing
+          // label may sharpen once quotes after the window come into view.
+          const { reason, ...rest } = label;
+          const { reason: firstReason, ...firstRest } = final;
+          expect(rest).toEqual(firstRest);
+          if (reason !== firstReason) {
+            expect(label.status).toBe('missing');
+            expect(['no_quote_after_entry', 'basis_mismatch']).toContain(firstReason);
+            expect(['outside_tolerance', 'basis_mismatch']).toContain(reason);
+          }
+          continue;
+        }
+        if (label.status === 'immature') continue;
+        // Nothing settles before the target date, and nothing is missing while the window is open.
+        expect(now >= window.targetDate).toBe(true);
+        if (label.status === 'missing') expect(now >= window.maturesOn).toBe(true);
+        if (label.status === 'resolved') {
+          expect(label.exitDate! >= window.windowStart && label.exitDate! <= window.windowEnd).toBe(
+            true
+          );
+          expect(label.basis).toBe(BASIS);
+        }
+        final = label;
+        settled++;
+      }
+      expect(final).not.toBeNull();
+    }
+    expect(settled).toBe(histories.length);
+  });
+});
+
 describe('summarizeLabels', () => {
   it('counts statuses and reasons without turning unknowns into zeros', () => {
     const resolved = resolveLabel({

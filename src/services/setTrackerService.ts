@@ -40,6 +40,21 @@ export interface SetCardFinish {
   price: number | null;
   priceDate: string | null;
   priceSource: 'market_sync' | 'tcgplayer_catalog' | null;
+  /** The shared quote behind `price`: the reading /api/quotes gives for this print and finish. */
+  quote?: SetSlotQuote | null;
+}
+
+/** What the shared quote resolver said for one slot (absent on older payloads). */
+export interface SetSlotQuote {
+  traceRef: string;
+  status: 'resolved' | 'unknown';
+  kind: string | null;
+  feed: string | null;
+  freshness: string | null;
+  /** Market day the figure was really read. */
+  observedDay: string | null;
+  /** The receipt's line at rest: "$0.14 · Normal · Near Mint · Dec 18, 2026". */
+  line: string;
 }
 
 export interface SetTrackerCard extends PokemonCard {
@@ -47,8 +62,8 @@ export interface SetTrackerCard extends PokemonCard {
   hasPriceData?: boolean;
   priceSource?: 'market_sync' | 'tcgplayer_catalog' | null;
   priceDate?: string | null;
-  /** Reverse-holo market price, when the card has a priced reverse. */
-  reverseMarketPrice?: number;
+  /** Reverse-holo market price; null when the reverse has no price. */
+  reverseMarketPrice?: number | null;
   /** Catalog-defined slots (primary first). Missing on payloads from an older API. */
   finishes?: SetCardFinish[];
 }
@@ -160,7 +175,7 @@ class SetTrackerService {
     cards: SetTrackerCard[];
   }> {
     // Catalog is stable; ownership is applied from local vault (no giant ownedIds query).
-    const catalogKey = `set_tracker_cards_v3_${setId}`;
+    const catalogKey = `set_tracker_cards_v4_${setId}`;
     let set: PokemonSet;
     let cards: SetTrackerCard[];
 

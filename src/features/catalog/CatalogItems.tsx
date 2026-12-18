@@ -40,7 +40,10 @@ function QuoteBasis({ quote, className }: { quote: ResultQuote; className?: stri
   if (!quote.basis) return null;
   return (
     <span
-      className={cn('block truncate text-[11.5px] leading-tight text-ink-muted', className)}
+      className={cn(
+        'block truncate font-sans text-[11.5px] leading-tight text-ink-muted',
+        className
+      )}
       title={quote.traceRef ? `${quote.basis}. Receipt ${quote.traceRef}` : quote.basis}
     >
       {quote.basis}
@@ -96,13 +99,14 @@ export function CatalogTile({
             {subtitle(card)}
           </p>
         )}
-        <div className="mt-1 flex items-center justify-between gap-2">
-          <div className="min-w-0" data-receipt={quote.traceRef ?? undefined}>
-            <div className="flex min-w-0 items-baseline gap-2">
-              <Price value={quote.price} size="sm" />
-              {move != null && !dense ? <Delta pct={move} /> : null}
-            </div>
-            {dense ? null : <QuoteBasis quote={quote} />}
+        <div className="mt-1 flex items-start justify-between gap-2">
+          {/* On a narrow tile the change wraps under the price instead of running under the actions. */}
+          <div
+            className="flex min-w-0 flex-wrap items-baseline gap-x-2"
+            data-receipt={quote.traceRef ?? undefined}
+          >
+            <Price value={quote.price} size="sm" />
+            {move != null && !dense ? <Delta pct={move} /> : null}
           </div>
           <div className="flex shrink-0 gap-0.5 transition-opacity duration-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
             <button
@@ -124,6 +128,8 @@ export function CatalogTile({
             </button>
           </div>
         </div>
+        {/* The basis takes the tile's full width so the observation date is never cut. */}
+        {dense ? null : <QuoteBasis quote={quote} className="mt-0.5" />}
       </div>
     </article>
   );

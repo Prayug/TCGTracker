@@ -273,10 +273,12 @@ export function deriveEmptyView(input: EmptyViewInput): EmptyView {
     return { kind: 'no_data', title: 'No deals to show yet', message: '', action: null };
   }
   if (!meta.ebayConfigured) {
+    // The status line above already says eBay is not connected; say what still works.
     return {
       kind: 'not_configured',
-      title: 'eBay is not connected',
-      message: 'No listings are shown until this server has eBay credentials.',
+      title: 'No listings to compare on this server',
+      message:
+        'Listings you saved stay in Saved, and the match precision report below still runs. New deals appear once this server can read eBay.',
       action: null,
     };
   }

@@ -9,9 +9,9 @@ import {
 import { vaultClient } from '../features/vault/sync';
 import { hasUsableCardImage, withResolvedCardImages } from '../utils/tcgPlayerImages';
 import {
-  effectiveCostBasis,
   holdingMarketValue,
   isAssumedCost,
+  knownCostBasis,
   normalizePurchasePrice,
 } from '../utils/vaultCost';
 
@@ -190,11 +190,27 @@ class VaultService {
     const uniqueCards = new Set(vaultCards.map((vc) => vc.card.id)).size;
     const assumedCostCount = vaultCards.filter(isAssumedCost).length;
 
-    const totalValue = vaultCards.reduce((sum, vc) => sum + effectiveCostBasis(vc), 0);
-    const currentValue = vaultCards.reduce((sum, vc) => sum + holdingMarketValue(vc), 0);
+    // An unknown cost is never filled in with the market price: the basis is
+    // what was really paid, and profit compares only copies with a recorded
+    // cost and a market price (the shared summarizeVaultLots rule).
+    let totalValue = 0;
+    let currentValue = 0;
+    let comparableBasis = 0;
+    let comparableMarket = 0;
+    for (const vc of vaultCards) {
+      const market = holdingMarketValue(vc);
+      const basis = knownCostBasis(vc);
+      currentValue += market;
+      if (basis === null) continue;
+      totalValue += basis;
+      if (market > 0) {
+        comparableBasis += basis;
+        comparableMarket += market;
+      }
+    }
 
-    const profit = currentValue - totalValue;
-    const profitPercentage = totalValue > 0 ? (profit / totalValue) * 100 : 0;
+    const profit = comparableMarket - comparableBasis;
+    const profitPercentage = comparableBasis > 0 ? (profit / comparableBasis) * 100 : 0;
 
     return {
       totalCards,

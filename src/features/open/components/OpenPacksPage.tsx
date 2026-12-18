@@ -22,6 +22,7 @@ import { BoxSessionModal } from './BoxSessionModal';
 import { BulkOpenModal } from './BulkOpenModal';
 import { PullsCollection } from './PullsCollection';
 import { PullCardView } from './PullCardView';
+import { SetChaseStrip } from './SetChaseStrip';
 import { formatCurrency } from '../../../utils/cardDisplay';
 import { fanCardsForPack } from '../services/packOdds';
 
@@ -47,7 +48,7 @@ type SetsState =
 type OddsState =
   | { status: 'idle' | 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; rows: OddsRow[] };
+  | { status: 'ready'; rows: OddsRow[]; chase: PullCard[] };
 
 type RipState =
   | { status: 'idle' }
@@ -180,8 +181,8 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
     const controller = new AbortController();
     setOddsState({ status: 'loading' });
     service.getOdds(selectedCode, { signal: controller.signal }).then(
-      ({ rows }) => {
-        if (!controller.signal.aborted) setOddsState({ status: 'ready', rows });
+      ({ rows, chase }) => {
+        if (!controller.signal.aborted) setOddsState({ status: 'ready', rows, chase: chase ?? [] });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
@@ -327,7 +328,7 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
               value={selectedCode}
               onChange={(e) => setSelectedCode(e.target.value)}
               disabled={isOpening}
-              className="input h-10 w-auto min-w-[15rem] cursor-pointer pr-10"
+              className="input h-11 w-auto min-w-[15rem] cursor-pointer pr-10 sm:h-10"
             >
               {sets.map((s) => (
                 <option key={s.code} value={s.code}>
@@ -349,12 +350,18 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
                 them as a best guess, not official odds.
               </p>
             </div>
+            {oddsState.status === 'ready' && selectedSet ? (
+              <SetChaseStrip
+                cards={oddsState.chase}
+                setLabel={`${selectedSet.code} ${selectedSet.name}`}
+              />
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => startOpening('pack')}
                 disabled={isOpening || !selectedSet}
-                className="btn-primary"
+                className="btn-primary h-11 sm:h-9"
               >
                 <Package className="h-4 w-4" aria-hidden />
                 Open a pack
@@ -363,7 +370,7 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
                 type="button"
                 onClick={() => startOpening('box')}
                 disabled={isOpening || !selectedSet}
-                className="btn-secondary"
+                className="btn-secondary h-11 sm:h-9"
               >
                 <Box className="h-4 w-4" aria-hidden />
                 Open a booster box
@@ -372,7 +379,7 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
                 type="button"
                 onClick={() => startOpening('bulk', BOXES_PER_CASE)}
                 disabled={isOpening || !selectedSet}
-                className="btn-secondary"
+                className="btn-secondary h-11 sm:h-9"
               >
                 <Layers className="h-4 w-4" aria-hidden />
                 Open a case ({BOXES_PER_CASE} boxes)
@@ -386,7 +393,7 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
                   value={bulkCount}
                   onChange={(e) => setBulkCount(Number(e.target.value))}
                   disabled={isOpening || !selectedSet}
-                  className="input h-10 w-auto"
+                  className="input h-11 w-auto sm:h-10"
                 >
                   {[1, 3, 5, 10, 12, 24].map((n) => (
                     <option key={n} value={n}>
@@ -398,7 +405,7 @@ const SetSimulator: React.FC<{ service: SetService }> = ({ service }) => {
                   type="button"
                   onClick={() => startOpening('bulk', bulkCount)}
                   disabled={isOpening || !selectedSet}
-                  className="btn-ghost"
+                  className="btn-ghost h-11 sm:h-9"
                 >
                   <Zap className="h-4 w-4" aria-hidden />
                   Open all at once

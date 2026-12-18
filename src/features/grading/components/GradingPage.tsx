@@ -30,7 +30,7 @@ import { compressImage } from '../../../utils/imageCompress';
 import { AttemptFailure } from '../../capture/components/AttemptFailure';
 import { CaptureTask } from '../../capture/components/CaptureTask';
 import { ReadinessNotice } from '../../capture/components/ReadinessNotice';
-import { describeReadiness } from '../../capture/readiness';
+import { capabilityLines, describeReadiness } from '../../capture/readiness';
 import { useCaptureDraft } from '../../capture/useCaptureDraft';
 import { useReadiness } from '../../capture/useReadiness';
 import { useVisionAttempt } from '../../capture/useVisionAttempt';
@@ -47,6 +47,7 @@ import {
   removeFromSubmissionQueue,
   SubmissionQueueItem,
 } from '../submissionQueue';
+import { isSavedToVault, markSavedToVault } from '../savedCopies';
 import { CardSearchPickerModal } from './CardSearchPickerModal';
 import { GradingHistory } from './GradingHistory';
 import { GradingResultView } from './GradingResultView';
@@ -87,6 +88,7 @@ export const GradingPage: React.FC = () => {
   const [queue, setQueue] = useState<SubmissionQueueItem[]>(() => loadSubmissionQueue());
   const [picker, setPicker] = useState<null | 'identify' | 'vault'>(null);
   const [vaultOpen, setVaultOpen] = useState(false);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
   const omitBack = useRef(false);
 
   const refreshHistory = useCallback(async () => {
@@ -244,7 +246,14 @@ export const GradingPage: React.FC = () => {
       )}
 
       <div className="mt-5 space-y-6">
-        {!report && <ReadinessNotice view={view} checking={checking} onRefresh={refresh} />}
+        {!report && (
+          <ReadinessNotice
+            view={view}
+            checking={checking}
+            onRefresh={refresh}
+            capabilities={capabilityLines(readiness, game)}
+          />
+        )}
 
         {!report && (
           <div className="mx-auto max-w-3xl">
@@ -383,6 +392,7 @@ export const GradingPage: React.FC = () => {
             market={market}
             marketLoading={marketLoading}
             onAddToVault={() => (vaultCard ? setVaultOpen(true) : setPicker('vault'))}
+            savedToVault={savedIds.includes(graded.id) || isSavedToVault(graded.id)}
             onGradeAnother={another}
             onIdentifyCard={() => setPicker('identify')}
             onRetake={retake}
@@ -433,9 +443,15 @@ export const GradingPage: React.FC = () => {
 
       <AddToVaultModal
         card={vaultCard}
-        isOpen={vaultOpen && vaultCard != null}
+        isOpen={vaultOpen && vaultCard != null && !(report && isSavedToVault(report.id))}
         onClose={() => setVaultOpen(false)}
-        onSuccess={() => setVaultOpen(false)}
+        onSuccess={() => {
+          setVaultOpen(false);
+          if (report) {
+            markSavedToVault(report.id);
+            setSavedIds((ids) => [...ids, report.id]);
+          }
+        }}
         game={pricedGame}
         initialCondition={decision ? vaultConditionFromDecision(decision) : undefined}
         initialNotes={decision?.sellerCopy}

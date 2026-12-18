@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCents, moneyView } from './moneyView';
+import { bidCeilingCents, formatCents, moneyView } from './moneyView';
 import type { Deal, DealMoney } from './types';
 
 const assumptions: DealMoney['assumptions'] = {
@@ -141,5 +141,38 @@ describe('delivered total', () => {
     expect(v.label).toBe('Delivered, estimated');
     expect(v.parts).toEqual(['$80.00 price', 'shipping not stated']);
     expect(v.exit).toBeNull();
+  });
+});
+
+describe('auction bid ceiling (shared cost engine)', () => {
+  it('leaves the margin of the after-fee proceeds once the card is delivered', () => {
+    // Proceeds $98.70; keep 15% => budget $83.89 (floor); less $4.99 shipping => $78.90.
+    expect(bidCeilingCents(money({ priceIsFinal: false }), 15)).toBe(7_890);
+  });
+
+  it('counts unstated shipping at its allowance, so the ceiling errs low', () => {
+    expect(bidCeilingCents(money({ shippingCents: null }), 15)).toBe(7_889);
+  });
+
+  it('includes sales tax on bid and shipping when the reader gave a rate', () => {
+    const cents = bidCeilingCents(money({ taxRatePpm: 82_500 }), 15) as number;
+    // Delivered at the ceiling fits the budget; one cent more does not.
+    const delivered = (bid: number) => bid + 499 + Math.round(((bid + 499) * 82_500) / 1_000_000);
+    expect(delivered(cents)).toBeLessThanOrEqual(8_389);
+    expect(delivered(cents + 1)).toBeGreaterThan(8_389);
+  });
+
+  it('is unknown, never zero, without an exit figure or with an unusable margin', () => {
+    expect(bidCeilingCents(money({ exit: null }), 15)).toBeNull();
+    expect(bidCeilingCents(money(), 100)).toBeNull();
+    expect(bidCeilingCents(money(), Number.NaN)).toBeNull();
+    expect(bidCeilingCents(null, 15)).toBeNull();
+  });
+
+  it('says no bid works when shipping alone eats the margin', () => {
+    const tiny = money({
+      exit: { saleCents: 600, sellingFeesCents: 120, outboundShippingCents: 0, proceedsCents: 480 },
+    });
+    expect(bidCeilingCents(tiny, 15)).toBeNull();
   });
 });

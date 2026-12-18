@@ -18,19 +18,25 @@ export function useSavedDeals() {
   const { isAuthenticated, openAuthModal } = useAuth();
   const [saved, setSaved] = useState<SavedEbayDeal[]>([]);
   const [loading, setLoading] = useState(false);
+  /** The last load failed: the list on screen is not known to be complete (never "none saved"). */
+  const [failed, setFailed] = useState(false);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
       if (!isAuthenticated) {
         setSaved([]);
+        setFailed(false);
         return;
       }
       setLoading(true);
       try {
         const rows = await fetchSavedDeals(game, signal);
-        if (!signal?.aborted) setSaved(rows);
+        if (!signal?.aborted) {
+          setSaved(rows);
+          setFailed(false);
+        }
       } catch (err) {
-        if (!isAbort(err) && !signal?.aborted) setSaved([]);
+        if (!isAbort(err) && !signal?.aborted) setFailed(true);
       } finally {
         if (!signal?.aborted) setLoading(false);
       }
@@ -61,6 +67,16 @@ export function useSavedDeals() {
     [game, isAuthenticated, load, openAuthModal, saved]
   );
 
+  /** Unsave by listing id, for saved rows the current feed no longer carries. */
+  const remove = useCallback(
+    async (listingId: string) => {
+      if (!isAuthenticated) return;
+      await unsaveDeal(listingId);
+      await load();
+    },
+    [isAuthenticated, load]
+  );
+
   const dismiss = useCallback(
     async (listingId: string) => {
       if (!isAuthenticated) return;
@@ -76,7 +92,9 @@ export function useSavedDeals() {
     saved,
     savedIds,
     loading,
+    failed,
     toggleSave,
+    remove,
     dismiss,
     refresh: () => void load(),
     isAuthenticated,

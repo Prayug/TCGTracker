@@ -8,6 +8,7 @@
 import {
   VAULT_ACQUISITIONS,
   VAULT_LIMITS,
+  activeSales,
   parseMoneyToCents,
   parseVaultLotInput,
 } from '@tcgtracker/shared';
@@ -317,9 +318,16 @@ export function buildImportPlan(
   const zeroCost = options.zeroCost ?? 'known';
 
   const existingIds = new Set(existing.map((l) => l.lotId));
-  const existingKeys = new Set(
-    existing.filter((l) => l.deletedAt === null && l.quantity > 0).map((l) => acquisitionKey(l))
-  );
+  // A held lot matches a row listing the copies it holds now, or the copies it
+  // was acquired with (held plus sold): a spreadsheet of purchases is not
+  // re-added because some copies were sold in the app since.
+  const existingKeys = new Set<string>();
+  for (const l of existing) {
+    if (l.deletedAt !== null || l.quantity <= 0) continue;
+    existingKeys.add(acquisitionKey(l));
+    const sold = activeSales(l).reduce((n, s) => n + s.quantity, 0);
+    if (sold > 0) existingKeys.add(acquisitionKey({ ...l, quantity: l.quantity + sold }));
+  }
   const lots = new Map<string, PendingLot>();
   const skippedLotIds = new Set<string>();
   const seenKeys = new Set<string>();

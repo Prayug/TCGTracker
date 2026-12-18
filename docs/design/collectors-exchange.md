@@ -11,6 +11,10 @@ This is the source of truth for the TCGTracker interface. The chosen visual dire
 - **Receipts are a dashed slip**: one line at rest that opens in place to the source, kind of price, print, observed date, amount, coverage, why this reading was chosen and what was left out.
 - **The first decision on card research** is "Is the seller's price good for this copy?", answered on a ruled range marker with a plain-language verdict that is withheld when the evidence does not support one.
 
+### How the direction was chosen
+
+Three materially different compositions of Home and card research were built on the synthetic seed and compared from screenshots at 390x844 and 1440x900, light and dark, with the phone weighted most: A, "the annual plate" (an editorial catalogue page), B, "the dealer counter" (a dense counter-side tool), and C, "the contact sheet". The criteria were the brief's: time to first useful answer, how unmistakable the exact print is, readability of the price and its basis at arm's length, originality, and rendering cost. The comparison was a judgement from the screenshots, not a numeric scorecard. C won on print identity (the numbered strip makes the exact finish, print and grade unmistakable) and on reaching a price decision in the first screen. From B it takes the ruled price range and the seller's-price check; from A, the editorial caption and the "On the shelf" list. A and B were deleted once C was carried into the kit. The screenshots stay outside the repository with the other local evidence.
+
 ## 2. Principles
 
 1. **Frame the artwork; never fake it.** Art is shown whole at 63:88 and nothing is drawn over it. When no image loads, the frame becomes a plate drawn from the print's real number, set code and name, never a similar card's art.

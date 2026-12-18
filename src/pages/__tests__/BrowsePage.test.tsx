@@ -68,6 +68,7 @@ import { BrowsePage } from '../BrowsePage';
 import { CardModalProvider } from '../../contexts/CardModalContext';
 import { cacheService } from '../../services/cacheService';
 import { resetCatalogBrowseSession } from '../../hooks/useCards';
+import { readRecentSearches } from '../../features/catalog/recentSearches';
 
 /* ───────────── a small catalog and a stand-in for GET /api/cards/browse ───────────── */
 
@@ -426,6 +427,15 @@ describe('search', () => {
     await waitFor(() => expect(where.search).toBe('?price=150-plus'));
     await screen.findByText('3 of 150 Pokémon cards match these filters');
     expect(screen.getByLabelText('Search the catalog')).toHaveFocus();
+  });
+
+  it('remembers a search that found cards for the landing, and not one that found none', async () => {
+    renderAt('/browse?q=nothinglikethis');
+    await screen.findByText('No cards match “nothinglikethis”');
+    act(() => go('/browse?q=voltkit'));
+    await screen.findByText('150 Pokémon cards match “voltkit”');
+    await waitFor(() => expect(readRecentSearches('pokemon')).toEqual(['voltkit']));
+    expect(readRecentSearches('onepiece')).toEqual([]);
   });
 });
 

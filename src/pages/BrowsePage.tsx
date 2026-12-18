@@ -29,6 +29,7 @@ import {
   writeCatalogState,
 } from '../features/catalog/catalogFilters';
 import { useIncrementalReveal } from '../features/catalog/useIncrementalReveal';
+import { recordRecentSearch } from '../features/catalog/recentSearches';
 import { queryContainsCjk } from '../utils/scriptDetection';
 import { cn } from '@/lib/utils';
 
@@ -206,6 +207,11 @@ export function BrowsePage() {
   useEffect(() => {
     if (hasQuery && cards.length > 0 && !isLoading) markOnboardingStep('browse');
   }, [hasQuery, cards.length, isLoading]);
+
+  // A search that found cards joins this browser's recent searches, offered on the landing.
+  useEffect(() => {
+    if (hasQuery && cards.length > 0 && !isLoading) recordRecentSearch(game, state.q);
+  }, [hasQuery, cards.length, isLoading, game, state.q]);
 
   const update = useCallback(
     (patch: Partial<CatalogState>, opts: { push?: boolean; state?: unknown } = {}) => {
@@ -639,6 +645,8 @@ export function BrowsePage() {
                   )
                 }
                 onAdvanced={toggleFilters}
+                advancedOpen={panelOpen}
+                advancedAs={isDrawer ? 'dialog' : 'rail'}
               />
             </div>
           ) : (

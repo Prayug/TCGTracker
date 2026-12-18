@@ -31,7 +31,8 @@ export type DefectDispute = {
 
 export type GradeMarket = {
   raw: number | null;
-  psa: Partial<Record<8 | 9 | 10, number | null>>;
+  /** Slab sale price by PSA grade. Comps cover 8-10; the outcome chart adds grades the collector prices. */
+  psa: Partial<Record<number, number | null>>;
 };
 
 export type ImpactRow = {
@@ -421,7 +422,12 @@ function buildEconomics(
   // The copy is in hand and what it cost is not known here, so the question
   // is grade it or sell it raw now. That comparison needs no purchase price.
   const scenarioGrades = userScenario?.map((m) => m.grade) ?? [];
-  const grades = [...new Set<number>([...PRICED_GRADES, ...scenarioGrades])].sort((a, b) => b - a);
+  const marketGrades = Object.keys(market?.psa ?? {})
+    .map(Number)
+    .filter((g) => Number.isInteger(g) && g >= 1 && g <= 10);
+  const grades = [...new Set<number>([...PRICED_GRADES, ...scenarioGrades, ...marketGrades])].sort(
+    (a, b) => b - a
+  );
   const chanceOf = (grade: number): number | null => {
     if (!userScenario) return null;
     const pct = userScenario.filter((m) => m.grade === grade).reduce((sum, m) => sum + m.pct, 0);
@@ -435,7 +441,7 @@ function buildEconomics(
     outcomes: grades.map((grade) => ({
       key: String(grade),
       label: `PSA ${grade}`,
-      salePriceCents: centsOrNull(market?.psa[grade as 8 | 9 | 10]),
+      salePriceCents: centsOrNull(market?.psa[grade]),
       probabilityPpm: chanceOf(grade),
     })),
   });
@@ -701,7 +707,11 @@ export function buildGradeDecision(
   const knockoutRow = impacts.find((i) => i.knockout);
   const knockout = Boolean(knockoutRow);
   const marketplace = marketplaceFromDefects(result, impacts);
-  const surfaceUnknown = Boolean(result.surfaceRefused || result.surfaceRetakeRecommended);
+  const surfaceAxis = result.axes?.surface;
+  const surfaceWithheld = surfaceAxis?.status === 'withheld';
+  const surfaceUnknown = Boolean(
+    result.surfaceRefused || result.surfaceRetakeRecommended || surfaceWithheld
+  );
   const gate = psaEstimateGate(result);
   const backendRange = result.psaRange;
   let psaRange = gate.allowed
@@ -753,6 +763,9 @@ export function buildGradeDecision(
   } else if (surfaceUnknown) {
     confidenceReason =
       result.quality?.surfaceMessage ||
+      (surfaceWithheld && surfaceAxis?.reason
+        ? `Surface not measured: ${surfaceAxis.reason}`
+        : '') ||
       'Surface is unknown from this photo (glare, sleeve, or lighting). Retake surface photos to narrow the estimate.';
   } else if (!hasBackPhoto(result)) {
     confidenceReason = 'Moderate confidence. Front only; surface on the back is unknown.';

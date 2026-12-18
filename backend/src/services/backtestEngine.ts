@@ -584,9 +584,15 @@ export function summarizeBacktest(input: BacktestSummaryInput): BacktestResult {
     totalDirectionalTests > 0 ? totalDirectionalCorrect / totalDirectionalTests : null;
   const mape = totalMapeCount > 0 ? totalMape / totalMapeCount : null;
 
+  // Ties in the forecast are broken by identity, not by the order cards were listed in.
+  const byIdentity = (a: BacktestCardResult, b: BacktestCardResult) => {
+    const ka = `${a.cardId}|${a.uniqueIdentifier ?? ''}`;
+    const kb = `${b.cardId}|${b.uniqueIdentifier ?? ''}`;
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  };
   const top10 = [...cardResults]
     .filter((r) => r.predictedReturn !== null && r.actualReturn !== null)
-    .sort((a, b) => b.predictedReturn - a.predictedReturn)
+    .sort((a, b) => b.predictedReturn - a.predictedReturn || byIdentity(a, b))
     .slice(0, 10);
   const top10AvgReturn =
     top10.length > 0
@@ -620,28 +626,13 @@ export function summarizeBacktest(input: BacktestSummaryInput): BacktestResult {
   const avgLoss = losses.length > 0 ? losses.reduce((a, b) => a + b, 0) / losses.length : 0;
   const profitFactor = avgLoss > 0 ? avgGain / avgLoss : null;
 
-  let sharpeRatio: number | null = null;
-  let maxDrawdown: number | null = null;
-  if (returns.length > 1) {
-    const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
-    const variance = returns.reduce((a, r) => a + (r - mean) ** 2, 0) / returns.length;
-    const stdDev = Math.sqrt(variance);
-    // Annualize based on the actual window period (default 90 days)
-    const annualizationFactor = Math.sqrt(365 / windowDays);
-    sharpeRatio = stdDev > 0 ? (mean / stdDev) * annualizationFactor : null;
-
-    // Compounded equal-weight portfolio drawdown.
-    let peak = 1;
-    let value = 1;
-    let maxDd = 0;
-    for (const r of returns) {
-      value = value * (1 + r);
-      if (value > peak) peak = value;
-      const drawdown = (peak - value) / peak;
-      if (drawdown > maxDd) maxDd = drawdown;
-    }
-    maxDrawdown = maxDd;
-  }
+  // One cutoff scores every card over the same window: these returns are a
+  // cross-section, not a run of periods. Annualizing their spread as a Sharpe
+  // ratio, or compounding them card after card into a drawdown (which then
+  // depends on the order cards were listed in), would state numbers the run
+  // cannot support. Both need returns from successive non-overlapping windows.
+  const sharpeRatio: number | null = null;
+  const maxDrawdown: number | null = null;
 
   // Skill metrics: do the model's rankings correlate with outcomes?
   const validationSamples = withActualReturns.map((r) => ({

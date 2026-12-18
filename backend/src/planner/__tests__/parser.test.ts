@@ -1,0 +1,78 @@
+import { parseCents, parsePrompt, type ParserVocabulary } from '../parser';
+import { constraintSchema } from '../types';
+
+const VOCAB: ParserVocabulary = {
+  sets: [
+    { id: 'swsh7', name: 'Evolving Skies', game: 'pokemon' },
+    { id: 'OP-05', name: 'Awakening of the New Era', game: 'onepiece' },
+  ],
+  characters: [
+    { name: 'Umbreon', game: 'pokemon' },
+    { name: 'Charizard', game: 'pokemon' },
+    { name: 'Monkey.D.Luffy', game: 'onepiece' },
+    { name: 'Boa Hancock', game: 'onepiece' },
+  ],
+};
+
+describe('planner prompt reader', () => {
+  it('reads the brief prompt into validated constraints with a visible interpretation', () => {
+    const out = parsePrompt(
+      'A $75 nine-pocket dark-blue page with a locked centre, no duplicates, use what I own first',
+      VOCAB
+    );
+    expect(out.constraints).toMatchObject({
+      game: 'pokemon',
+      pockets: 9,
+      budgetCents: 7500,
+      palette: ['blue', 'dark'],
+      duplicates: 'none',
+      ownership: 'owned_first',
+    });
+    expect(out.openLocks).toEqual([4]);
+    expect(out.ignored).toEqual([]);
+    expect(constraintSchema.safeParse(out.constraints).success).toBe(true);
+  });
+
+  it('detects One Piece, characters, treatments, a card cap and a 3x4 page', () => {
+    const out = parsePrompt('Luffy parallels in blue, under $40, no card over $15, 3x4', VOCAB);
+    expect(out.constraints).toMatchObject({
+      game: 'onepiece',
+      pockets: 12,
+      budgetCents: 4000,
+      maxCardCents: 1500,
+      palette: ['blue'],
+      characters: ['Monkey.D.Luffy'],
+      treatments: ['parallel'],
+    });
+  });
+
+  it('reads Japanese prints, sets, bans, order and the missing-price policy', () => {
+    const out = parsePrompt(
+      'Japanese Evolving Skies water types, no Charizard, in number order, include unpriced cards',
+      VOCAB
+    );
+    expect(out.constraints).toMatchObject({
+      language: 'ja',
+      sets: ['swsh7'],
+      types: ['Water'],
+      bans: ['Charizard'],
+      characters: [],
+      order: 'number',
+      missingPrice: 'allow_unbudgeted',
+    });
+  });
+
+  it('reports words it could not use instead of guessing', () => {
+    const out = parsePrompt('sparkly umbreon page with vibes from 2003', VOCAB);
+    expect(out.constraints.characters).toEqual(['Umbreon']);
+    expect(out.ignored).toEqual(['sparkly', 'from']);
+  });
+
+  it('parses money into integer cents without floating point', () => {
+    expect(parseCents('75')).toBe(7500);
+    expect(parseCents('0.1')).toBe(10);
+    expect(parseCents('19.99')).toBe(1999);
+    expect(parseCents('1,075.5')).toBe(107550);
+    expect(parseCents('12.345')).toBeNull();
+  });
+});

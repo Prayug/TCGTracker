@@ -35,6 +35,9 @@ W_NAME = 0.30
 W_LANGUAGE = 0.04
 W_IMAGE = 0.30
 
+# The catalogue stores ISO 639-1 codes; clients sometimes send these instead.
+_LANGUAGE_ALIASES = {"jp": "ja", "jpn": "ja", "japanese": "ja", "eng": "en", "english": "en"}
+
 _ONEPIECE_CODE = re.compile(r"\b((?:OP|ST|EB|PRB)\s?-?\s?\d{2})\s?-\s?(\d{3})\b|\b(P)\s?-\s?(\d{3})\b", re.IGNORECASE)
 _FRACTION = re.compile(r"\b([A-Z]{0,4}\d{1,3}[A-Z]?)\s*/\s*([A-Z]{0,3}\d{1,3})\b", re.IGNORECASE)
 _PROMO = re.compile(r"\b((?:SWSH|SVP|SM|XY|BW|DP|HGSS)\s?-?\s?\d{1,3})\b", re.IGNORECASE)
@@ -93,6 +96,7 @@ def build_read(hints: dict[str, Any] | None, ocr_text: str | None, game: str, im
     name = str(name).strip() if isinstance(name, str) and name.strip() else None
     language = hints.get("language")
     language = str(language).strip().lower() if isinstance(language, str) and language.strip() else None
+    language = _LANGUAGE_ALIASES.get(language, language) if language else None
     used_hints = any(hints.get(k) for k in ("number", "denominator", "setCode", "name"))
     used_ocr = bool(ocr_text and any(parsed.values()))
     source = "hints+ocr" if used_hints and used_ocr else "hints" if used_hints else "ocr" if used_ocr else "none"
@@ -195,10 +199,12 @@ def _score(row: Any, read: dict[str, Any], index: ReferenceIndex, image_sig: str
         })
 
     language = read.get("language")
+    language_conflict = False
     if language:
         available += W_LANGUAGE
         ok = row["language"] == language
         gained += W_LANGUAGE if ok else 0.0
+        language_conflict = not ok
         evidence.append({
             "kind": "language", "matched": ok,
             "detail": f"Language {language} matches." if ok else f"Language read as {language}; this print is {row['language']}.",
@@ -228,6 +234,7 @@ def _score(row: Any, read: dict[str, Any], index: ReferenceIndex, image_sig: str
         "evidence": evidence,
         "contradicted": contradicted,
         "setConflict": set_conflict,
+        "languageConflict": language_conflict,
         "pinsSet": pins_set,
         "row": row,
     }
@@ -323,6 +330,20 @@ def identify(
                 "or the code is written differently here."
             )
         return {**base, "status": "unknown", "reason": reason, "candidates": as_candidates(fits, min(3, limit))}
+
+    # The language read from the card is part of the print, like the set: a
+    # Japanese card is never priced as the English print that shares its code.
+    language = read.get("language")
+    if language:
+        same_language = [item for item in plausible if not item["languageConflict"]]
+        if not same_language:
+            others = ", ".join(sorted({str(item["row"]["language"]) for item in plausible}))
+            reason = (
+                f"The card was read as {language}, and the index has this card only in {others}. "
+                f"The {language} print is not in the index."
+            )
+            return {**base, "status": "unknown", "reason": reason, "candidates": as_candidates(plausible, min(3, limit))}
+        plausible = same_language
 
     candidates = as_candidates(plausible, limit)
     top = plausible[0]

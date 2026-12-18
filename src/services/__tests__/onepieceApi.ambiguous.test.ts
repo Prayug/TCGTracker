@@ -41,9 +41,11 @@ describe('onePieceApi.getCardById', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('turns the server 409 into the candidate list and never asks OPTCG', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      json(409, { error: 'ambiguous', cardId: 'OP05-119_p1', ambiguous: true, candidates })
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        json(409, { error: 'ambiguous', cardId: 'OP05-119_p1', ambiguous: true, candidates })
+      );
     vi.stubGlobal('fetch', fetchMock);
     const error = await onePieceApi.getCardById('OP05-119_p1').catch((e) => e);
     expect(error).toBeInstanceOf(OnePieceAmbiguousIdError);

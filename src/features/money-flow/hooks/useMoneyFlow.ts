@@ -1,25 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MoneyFlowWindowDays } from '@tcgtracker/shared';
 import {
+  deviceMoneyFlowCache,
   fetchMoneyFlow,
   moneyFlowKey,
   type FetchMoneyFlowOptions,
+  type MoneyFlowCache,
   type MoneyFlowMarket,
+  type MoneyFlowPayload,
   type MoneyFlowQuery,
-  type MoneyFlowResponse,
   type MoneyFlowResult,
+  type SavedMoneyFlow,
 } from '../../../services/moneyFlowApi';
 import type { MoversFailure } from '../../../services/moversApi';
 
 /** Give up polling an overview that is still being built after this long. */
 export const MONEY_FLOW_COMPUTING_LIMIT_MS = 180_000;
 
+/** After this long without an answer the page offers its fallback instead of a bare skeleton. */
+export const MONEY_FLOW_SLOW_MS = 5_000;
+
 export interface MoneyFlowState {
   /** The game and window this state answers. Never another query's data. */
   key: string;
-  data: MoneyFlowResponse | null;
+  data: MoneyFlowPayload | null;
   market: MoneyFlowMarket | null;
   loading: boolean;
+  /** The request has run past MONEY_FLOW_SLOW_MS without an answer. */
+  slow: boolean;
+  /**
+   * The last good overview this device kept for the same query, for a dated
+   * fallback while `data` is still empty. Never mixed into `data`.
+   */
+  saved: SavedMoneyFlow | null;
   /** A newer copy is being fetched behind the one on screen. */
   refreshing: boolean;
   /** The server is still building its first overview for this window. */
@@ -36,6 +49,8 @@ export interface UseMoneyFlowOptions {
   /** Injected in tests. */
   fetcher?: (query: MoneyFlowQuery, options: FetchMoneyFlowOptions) => Promise<MoneyFlowResult>;
   now?: () => number;
+  /** Where the last good overview is kept; null keeps nothing. Defaults to this device. */
+  cache?: MoneyFlowCache | null;
 }
 
 export function moneyFlowFailureCopy(failure: MoversFailure): string {
@@ -56,6 +71,8 @@ const blank = (key: string): MoneyFlowState => ({
   data: null,
   market: null,
   loading: true,
+  slow: false,
+  saved: null,
   refreshing: false,
   computing: false,
   unsupported: false,
@@ -80,18 +97,29 @@ export function useMoneyFlow(
   fetcherRef.current = options.fetcher ?? fetchMoneyFlow;
   const nowRef = useRef(options.now ?? Date.now);
   nowRef.current = options.now ?? Date.now;
+  const cacheRef = useRef(options.cache === undefined ? deviceMoneyFlowCache : options.cache);
+  cacheRef.current = options.cache === undefined ? deviceMoneyFlowCache : options.cache;
 
   useEffect(() => {
     const controller = new AbortController();
     let alive = true;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     const startedAt = nowRef.current();
+    const saved = cacheRef.current?.read(key) ?? null;
 
     setState((prev) =>
       prev.key === key && prev.data
-        ? { ...prev, refreshing: true, failure: null, error: null }
-        : blank(key)
+        ? { ...prev, refreshing: true, slow: false, failure: null, error: null }
+        : { ...blank(key), saved }
     );
+    const slowTimer = setTimeout(() => {
+      if (!alive) return;
+      setState((prev) =>
+        prev.key === key && (prev.loading || prev.refreshing || prev.computing)
+          ? { ...prev, slow: true }
+          : prev
+      );
+    }, MONEY_FLOW_SLOW_MS);
 
     const run = () => {
       fetcherRef
@@ -115,8 +143,18 @@ export function useMoneyFlow(
           const failure: MoversFailure | null = result.computing
             ? { kind: 'timeout', status: 202, retryAfterMs: null }
             : result.failure;
+          clearTimeout(slowTimer);
+          if (result.data) {
+            cacheRef.current?.write(key, {
+              data: result.data,
+              market: result.market,
+              savedAt: new Date(nowRef.current()).toISOString(),
+            });
+          }
           setState((prev) => ({
             key,
+            slow: false,
+            saved: result.data ? null : prev.saved,
             // A failed refresh keeps the overview already on screen for this same query.
             data: result.data ?? (failure ? prev.data : null),
             market: result.market ?? (failure ? prev.market : null),
@@ -137,6 +175,7 @@ export function useMoneyFlow(
     return () => {
       alive = false;
       controller.abort();
+      clearTimeout(slowTimer);
       if (pollTimer) clearTimeout(pollTimer);
     };
   }, [days, game, key, attempt]);

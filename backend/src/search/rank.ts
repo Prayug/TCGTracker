@@ -34,6 +34,8 @@ export interface PokemonSearchEntry {
   setKey: string;
   setId: string;
   number: string;
+  /** Rarity words ("rare secret"), read only to favour prints a descriptor names. */
+  rarityKey: string;
 }
 
 export interface OnePieceSearchEntry {
@@ -45,6 +47,7 @@ export interface OnePieceSearchEntry {
   setKey: string;
   setId: string;
   subTypesKey: string;
+  rarityKey: string;
 }
 
 export function toPokemonSearchEntry(row: {
@@ -55,6 +58,7 @@ export function toPokemonSearchEntry(row: {
   setName: string | null;
   cardNumber: string | null;
   language?: string | null;
+  rarity?: string | null;
 }): PokemonSearchEntry {
   const nameKey = searchKey(row.cardName);
   const matchKey = searchKey(row.matchName);
@@ -68,6 +72,7 @@ export function toPokemonSearchEntry(row: {
     setKey: searchKey(row.setName),
     setId: (row.setId ?? '').toLowerCase(),
     number: numberKey(row.cardNumber),
+    rarityKey: searchWords(row.rarity).join(' '),
   };
 }
 
@@ -79,6 +84,7 @@ export function toOnePieceSearchEntry(card: {
   setId: string;
   setName: string;
   subTypes?: string | null;
+  rarity?: string | null;
 }): OnePieceSearchEntry {
   return {
     id: card.id,
@@ -89,7 +95,27 @@ export function toOnePieceSearchEntry(card: {
     setKey: searchKey(card.setName),
     setId: card.setId.toUpperCase(),
     subTypesKey: searchKey(card.subTypes),
+    rarityKey: searchWords(card.rarity).join(' '),
   };
+}
+
+/**
+ * Try the query as typed, then without its descriptor words. A relaxed match
+ * ranks just under a full one; a descriptor found in the print's rarity
+ * ("secret" for a Rare Secret, "sec" for SEC) lifts that print above its namesakes.
+ */
+function withRelaxed<E extends { rarityKey: string }>(
+  q: SearchQuery,
+  e: E,
+  score: (query: SearchQuery, entry: E) => SearchHit | null
+): SearchHit | null {
+  const strict = score(q, e);
+  if (strict || !q.relaxed) return strict;
+  const relaxed = score(q.relaxed, e);
+  if (!relaxed) return null;
+  const rarityWords = e.rarityKey.split(' ');
+  const named = q.descriptors.some((w) => rarityWords.includes(w));
+  return { ...relaxed, score: relaxed.score - 5 + (named ? 15 : 0) };
 }
 
 /** How closely the name words match a name: 400 exact, 300 prefix, 200 contains, 150 all words. */
@@ -104,6 +130,14 @@ function nameScore(q: SearchQuery, keys: string[], words: string[]): number {
 }
 
 export function scorePokemonEntry(q: SearchQuery, e: PokemonSearchEntry): SearchHit | null {
+  return withRelaxed(q, e, scorePokemonStrict);
+}
+
+export function scoreOnePieceEntry(q: SearchQuery, e: OnePieceSearchEntry): SearchHit | null {
+  return withRelaxed(q, e, scoreOnePieceStrict);
+}
+
+function scorePokemonStrict(q: SearchQuery, e: PokemonSearchEntry): SearchHit | null {
   if (!q.raw) return null;
   if (e.idKey === q.raw.toLowerCase()) return { id: e.id, score: 1000, identity: true };
 
@@ -144,7 +178,7 @@ export function scorePokemonEntry(q: SearchQuery, e: PokemonSearchEntry): Search
     : { id: e.id, score: base, identity: false };
 }
 
-export function scoreOnePieceEntry(q: SearchQuery, e: OnePieceSearchEntry): SearchHit | null {
+function scoreOnePieceStrict(q: SearchQuery, e: OnePieceSearchEntry): SearchHit | null {
   if (!q.raw) return null;
   if (q.opImageId) {
     return e.cardImageId === q.opImageId ? { id: e.id, score: 1000, identity: true } : null;

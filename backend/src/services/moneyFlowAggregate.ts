@@ -43,6 +43,68 @@ export type TaggedMover = {
 /** Ranked tape length — analysis still uses the full universe. */
 export const MONEY_FLOW_TAPE_LIMIT = 100;
 
+/**
+ * Every tracked print up to this many is listed with its move, so the page can
+ * show the exact rows behind a segment and narrow the read to a collector's own
+ * cards. Past the cap the smallest dollar moves are left out and counted.
+ */
+export const MONEY_FLOW_MEMBER_LIMIT = 4000;
+
+/** One tracked print and its move, in integer cents. */
+export interface MoneyFlowMember {
+  key: string;
+  cardId: string | null;
+  name: string;
+  setId: string | null;
+  setName: string | null;
+  finish: MoneyFlowFinish;
+  era: MoneyFlowEra;
+  specials: MoneyFlowSpecial[];
+  previousCents: number;
+  currentCents: number;
+  moveCents: number;
+  changePercent: number;
+}
+
+/** The overview plus the rows it was computed from. */
+export type MoneyFlowOverview = MoneyFlowResponse & {
+  members: MoneyFlowMember[];
+  /** Tracked prints in the read; more than members.length when the list was capped. */
+  membersTotal: number;
+  /** Series from another game found on a Pokémon feed and left out (set by the service). */
+  otherGameExcluded?: number;
+};
+
+function toMember(m: TaggedMover): MoneyFlowMember {
+  const previousCents = Math.round(m.previousPrice * 100);
+  const currentCents = Math.round(m.currentPrice * 100);
+  return {
+    key: moverIdentity(m),
+    cardId: m.exemplar.cardId,
+    name: m.exemplar.productName,
+    setId: m.exemplar.setId,
+    setName: m.exemplar.setName,
+    finish: m.finish,
+    era: m.era,
+    specials: m.specials,
+    previousCents,
+    currentCents,
+    moveCents: currentCents - previousCents,
+    changePercent: m.changePercent,
+  };
+}
+
+/** Largest dollar moves first; ties in a fixed order so the same rows list the same way. */
+export function listMoneyFlowMembers(
+  tagged: TaggedMover[],
+  limit = MONEY_FLOW_MEMBER_LIMIT
+): MoneyFlowMember[] {
+  return tagged
+    .map(toMember)
+    .sort((a, b) => Math.abs(b.moveCents) - Math.abs(a.moveCents) || a.key.localeCompare(b.key))
+    .slice(0, limit);
+}
+
 function moverIdentity(m: TaggedMover): string {
   if (m.finish === 'psa10') {
     return `psa10:${m.exemplar.cardId || m.exemplar.productName}`;
@@ -284,7 +346,7 @@ export function buildMoneyFlowFromTagged(
   date: string | null = null,
   filteredOutCount = 0,
   generatedAt: string = new Date().toISOString()
-): MoneyFlowResponse {
+): MoneyFlowOverview {
   const tagged = dedupeMoneyFlowUniverse(taggedInput);
   const totalGainers = tagged.filter((m) => m.changePercent > 0).length;
   const totalLosers = tagged.filter((m) => m.changePercent < 0).length;
@@ -383,6 +445,8 @@ export function buildMoneyFlowFromTagged(
     mostActive,
     topGainers,
     topLosers,
+    members: listMoneyFlowMembers(tagged),
+    membersTotal: tagged.length,
   };
 }
 

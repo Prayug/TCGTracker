@@ -265,3 +265,128 @@ export function describeReadiness(
       };
   }
 }
+
+export type CapabilityKey = 'detect' | 'identify' | 'grade' | 'models' | 'phone';
+
+export interface CapabilityLine {
+  key: CapabilityKey;
+  label: string;
+  /** ready: works. limited: works with a caveat. off: not now. unknown: the part that would say did not answer. */
+  state: 'ready' | 'limited' | 'off' | 'unknown';
+  detail: string;
+}
+
+const CAPABILITY_LABEL: Record<CapabilityKey, string> = {
+  detect: 'Finding the card in a photo',
+  identify: 'Matching the exact print',
+  grade: 'Condition estimate',
+  models: 'Model files',
+  phone: 'Phone camera link',
+};
+
+/**
+ * One line per capability, so "recognition is offline" can never stand in for
+ * the whole service: detection, identification for the active game, grading,
+ * the model files behind it and the phone link each say for themselves.
+ */
+export function capabilityLines(
+  result: ReadinessResult | null,
+  game: VisionGame
+): CapabilityLine[] {
+  if (!result) return [];
+  const line = (key: CapabilityKey, state: CapabilityLine['state'], detail: string) => ({
+    key,
+    label: CAPABILITY_LABEL[key],
+    state,
+    detail,
+  });
+  if (result.api === 'unreachable') {
+    const unknown = 'Unknown while the app server is not answering';
+    return (['detect', 'identify', 'grade', 'models', 'phone'] as const).map((key) =>
+      line(key, 'unknown', unknown)
+    );
+  }
+  const report = result.report;
+  const visionDown =
+    report.vision.code === 'not_ready'
+      ? 'The photo service is answering but its image pipeline is not ready'
+      : 'The photo service is not answering';
+
+  const detect = report.vision.ready
+    ? line('detect', 'ready', 'Finds the card edges and straightens the photo')
+    : line('detect', 'off', visionDown);
+
+  const id = report.capabilities.identify[game];
+  const index = report.referenceIndex ? report.referenceIndex[game] : undefined;
+  let identify: CapabilityLine;
+  if (id.ready) {
+    identify = line(
+      'identify',
+      'ready',
+      index ? `${count(index.cards)} ${GAME_LABEL[game]} cards in the reference index` : 'Ready'
+    );
+  } else if (id.code === 'reference_index_partial') {
+    identify = line(
+      'identify',
+      'limited',
+      `The ${GAME_LABEL[game]} reference index is partial, so some prints may not be found`
+    );
+  } else if (id.code === 'no_photo_reader') {
+    identify = line('identify', 'limited', 'Typed numbers and names only; photos are not read');
+  } else if (id.code === 'no_reference_index') {
+    identify = line(
+      'identify',
+      'off',
+      `No ${GAME_LABEL[game]} reference index yet. Type the number, or look the card up by name`
+    );
+  } else {
+    identify = line(
+      'identify',
+      'off',
+      report.vision.ready ? (id.reason ?? 'Not available') : visionDown
+    );
+  }
+
+  const grade = report.capabilities.grade.ready
+    ? line('grade', 'ready', 'Measures centering, corners and edges; surface when the photo allows')
+    : line(
+        'grade',
+        'off',
+        report.vision.ready ? (report.capabilities.grade.reason ?? 'Not available') : visionDown
+      );
+
+  let models: CapabilityLine;
+  if (!report.inference) {
+    models = line('models', 'unknown', 'Unknown while the photo service is not answering');
+  } else {
+    const providers = report.inference.providers;
+    const active = providers.filter((p) => p.ready && p.mode !== 'shadow' && p.mode !== 'off');
+    const shadow = providers.filter((p) => p.mode === 'shadow');
+    const missing = providers.filter((p) => !p.ready && p.mode !== 'shadow');
+    const parts: string[] = [];
+    if (active.length > 0) parts.push(`${active.map((p) => p.id).join(', ')} in use`);
+    if (shadow.length > 0) {
+      parts.push(
+        `${shadow.length} experimental model${shadow.length === 1 ? '' : 's'} run in shadow and do not change scores`
+      );
+    }
+    if (missing.length > 0) {
+      parts.push(`${missing.length} not loaded`);
+    }
+    models = line(
+      'models',
+      active.length === 0 ? 'off' : missing.length > 0 ? 'limited' : 'ready',
+      parts.length > 0 ? parts.join('; ') : 'No scoring models reported'
+    );
+  }
+
+  const phone = report.phoneCapture.ready
+    ? line(
+        'phone',
+        'ready',
+        `Pair a phone with a code that lasts ${Math.round(report.phoneCapture.ttlSeconds / 60)} minutes`
+      )
+    : line('phone', 'off', report.phoneCapture.reason ?? 'Not available right now');
+
+  return [detect, identify, grade, models, phone];
+}

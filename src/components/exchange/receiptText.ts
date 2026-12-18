@@ -13,7 +13,8 @@ const SHORT_CONDITION: Record<string, string> = {
 };
 
 /**
- * The receipt's one line at rest: "Holofoil · NM · Dec 18". The amount is
+ * The receipt's one line at rest: "Holofoil · NM · Dec 18" (or "1st Edition
+ * Holofoil · NM · Dec 18" for an edition other than the plain print). The amount is
  * left out by default because the receipt sits directly under the figure it
  * explains; pass `amount` where it stands alone. Raw conditions are
  * abbreviated; a grade ("PSA 10") is kept as written.
@@ -26,7 +27,15 @@ export function receiptRestLine(
   const short = opts.short ?? true;
   const condition = short ? (SHORT_CONDITION[line.condition] ?? line.condition) : line.condition;
   const date = line.date ? (short ? line.date.replace(/,\s*\d{4}$/, '') : line.date) : null;
-  const parts = [line.finish, condition];
+  // Name the edition when it is not the plain print ("1st Edition Holofoil"),
+  // so the line always says which print the figure prices.
+  const edition =
+    receipt.print && receipt.print.edition !== 'unlimited' ? receipt.print.editionLabel : null;
+  const finish =
+    edition && line.finish && !line.finish.toLowerCase().includes(edition.toLowerCase())
+      ? `${edition} ${line.finish}`
+      : line.finish;
+  const parts = [finish, condition];
   if (date) parts.push(line.stale ? `${date}, old` : date);
   else parts.push('no date');
   if (opts.amount) parts.unshift(line.amount ?? 'No price');

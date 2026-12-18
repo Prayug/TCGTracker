@@ -1,6 +1,13 @@
 import { RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { FallbackId, ReadinessView } from '../readiness';
+import { CapabilityLine, FallbackId, ReadinessView } from '../readiness';
+
+const STATE_WORD: Record<CapabilityLine['state'], string> = {
+  ready: 'Ready',
+  limited: 'Limited',
+  off: 'Off',
+  unknown: 'Unknown',
+};
 
 const FALLBACK_COPY: Record<Exclude<FallbackId, 'manual-lookup'>, string> = {
   'typed-details': 'Type the number or name below',
@@ -16,11 +23,14 @@ export function ReadinessNotice({
   view,
   checking,
   onRefresh,
+  capabilities = [],
   className = '',
 }: {
   view: ReadinessView;
   checking: boolean;
   onRefresh: () => void;
+  /** One line per capability (capabilityLines), shown whenever something is not ready. */
+  capabilities?: CapabilityLine[];
   className?: string;
 }) {
   if (view.level === 'ready' || view.level === 'checking') return null;
@@ -45,6 +55,43 @@ export function ReadinessNotice({
             <li key={id}>{FALLBACK_COPY[id]}</li>
           ))}
         </ul>
+      )}
+
+      {capabilities.length > 0 && (
+        <dl
+          className="mt-2.5 max-w-[64ch] divide-y divide-rule border-y border-rule text-[13px]"
+          aria-label="What works right now"
+        >
+          {capabilities.map((line, i) => (
+            <div
+              key={line.key}
+              data-capability={line.key}
+              data-state={line.state}
+              className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-1.5 sm:grid-cols-[13rem_4.5rem_minmax(0,1fr)]"
+            >
+              <dt className="text-ink-primary">{line.label}</dt>
+              <dd
+                className={`text-right sm:text-left ${
+                  line.state === 'ready'
+                    ? 'text-ink-secondary'
+                    : line.state === 'off'
+                      ? 'font-medium text-ink-primary'
+                      : 'text-ink-muted'
+                }`}
+              >
+                {STATE_WORD[line.state]}
+              </dd>
+              {/* On a phone a reason repeated from the line above is left out. */}
+              <dd
+                className={`col-span-2 text-meta text-ink-muted sm:col-span-1 ${
+                  i > 0 && capabilities[i - 1].detail === line.detail ? 'hidden sm:block' : ''
+                }`}
+              >
+                {line.detail}
+              </dd>
+            </div>
+          ))}
+        </dl>
       )}
 
       <div className="mt-2.5 flex flex-wrap items-center gap-2">

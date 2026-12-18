@@ -90,9 +90,9 @@ export const BulkOpenModal: React.FC<BulkOpenModalProps> = ({
         <button
           type="button"
           onClick={onRipAgain}
-          className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border-default bg-surface-hover px-4 py-2.5 text-sm font-semibold text-ink-primary transition-colors hover:border-border-strong hover:bg-surface-overlay"
+          className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-md border border-border-default bg-surface-hover px-4 text-sm font-semibold sm:h-10 text-ink-primary transition-colors hover:border-border-strong hover:bg-surface-overlay"
         >
-          <Layers className="h-4 w-4 text-foil" />
+          <Layers className="h-4 w-4" aria-hidden />
           Rip again
         </button>
         <button
@@ -100,10 +100,10 @@ export const BulkOpenModal: React.FC<BulkOpenModalProps> = ({
           onClick={handleSave}
           disabled={saved}
           className={cn(
-            'inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-all',
+            'inline-flex h-11 cursor-pointer items-center gap-2 rounded-md px-4 text-sm font-semibold transition-colors sm:h-10',
             saved
               ? 'bg-gain-muted text-gain'
-              : 'bg-accent text-primary-foreground shadow-glow-accent hover:bg-accent-hover'
+              : 'bg-accent text-primary-foreground hover:bg-accent-hover'
           )}
         >
           {saved ? <Check className="h-4 w-4" /> : <BookPlus className="h-4 w-4" />}
@@ -112,7 +112,7 @@ export const BulkOpenModal: React.FC<BulkOpenModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border-default bg-surface-hover px-4 py-2.5 text-sm font-semibold text-ink-primary transition-colors hover:border-border-strong"
+          className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-md border border-border-default bg-surface-hover px-4 text-sm font-semibold sm:h-10 text-ink-primary transition-colors hover:border-border-strong"
         >
           Close
         </button>
@@ -136,7 +136,9 @@ export const BulkOpenModal: React.FC<BulkOpenModalProps> = ({
             {session.isCase ? 'Case rip' : 'Bulk rip'} · {session.code} · {session.boxCount}{' '}
             {session.boxCount === 1 ? 'box' : 'boxes'} · {session.packCount} packs
           </p>
-          <h3 className="truncate text-xl font-bold text-ink-primary">{session.setName}</h3>
+          <h3 className="truncate font-display text-[24px] font-medium leading-tight text-ink-primary">
+            {session.setName}
+          </h3>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -147,7 +149,7 @@ export const BulkOpenModal: React.FC<BulkOpenModalProps> = ({
               <span
                 key={rarity}
                 className={cn(
-                  'rounded-full border px-2.5 py-1 text-[11px] font-bold tabular-nums',
+                  'rounded-sm border px-2 py-0.5 font-mono text-[11.5px] tabular-nums',
                   opRarityStyle(rarity).badge
                 )}
               >
@@ -166,7 +168,7 @@ export const BulkOpenModal: React.FC<BulkOpenModalProps> = ({
             </h4>
           </div>
           {stackedHits.length === 0 ? (
-            <p className="rounded-xl border border-border-subtle bg-surface-inset p-4 text-sm text-ink-muted">
+            <p className="rounded-md border border-border-subtle bg-surface-inset p-4 text-sm text-ink-muted">
               Cold rip — no alternate arts, secrets, or chase variants this time.
             </p>
           ) : (
@@ -175,7 +177,7 @@ export const BulkOpenModal: React.FC<BulkOpenModalProps> = ({
                 <div
                   key={card.id || `${card.number}::${card.rarity}`}
                   className={cn(
-                    'overflow-hidden rounded-xl border bg-surface-raised',
+                    'overflow-hidden rounded-md border bg-surface-raised',
                     opRarityStyle(card.rarity).border
                   )}
                 >

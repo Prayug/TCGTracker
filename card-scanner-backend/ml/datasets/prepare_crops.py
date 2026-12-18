@@ -126,8 +126,12 @@ def prepare(raw_dir: Path, out_dir: Path, *, seed: int = 7, allow_slab: bool = F
         (out_dir / axis).mkdir(exist_ok=True)
 
     rows, skipped = raw_rows(raw_dir)
-    manifest = mf.build_manifest(rows, seed=seed)
-    mf.save(manifest, out_dir / "manifest.json")
+    # A rebuild keeps every split the last build assigned, so photos added later
+    # never move a held-out card into training (see mf.build_manifest).
+    manifest_path = out_dir / "manifest.json"
+    previous = mf.load(manifest_path) if manifest_path.exists() else None
+    manifest = mf.build_manifest(rows, seed=seed, previous=previous)
+    mf.save(manifest, manifest_path)
 
     index = [row for row in _read_index(out_dir) if row.get("synthetic")]
     cropped = 0

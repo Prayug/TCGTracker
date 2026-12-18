@@ -32,7 +32,7 @@ experimental and do not change any score.
 Each number below comes from generated images or a synthetic catalogue. None of
 it is evidence about real cards.
 
-**Tests.** `python -m pytest tests`: 212 passed, 0 skipped (Python 3.13,
+**Tests.** `python -m pytest tests`: 221 passed, 0 skipped (Python 3.13,
 OpenCV 5.1, NumPy 2.5, onnxruntime 1.32). `grading-dataset`: 41 passed.
 
 **Centering geometry**, generated card with a 3.0 mm left and 5.0 mm right
@@ -69,6 +69,13 @@ Piece queries from 1 set), per query form:
 
 Confident wrong matches: 0 of 1,596 closed-set queries and 0 of 128
 out-of-index queries. An ambiguous answer always needs the collector to pick.
+Re-run after the language rule below: same counts (the evaluation queries
+carry no language).
+
+A language read from the card now counts like a set code: One Piece prints the
+same code in English and Japanese, and the index holds One Piece in English
+only, so a card read as Japanese comes back `unknown` with the English print
+as a near miss instead of `matched` to it.
 
 **Latency.** 18 front and back gradings of generated 1200 x 1600 photos:
 median 5.1 s, 95th percentile 7.5 s. Measured on a shared 4 core machine with
@@ -132,6 +139,15 @@ What changed in the code:
   is gone. Calibration files are ignored unless fitted on held-out data.
 - A model changes a score only with `SCANNER_ONNX_MODE=active` and a recorded
   real held-out evaluation for that exact model file (`models/model_card.json`).
+- A rebuild of the manifest keeps the splits of the previous one
+  (`prepare_crops` passes it to `ml.manifest.build_manifest`). A new photo that
+  would link a held-out card to a training card is refused with the ids to fix,
+  instead of quietly moving one of them.
+- `ml/eval_report.py` scores the classical baseline even when an ONNX file is
+  missing or broken; each provider reports its own count, and a provider with
+  too few scored cards says not measured.
+- Axis scores are combined and reported on half steps, and the overall estimate
+  is computed from exactly those numbers, so a client can recompute it.
 
 ## Next sample-collection step
 

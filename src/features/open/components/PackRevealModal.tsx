@@ -7,7 +7,7 @@ import { PackFan } from './PackFan';
 import { opRarityStyle, OP_RARITY_LABELS } from './opRarityStyles';
 import { rarityRank } from '../services/onePiecePackService';
 import { formatCurrency } from '../../../utils/cardDisplay';
-import { BookPlus, Check, Sparkles } from 'lucide-react';
+import { BookPlus, Check } from 'lucide-react';
 import { cn } from '../../../lib/utils';
 import { fanCardsForPack, valueOfCards } from '../services/packOdds';
 
@@ -85,9 +85,8 @@ export const PackRevealModal: React.FC<PackRevealModalProps> = ({
         <button
           type="button"
           onClick={onOpenAnother}
-          className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border-default bg-surface-hover px-4 py-2.5 text-sm font-semibold text-ink-primary transition-colors hover:border-border-strong hover:bg-surface-overlay"
+          className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-md border border-border-default bg-surface-hover px-4 text-sm font-semibold sm:h-10 text-ink-primary transition-colors hover:border-border-strong hover:bg-surface-overlay"
         >
-          <Sparkles className="h-4 w-4 text-foil" />
           Open another pack
         </button>
         <button
@@ -95,11 +94,11 @@ export const PackRevealModal: React.FC<PackRevealModalProps> = ({
           onClick={handleSave}
           disabled={saved || !allFlipped}
           className={cn(
-            'inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-all',
+            'inline-flex h-11 cursor-pointer items-center gap-2 rounded-md px-4 text-sm font-semibold transition-colors sm:h-10',
             saved
               ? 'bg-gain-muted text-gain'
               : allFlipped
-                ? 'bg-accent text-primary-foreground shadow-glow-accent hover:bg-accent-hover'
+                ? 'bg-accent text-primary-foreground hover:bg-accent-hover'
                 : 'cursor-not-allowed bg-surface-hover text-ink-muted'
           )}
         >
@@ -127,22 +126,21 @@ export const PackRevealModal: React.FC<PackRevealModalProps> = ({
         {/* The dialog supplies the close button; the title leaves room for it. */}
         <div className="pr-10">
           <p className="section-label">Pack opening · {pack.code}</p>
-          <h3 className="text-xl font-bold text-ink-primary">
+          <h3 className="font-display text-[24px] font-medium leading-tight text-ink-primary">
             {pack.setName}
-            <span className="ml-2 align-middle text-xs font-medium text-ink-muted">
+            <span className="ml-2 whitespace-nowrap align-middle font-sans text-[12.5px] font-normal text-ink-muted">
               {revealOrder.length} cards
             </span>
           </h3>
         </div>
 
         {allFlipped && hits.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-gold/25 bg-gold/5 px-3 py-2">
-            <Sparkles className="h-4 w-4 shrink-0 text-gold" />
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-y border-rule py-2">
             {hits.slice(0, 4).map((h, i) => (
               <span
                 key={`${h.id}-${i}`}
                 className={cn(
-                  'rounded-full border px-2 py-0.5 text-[10px] font-bold',
+                  'rounded-sm border px-1.5 py-0.5 text-[11px] font-medium',
                   opRarityStyle(h.rarity).badge
                 )}
                 title={`${h.name} · ${OP_RARITY_LABELS[h.rarity]}`}

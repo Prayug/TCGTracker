@@ -4,6 +4,9 @@ import { buildApiUrl } from '../config/env';
 import { dedupeCards } from '../utils/cardPrice';
 import { extractBestListingPrice, resolveListingPrice } from '../utils/resolveListingPrice';
 
+/** Set once a server answers 404 for the catalog search: it predates it. */
+let catalogSearchMissing = false;
+
 function estimateResultVolume(query?: string): 'small' | 'large' {
   if (!query) return 'large';
   const trimmed = query.trim();
@@ -82,6 +85,14 @@ class PokemonApiService {
     throw lastError ?? new Error('Unknown API error');
   }
 
+  /**
+   * Cards matching a query, closest first. A search within one language asks the
+   * catalog search (GET /api/cards/browse, sort=relevance), which reads names with
+   * their printed number ("Umbreon 215", "Charizard 4/102"), set codes with a
+   * number, accents, punctuation and Japanese script, and puts the exact print
+   * first. A set-scoped or all-languages search, and a server without the catalog
+   * search, use the older /api/cards/pokemon search.
+   */
   async searchCards(
     query?: string,
     setId?: string,
@@ -101,6 +112,15 @@ class PokemonApiService {
       try {
         if (!query || query.trim().length < 2) {
           return [];
+        }
+
+        if (!setId && language !== 'all' && !catalogSearchMissing) {
+          const found = await this.searchCatalog(query.trim(), pageSize, language);
+          if (found) {
+            const cards = dedupeCards(found.filter((card) => card?.id)).map(rewriteCardImages);
+            cacheService.set(cacheKey, cards, 5 * 60 * 1000);
+            return cards;
+          }
         }
 
         const volume = estimateResultVolume(query);
@@ -135,6 +155,31 @@ class PokemonApiService {
 
     this.pendingRequests.set(cacheKey, requestPromise);
     return requestPromise;
+  }
+
+  /** The catalog search, or null when this server predates it or it failed (the caller falls back). */
+  private async searchCatalog(
+    query: string,
+    limit: number,
+    language: 'en' | 'ja'
+  ): Promise<PokemonCard[] | null> {
+    const url = new URL(buildApiUrl('/api/cards/browse'), window.location.origin);
+    url.searchParams.set('query', query);
+    url.searchParams.set('language', /[\u3040-\u30ff\u3400-\u9fff]/.test(query) ? 'ja' : language);
+    url.searchParams.set('sort', 'relevance');
+    url.searchParams.set('limit', String(Math.min(Math.max(limit, 1), 600)));
+    try {
+      const response = await fetch(url.toString(), { headers: { Accept: 'application/json' } });
+      if (response.status === 404) {
+        catalogSearchMissing = true;
+        return null;
+      }
+      if (!response.ok) return null;
+      const body = (await response.json()) as { data?: PokemonCard[] };
+      return Array.isArray(body.data) ? body.data : null;
+    } catch {
+      return null;
+    }
   }
 
   async getSets(): Promise<PokemonSet[]> {

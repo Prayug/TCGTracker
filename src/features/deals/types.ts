@@ -161,30 +161,34 @@ export const MATCH_CHECK_LABELS: Record<MatchCheckField, string> = {
   condition: 'Condition',
 };
 
-/** The one-tap reasons offered when a match is wrong. */
+/** The one-tap reasons offered when a match is wrong. Mirrors backend services/deals/matchFeedback. */
 export const INCORRECT_MATCH_REASONS = [
-  'wrong_card',
-  'wrong_set',
   'wrong_print',
   'wrong_language',
+  'wrong_finish',
   'wrong_grade',
   'not_single',
   'proxy_custom',
   'sealed_or_accessory',
+  'damaged',
+  'wrong_card',
+  'wrong_set',
   'other',
 ] as const;
 
 export type IncorrectMatchReason = (typeof INCORRECT_MATCH_REASONS)[number];
 
 export const INCORRECT_MATCH_LABELS: Record<IncorrectMatchReason, string> = {
-  wrong_card: 'Different card',
-  wrong_set: 'Different set',
-  wrong_print: 'Different print or finish',
+  wrong_print: 'Different print',
   wrong_language: 'Different language',
-  wrong_grade: 'Different grade',
+  wrong_finish: 'Different finish',
+  wrong_grade: 'Different grade or label',
   not_single: 'Lot or multiple cards',
   proxy_custom: 'Proxy or custom',
-  sealed_or_accessory: 'Sealed product or accessory',
+  sealed_or_accessory: 'Sealed or accessory',
+  damaged: 'Damaged copy',
+  wrong_card: 'Different card',
+  wrong_set: 'Different set',
   other: 'Something else',
 };
 

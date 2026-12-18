@@ -11,7 +11,12 @@ jest.mock('../setCodeService', () => ({
   },
 }));
 
-import { getEnrichedSets, resetSetMetaFailure, setLanguageOf } from '../setListService';
+import {
+  enrichSetById,
+  getEnrichedSets,
+  resetSetMetaFailure,
+  setLanguageOf,
+} from '../setListService';
 
 const run = (sql: string, params: unknown[] = []): Promise<void> =>
   new Promise((resolve, reject) => db.run(sql, params, (e) => (e ? reject(e) : resolve())));
@@ -46,11 +51,39 @@ describe('set list language from the catalog', () => {
     expect(byId).toEqual({ en1: 'en', jp1: 'ja', mix1: 'mixed' });
   });
 
+  it('labels a single set looked up by id or name the same way', async () => {
+    expect((await enrichSetById('jp1'))?.language).toBe('ja');
+    expect((await enrichSetById('Harbor Lights'))?.language).toBe('en');
+    expect((await enrichSetById('mix1'))?.language).toBe('mixed');
+  });
+
   it('says nothing about language when the catalog does not record it', () => {
     expect(setLanguageOf({ total: 3, jaCount: null })).toBeUndefined();
     expect(setLanguageOf({ total: 0, jaCount: 0 })).toBeUndefined();
     expect(setLanguageOf({ total: 3, jaCount: 0 })).toBe('en');
     expect(setLanguageOf({ total: 3, jaCount: 3 })).toBe('ja');
     expect(setLanguageOf({ total: 3, jaCount: 1 })).toBe('mixed');
+  });
+});
+
+describe('set lookup on a catalog without a language column', () => {
+  beforeAll(async () => {
+    db = new sqlite3.Database(':memory:');
+    await run(`CREATE TABLE catalog_cards (
+      cardId TEXT PRIMARY KEY, cardName TEXT NOT NULL, setId TEXT NOT NULL, setName TEXT NOT NULL,
+      setReleaseDate TEXT, cardNumber TEXT)`);
+    await run(
+      `INSERT INTO catalog_cards (cardId, cardName, setId, setName, setReleaseDate, cardNumber)
+       VALUES ('old1-1', 'Lantern', 'old1', 'Old Harbor', '1999/01/09', '1')`
+    );
+  });
+
+  beforeEach(() => resetSetMetaFailure());
+  afterAll(() => new Promise<void>((resolve) => db.close(() => resolve())));
+
+  it('still finds the set and leaves its language out', async () => {
+    const set = await enrichSetById('old1');
+    expect(set?.name).toBe('Old Harbor');
+    expect(set && 'language' in set).toBe(false);
   });
 });

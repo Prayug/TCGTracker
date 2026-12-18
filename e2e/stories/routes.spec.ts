@@ -44,6 +44,25 @@ const ROUTES: RouteCase[] = [
   { path: '/grading' },
   { path: '/settings' },
   { path: '/verify-email' },
+  { path: '/show' },
+  { path: '/journal' },
+  { path: '/replay/swsh7-215' },
+  {
+    path: '/trade/not-a-share-link',
+    knownGuestFailure: {
+      path: '/api/trades/public/not-a-share-link',
+      status: [404],
+      reason: 'an unknown share link answers 404 and the page says the link was not found',
+    },
+  },
+  {
+    path: '/capture/not-a-session',
+    knownGuestFailure: {
+      path: '/api/capture-sessions/not-a-session',
+      status: [400, 404],
+      reason: 'an invalid phone hand-off id is refused and the page says the link has ended',
+    },
+  },
 ];
 
 async function openRoute(page: Page, path: string, game: 'pokemon' | 'onepiece'): Promise<void> {
@@ -75,10 +94,15 @@ for (const route of ROUTES) {
   }
 }
 
-test('an unknown address falls back to Home', async ({ page }) => {
+test('an unknown address says so and offers the nearest page', async ({ page }) => {
   await page.goto('/no-such-page');
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('main').first()).toBeVisible();
+  await expect(page).toHaveURL(/\/no-such-page$/);
+  await expect(page.getByRole('heading', { name: 'No page at this address' })).toBeVisible();
+  await expect(page.getByRole('search')).toBeVisible();
+
+  // A mistyped page goes to the page it was meant to be.
+  await page.goto('/vualt');
+  await expect(page.getByRole('link', { name: /Go to .*\/vault/ })).toBeVisible();
 });
 
 test('a seeded card shows its name and a price', async ({ page }) => {
