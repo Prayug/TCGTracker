@@ -1,11 +1,11 @@
 # Owner handoff: the collectors' annual build
 
-Status: written at the end of the build on Fri Dec 18 2026 (cloud session, 19:00 to 20:00 UTC), from the final verification and the reviewers' reports. Nothing in this branch is deployed, merged or opened as a pull request. `origin/main` has not moved since the branch started (`dbfabf3e`).
+Status: written at the end of the build on Fri Dec 18 2026 (cloud session, 19:00 to 20:00 UTC), from the final verification and the reviewers' reports, and updated at 22:50 UTC after pull request #63 was opened and the failures its CI found were fixed. Nothing in this branch is deployed or merged. `origin/main` has not moved since the branch started (`dbfabf3e`).
 
 ## 1. Branch, commits and how to run it
 
 - Branch: `moonshot/collectors-annual-3hc5kv`, pushed to GitHub. It starts from `origin/main` at `dbfabf3e`; the first commit of the build is `2ed1613d` (isolated backend mode and tooling).
-- Commits: work-in-progress checkpoints (pushed while engineers were still editing, formatting hook skipped) and a final commit with the hook enabled. `git log --oneline dbfabf3e..` lists them.
+- Commits: work-in-progress checkpoints (pushed while engineers were still editing, formatting hook skipped), the final commit with the hook enabled (`c7525c39`), then the handoff notes and the fixes for the pull request's CI, all with the hook enabled. `git log --oneline dbfabf3e..` lists them.
 - `vercel.json` turns Vercel deployments off for `moonshot/*`, so pushing this branch builds no public preview. A preview would call the live API: delete that rule only when you want one.
 
 Run it locally, with nothing live involved:
@@ -68,7 +68,7 @@ Chosen after the final visual review. Each was verified locally on the seed (mov
 
 ## 4. Tests: passed, failed, skipped
 
-Final run on the committed tree (`c7525c39`) in the cloud on Fri Dec 18 2026, 19:31 to 19:38 UTC (`scripts/verify.sh`, every step, as two parallel streams); the same steps had passed in the runs before it. Rule kept throughout: no disabled checks, no skipped tests, no blanket suppressions. A search for `.skip`, `.only`, `fixme` and expected-failure markers in every suite finds none.
+Final run on `16d17a7f` (the later commit changes only CI settings and documentation) in the cloud on Fri Dec 18 2026, 22:43 to 22:49 UTC (`scripts/verify.sh`, every step, as two parallel streams); the same steps had passed on `c7525c39` (19:31 to 19:38 UTC), before the pull request. Rule kept throughout: no disabled checks, no skipped tests, no blanket suppressions. A search for `.skip`, `.only`, `fixme` and expected-failure markers in every suite finds none.
 
 | Step                                           | Result                                                                   | On `main` (Mac baseline) |
 | ---------------------------------------------- | ------------------------------------------------------------------------ | ------------------------ |
@@ -79,12 +79,14 @@ Final run on the committed tree (`c7525c39`) in the cloud on Fri Dec 18 2026, 19
 | Frontend and shared unit tests (vitest)        | 1,750 passed in 209 files; 0 failed, 0 skipped                           | 277 in 48 files          |
 | Production build                               | pass (bundle sizes in section 3)                                         | pass                     |
 | Browser stories (Playwright, production build) | 74 passed (37 desktop, 37 phone, Chromium); 0 failed, 0 skipped, 0 flaky | not present              |
-| Backend eslint and format check (as in CI)     | pass: 0 errors, 51 warnings; formatting clean                            | pass                     |
-| Backend tests (jest, in band)                  | 1,785 passed in 187 suites; 0 failed, 0 skipped                          | 443 in 60 suites         |
+| Backend eslint                                 | pass: 0 errors, 51 warnings                                              | pass                     |
+| Backend tests (jest, in band)                  | 1,786 passed in 187 suites; 0 failed, 0 skipped                          | 443 in 60 suites         |
 | Backend compile                                | pass                                                                     | pass                     |
 | Python (vision service; dataset tools)         | 222 passed; 41 passed                                                    | not recorded             |
 
-- The first final run of the backend tests passed every test but Jest never exited: a 15-minute cache-eviction timer in `backend/src/services/cardCache.ts` (older than this build) kept the process alive once this branch's catalog tests imported it. The timer is now `unref()`ed; the rerun passed and exited in 69 s. CI runs Jest with parallel workers, which Jest force-stops in this situation, so CI would probably not have hung; CI never ran on this branch, so that is not verified.
+- The first final run of the backend tests passed every test but Jest never exited: a 15-minute cache-eviction timer in `backend/src/services/cardCache.ts` (older than this build) kept the process alive once this branch's catalog tests imported it. The timer is now `unref()`ed; the rerun passed and exited in 69 s. CI runs Jest with parallel workers, which Jest force-stops in this situation, so CI would probably not have hung; CI first ran on this branch after the fix, so that is not verified.
+- CI on pull request #63 failed where the local runs had passed, for two reasons. Node 18 cannot run this code: the API's `cheerio` 1.2 (already on `main`, where the API cannot start on Node 18 either) needs Node 20.18.1 or later, and the new snapshot reader uses the global `crypto.subtle`, which Node 18 does not provide (it has Web Crypto only through `node:crypto`). CI now tests Node 20 and 22; the root `package.json` asks for Node 20 or later. And on every version, the vault-client test needed the repository-root install, which CI's backend job does not do; ts-jest now resolves the shared package from source. In the second run both Node 20 test steps passed (1,786 backend and 1,750 frontend tests) before the Node 18 failures cancelled the rest of the run. The backend format check, which CI runs and `scripts/verify.sh` does not, passed there and locally.
+- Running CI's own commands in a clean checkout and the frontend suite under heavy CPU load found more that CI never showed. Of two suites that booted the whole route tree under Jest's 5-second default hook timeout, one timed out on a cold cache; both now allow 600 s, as the security suites do. Three frontend checks read the address before the router had moved; under load at least one of them failed in each of 5 runs, and none failed in 8 runs after the change. One race was in the product: a crawl that finished while the deal feed was being read made a fresh first feed answer "stale", and the deals page dropped from polling every 5 seconds to every 5 minutes. The feed now reads the crawl's flags (running, done, error, last update) once per answer, with a test that fails without the fix.
 - WebKit was not run: its browser build is not installed in the cloud machine (`playwright.config.ts` adds the WebKit projects wherever it is).
 - Fixes made without a test of their own: the serving-only guard on the stale-price catch-up (`maybeRecoverStalePrices`), the Docker health-check URL, the cache timer above, and the light-theme contrast fixes (gain, loss and gold colours, faded labels, underlined links), which were measured with axe instead (section 3).
 
@@ -130,8 +132,8 @@ Interface
 
 - Merging and the API go together: on a push to `main`, `deploy.yml` and Vercel publish only the frontend, and the new frontend calls API routes the live API does not have yet (`/api/quotes`, `/api/show`, `/api/journal`, `/api/replay`, the tiered pack draw). Update the API on its host, with the migrations below, when you merge.
 - A preview: remove the `moonshot/*` rule from `vercel.json` (a preview calls the live API).
-- CI runs only for main, develop and pull requests, so it never ran on this branch; the same checks ran locally (section 4). A pull request would run it. `package.json` asks for Node 20 or later while CI tests 18.x.
-- Production settings: set `ADMIN_USERNAME` explicitly. With `NODE_ENV=production` admin endpoints answer 403 without it; the live API is started with `npm run dev`, where the default `admin` still applies. Set `CARD_SCANNER_URL` only if the vision service runs on another machine; without it the API uses `127.0.0.1:5001`, as before (`docs/live-site.md`). A stable origin for the API (a named tunnel or a persistent host) needs your Cloudflare and Vercel access; `vercel.json` still points at the rotating quick tunnel.
+- Pull request #63 is open for your review; CI runs there, on Node 20 and 22. Nothing was merged or deployed.
+- Production settings: set `ADMIN_USERNAME` explicitly wherever the API runs. With `NODE_ENV=production` admin endpoints answer 403 without it; otherwise the default `admin` applies. Set `CARD_SCANNER_URL` only if the vision service runs on another machine; without it the API uses `127.0.0.1:5001`, as before (`docs/live-site.md`). A stable origin for the API (a named tunnel or a persistent host) needs your Cloudflare and Vercel access; `vercel.json` still points at the rotating quick tunnel.
 - Migrations on the live database: new modules exist, including `users.sessions_valid_after` (migration 460, which ends sessions on password change) and saved deal basis (263). Run `backend/src/scripts/upgradeCheck.ts` against a copy first; nothing was migrated live. The rollback steps are in `docs/moonshot/OPERATIONS.md`.
 - Real-data checks on the Mac snapshot: 30 and 90-day movers, sets totals beyond Evolving Skies, search timings, and `scripts/reconcile-prices.py`.
 - The real deal watcher (`runDealWatch`) and any provider calls were never run. They need keys and your consent. Email used only the local mail sink.

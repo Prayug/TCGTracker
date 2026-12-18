@@ -12,7 +12,9 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [18.x, 20.x]
+        # The root package.json asks for Node 20 or later. The frontend tests use the
+        # global crypto.subtle, which Node 18 does not provide.
+        node-version: [20.x, 22.x]
 
     steps:
       - name: Checkout code
@@ -57,7 +59,9 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [18.x, 20.x]
+        # The root package.json asks for Node 20 or later, and the API's cheerio 1.2
+        # needs Node 20.18.1 or later.
+        node-version: [20.x, 22.x]
 
     defaults:
       run:

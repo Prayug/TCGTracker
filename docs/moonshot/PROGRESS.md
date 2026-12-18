@@ -2,16 +2,17 @@
 
 Small working log for the long autonomous build. Refreshed at each checkpoint and re-read after every context compaction. The brief is `docs/moonshot/brief.txt`: it is the spec.
 
-## Where things stand (Fri Dec 18 2026, 11:40 PT / 19:40 UTC)
+## Where things stand (Fri Dec 18 2026, 14:50 PT / 22:50 UTC)
 
-- The build is finished. Every area engineer and reviewer has finished, the final verification passed every step (`scripts/verify.sh`, results in `docs/moonshot/HANDOFF.md` section 4), and the final commit was made with the formatting hook enabled. Nothing is deployed, merged or opened as a pull request.
+- Pull request #63 is open and CI runs on it. CI failed on Node 18, which this code cannot run on, and on a backend test that needed the repository-root install; both are fixed, and CI now tests Node 20 and 22. Local runs in a clean, CI-like checkout and under heavy load found more that CI never showed: a slow suite boot, three router races in tests and one race in the deal feed. Those are fixed too, and `scripts/verify.sh` passed again on `16d17a7f` (`docs/moonshot/HANDOFF.md` section 4). Nothing is merged or deployed.
+- The build is finished. Every area engineer and reviewer has finished, the final verification passed every step (`scripts/verify.sh`, results in `docs/moonshot/HANDOFF.md` section 4), and the final commit was made with the formatting hook enabled.
 - Found and fixed during the final verification: Jest did not exit after the backend tests (a cache timer, now `unref()`ed); light-theme gain, loss and gold text below 4.5:1 (axe findings 1,707 on main, 0 after); the dashboard's alert refusal now has a test; the `/binders` route story no longer allows a guest 401.
 - The build moved from the owner's Mac to a cloud session at 05:00 PT (13:00 UTC) and works on `moonshot/collectors-annual-3hc5kv` (covered by the `moonshot/*` Vercel rule below). The cloud machine was suspended from 13:02 to 15:00 UTC, and the container restarted at 17:37 UTC (every process stopped; files on disk survived; running engineers were relaunched from their transcripts).
 - Design direction C, "the contact sheet", is the kit in `src/components/exchange` (specimen at `/dev/specimen`), described in `docs/design/collectors-exchange.md`.
 - Every area had an independent review. The verdicts, what was fixed and what is still open are in `docs/moonshot/HANDOFF.md` (sections 4 and 6).
-- Checkpoints pushed (work in progress, formatting hook skipped while engineers edited) up to `74cf3840` (18:57 UTC), then the final commit with the hook enabled (`git log --oneline -3`). None started a deployment or a CI run (CI only runs for main, develop and pull requests).
+- Checkpoints pushed (work in progress, formatting hook skipped while engineers edited) up to `74cf3840` (18:57 UTC), then the final commit with the hook enabled (`c7525c39`), the handoff notes and the fixes for pull request #63's CI. None started a deployment. CI first ran when pull request #63 was opened (it runs only for main, develop and pull requests).
 - The live site: the Mac backend was down from 03:09 to 04:41 PT and was restarted at the owner's request. Nothing in this branch is deployed, and nothing here may be deployed without the owner.
-- The owner's window ends 13:00 PT (21:00 UTC).
+- The owner's window ended at 13:00 PT (21:00 UTC).
 
 ## Rules that still bind (from the brief, lines 15-24 and 221-233)
 
@@ -92,7 +93,7 @@ The build is complete. If someone picks it up:
 
 1. `git status` and `git log --oneline -5` on `moonshot/collectors-annual-3hc5kv`; `scripts/verify.sh` reruns every check (about 8 minutes on 4 cores; the frontend and backend steps can run as two streams).
 2. Highest-value unfinished test: the real-data checks on the Mac snapshot, which the cloud cannot do: start `scripts/isolated-api.sh snap 4101 <snapshot path>`, then `python3 -I scripts/reconcile-prices.py http://127.0.0.1:4101 60` and time the 30 and 90-day movers (`docs/moonshot/HANDOFF.md` section 7).
-3. Then the browser stories on WebKit (`npm run e2e -- --trace off` on a machine with the WebKit build installed) and CI on Node 18 and 20, which only a pull request triggers.
+3. Then the browser stories on WebKit (`npm run e2e -- --trace off` on a machine with the WebKit build installed). CI runs on pull request #63, on Node 20 and 22.
 
 ## How to verify
 
