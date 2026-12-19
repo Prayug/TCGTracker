@@ -534,20 +534,48 @@ export class ShowModeService {
     };
     const requestHash = sha256(stable({ sessionId, offerId, input }));
 
-    let row = await this.transactionByKey(userId, idempotencyKey);
+    let row = await this.recordedDecision(userId, sessionId, offerId, idempotencyKey);
     if (!row) {
-      const taken = await this.transactionForOffer(userId, sessionId, offerId);
-      if (taken) {
-        throw new ShowError('offer_already_decided', 'This offer was already accepted.', 409, {
-          transactionId: taken.transaction_id,
-        });
-      }
       const offer = await this.requireOffer(userId, sessionId, offerId);
       if (offer.status === 'declined') {
         throw new ShowError('offer_already_decided', 'This offer was declined.', 409);
       }
-      const { preview, plan } = await this.plan(userId, sessionId, offerId, input);
-      if (!plan) {
+      // The plan is built from this same read of the offer, so the cash recorded below
+      // matches the lots it plans.
+      const { preview, plan } = await this.plan(userId, sessionId, offerId, input, offer);
+      if (plan) {
+        try {
+          await runDb(
+            this.db,
+            `INSERT INTO show_transactions
+             (user_id, session_id, offer_id, transaction_id, idempotency_key, request_hash,
+              vault_mutation_id, vault_device_id, cash_cents, trade_credit_cents, plan_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              userId,
+              sessionId,
+              offerId,
+              plan.transactionId,
+              idempotencyKey,
+              requestHash,
+              `show:${plan.transactionId}`,
+              `show:${plan.transactionId}`,
+              offer.cash_cents,
+              offer.trade_credit_cents,
+              JSON.stringify(plan),
+              this.now().toISOString(),
+            ]
+          );
+        } catch (error) {
+          // Another request recorded this offer, or used this key, first: the look below finds which.
+          if (!isUniqueViolation(error)) throw error;
+        }
+      }
+      // Another request may have recorded this offer since the first look. A twin with
+      // this key is replayed, even when its purchase is what made this plan refuse (the
+      // budget it spent, a lot it sold); a decision under another key wins the offer.
+      row = await this.recordedDecision(userId, sessionId, offerId, idempotencyKey);
+      if (!row && !plan) {
         throw new ShowError(
           'not_ready',
           preview.message ?? 'This offer cannot be recorded yet.',
@@ -557,34 +585,8 @@ export class ShowModeService {
           }
         );
       }
-      try {
-        await runDb(
-          this.db,
-          `INSERT INTO show_transactions
-             (user_id, session_id, offer_id, transaction_id, idempotency_key, request_hash,
-              vault_mutation_id, vault_device_id, cash_cents, trade_credit_cents, plan_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            userId,
-            sessionId,
-            offerId,
-            plan.transactionId,
-            idempotencyKey,
-            requestHash,
-            `show:${plan.transactionId}`,
-            `show:${plan.transactionId}`,
-            offer.cash_cents,
-            offer.trade_credit_cents,
-            JSON.stringify(plan),
-            this.now().toISOString(),
-          ]
-        );
-      } catch (error) {
-        // The same decision arrived twice at once: the other request recorded it.
-        if (!isUniqueViolation(error)) throw error;
-      }
-      row = await this.transactionByKey(userId, idempotencyKey);
       if (!row) {
+        // Defensive: rows are only ever added, so a refused insert leaves a row to find.
         throw new ShowError('offer_already_decided', 'This offer was already accepted.', 409);
       }
     }
@@ -766,11 +768,12 @@ export class ShowModeService {
     userId: number,
     sessionId: string,
     offerId: string,
-    input: show.ShowAcceptInput
+    input: show.ShowAcceptInput,
+    offerRow?: OfferRow
   ): Promise<{ preview: show.ShowAcceptancePreview; plan: Plan | null }> {
     const transactionId = this.transactionIdFor(userId, sessionId, offerId);
     const session = await this.session(userId, sessionId);
-    const offer = await this.requireOffer(userId, sessionId, offerId);
+    const offer = offerRow ?? (await this.requireOffer(userId, sessionId, offerId));
     const lines = parse<show.ShowStackRecord[]>(offer.lines_json, []);
     const tradeLines = parse<show.ShowTradeLine[]>(offer.trade_lines_json, []);
     const totalCents = offer.cash_cents + offer.trade_credit_cents;
@@ -1112,6 +1115,29 @@ export class ShowModeService {
       'SELECT * FROM show_transactions WHERE user_id = ? AND session_id = ? AND offer_id = ?',
       [userId, sessionId, offerId]
     );
+  }
+
+  /**
+   * The decision already recorded for an acceptance, if any: the one made under this
+   * idempotency key, which the caller replays, or a refusal when the offer was taken
+   * under another key. Rows are only ever added, so a twin request with this key that
+   * records the offer between the two reads is found by the second.
+   */
+  private async recordedDecision(
+    userId: number,
+    sessionId: string,
+    offerId: string,
+    idempotencyKey: string
+  ): Promise<TransactionRow | undefined> {
+    const own = await this.transactionByKey(userId, idempotencyKey);
+    if (own) return own;
+    const taken = await this.transactionForOffer(userId, sessionId, offerId);
+    if (taken && taken.idempotency_key !== idempotencyKey) {
+      throw new ShowError('offer_already_decided', 'This offer was already accepted.', 409, {
+        transactionId: taken.transaction_id,
+      });
+    }
+    return taken;
   }
 
   private transactionRows(userId: number, sessionId: string): Promise<TransactionRow[]> {

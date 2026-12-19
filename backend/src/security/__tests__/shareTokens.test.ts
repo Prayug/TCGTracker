@@ -154,9 +154,11 @@ describe('trade share links', () => {
     const one = (await make()).body.data.trade;
     const two = (await make()).body.data.trade;
     expect(one.shareToken).not.toBe(two.shareToken);
-    await request(app)
-      .get(`/api/trades/public/${one.shareToken.slice(0, -1)}x`)
-      .expect(404);
+    // One character off. The last character is random, so it is changed to one it is not.
+    const last = one.shareToken.slice(-1);
+    const unknown = `${one.shareToken.slice(0, -1)}${last === 'x' ? 'y' : 'x'}`;
+    expect(unknown).not.toBe(one.shareToken);
+    await request(app).get(`/api/trades/public/${unknown}`).expect(404);
     await request(app).delete(`/api/trades/${one.id}`).set(alice.auth).expect(200);
     await request(app).get(`/api/trades/public/${one.shareToken}`).expect(404);
     await request(app).get(`/api/trades/public/${two.shareToken}`).expect(200);

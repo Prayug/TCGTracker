@@ -102,10 +102,10 @@ const item = (cardId: string, unitCents: number | null) => ({
 });
 
 /** The brief's table: $300 budget, $60 and $40 references, one unknown, a $90 bundle. */
-async function seed(w: World, app: express.Express, user = w.alice) {
+async function seed(w: World, app: express.Express, user = w.alice, budgetCents = 30_000) {
   const put = (path: string, body: object) =>
     request(app).put(`/api/show/sessions/${SESSION}${path}`).set(user.auth).send(body).expect(200);
-  await put('', { name: 'Saturday', game: 'pokemon', budgetCents: 30_000 });
+  await put('', { name: 'Saturday', game: 'pokemon', budgetCents });
   await put('/stack/a', item('sixty', 6_000));
   await put('/stack/b', item('forty', 4_000));
   await put('/stack/c', item('mystery', null));
@@ -130,6 +130,38 @@ async function liveShowLots(w: World, user: TestUser) {
   return lots.filter((lot) => lot.lotId.startsWith('show-') && lot.deletedAt === null);
 }
 
+/**
+ * Run `before` once, just before the first call of the service's plan step (a private
+ * method), so a test can change the world between a request's first reads and its plan.
+ */
+function beforeFirstPlan(before: () => Promise<void>): {
+  restore: () => void;
+  ran: () => boolean;
+  /** What the held plan call itself returned. */
+  result: () => unknown;
+} {
+  const service = ShowModeService.prototype as unknown as {
+    plan(...args: unknown[]): Promise<unknown>;
+  };
+  const plan = service.plan;
+  let ran = false;
+  let held: unknown;
+  const spy = jest.spyOn(service, 'plan').mockImplementation(async function (
+    this: unknown,
+    ...args: unknown[]
+  ) {
+    const isHeld = !ran;
+    if (isHeld) {
+      ran = true;
+      await before();
+    }
+    const result = await plan.apply(this, args);
+    if (isHeld) held = result;
+    return result;
+  });
+  return { restore: () => spy.mockRestore(), ran: () => ran, result: () => held };
+}
+
 async function budgetLeft(app: express.Express, user: TestUser): Promise<number> {
   const res = await request(app).get(`/api/show/sessions/${SESSION}`).set(user.auth).expect(200);
   return res.body.data.budget.leftCents;
@@ -141,6 +173,8 @@ describe('Card Show Mode under concurrent and late requests', () => {
     w = await world();
   });
   afterEach(async () => {
+    // The tests restore their own spies; this also covers one that timed out.
+    jest.restoreAllMocks();
     await closeDatabase(w.db);
   });
 
@@ -161,6 +195,115 @@ describe('Card Show Mode under concurrent and late requests', () => {
       lot.cost.state === 'known' ? lot.cost.unitCents : null
     );
     expect(costs.sort()).toEqual([1_000, 3_200, 4_800]);
+    expect(await budgetLeft(app, w.alice)).toBe(21_000);
+  });
+
+  it('replays the decision when its twin records it between the key and offer checks', async () => {
+    const app = w.boot();
+    await seed(w, app);
+    // Hold the first request right after it finds nothing under its key, until a
+    // second request with the same key has recorded the purchase. The first then
+    // finds the offer taken, by its own key.
+    const service = ShowModeService.prototype as unknown as {
+      transactionByKey(userId: number, key: string): Promise<unknown>;
+    };
+    const lookUp = service.transactionByKey;
+    let held = false;
+    let twin: request.Response | undefined;
+    const spy = jest.spyOn(service, 'transactionByKey').mockImplementation(async function (
+      this: unknown,
+      userId: number,
+      key: string
+    ) {
+      const found = await lookUp.call(this, userId, key);
+      if (!found && !held) {
+        held = true;
+        twin = await accept(w.boot(), w.alice, 'one-key-1234');
+      }
+      return found;
+    });
+    try {
+      const first = await accept(app, w.alice, 'one-key-1234');
+      expect(held).toBe(true);
+      for (const res of [twin, first]) {
+        expect({ status: res?.status, body: res?.body }).toMatchObject({
+          status: 200,
+          body: { data: { status: 'applied' } },
+        });
+      }
+      expect(first.body.data).toMatchObject({
+        transactionId: twin?.body.data.transactionId,
+        replayed: true,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await tableCount(w.db, 'show_transactions')).toBe(1);
+    expect(await liveShowLots(w, w.alice)).toHaveLength(3);
+    expect(await budgetLeft(app, w.alice)).toBe(21_000);
+  });
+
+  it("replays the decision when its twin's purchase is what makes its own plan refuse", async () => {
+    const app = w.boot();
+    await seed(w, app, w.alice, 15_000);
+    // A second request with the same key records the $90 purchase just before the first
+    // plans it. That leaves $60 of the $150 budget, so the first request's plan refuses
+    // as over budget, but the purchase it finds under its key is its own.
+    let twin: request.Response | undefined;
+    const hold = beforeFirstPlan(async () => {
+      twin = await accept(w.boot(), w.alice, 'one-key-1234');
+    });
+    try {
+      const first = await accept(app, w.alice, 'one-key-1234');
+      expect(hold.ran()).toBe(true);
+      expect(hold.result()).toMatchObject({ plan: null, preview: { status: 'over-budget' } });
+      for (const res of [twin, first]) {
+        expect({ status: res?.status, body: res?.body }).toMatchObject({
+          status: 200,
+          body: { data: { status: 'applied' } },
+        });
+      }
+      expect(first.body.data).toMatchObject({
+        transactionId: twin?.body.data.transactionId,
+        replayed: true,
+      });
+    } finally {
+      hold.restore();
+    }
+    expect(await tableCount(w.db, 'show_transactions')).toBe(1);
+    expect(await liveShowLots(w, w.alice)).toHaveLength(3);
+    expect(await budgetLeft(app, w.alice)).toBe(6_000);
+  });
+
+  it('records the cash and the lots from one read of an offer edited during the purchase', async () => {
+    const app = w.boot();
+    await seed(w, app);
+    // The offer is cut to one card for $20 after the purchase has read it and before it
+    // plans the lots. The purchase records the quote it read, $90 for three cards, so
+    // the budget and the vault's cost basis agree.
+    const hold = beforeFirstPlan(async () => {
+      await request(app)
+        .put(`/api/show/sessions/${SESSION}/offers/o1`)
+        .set(w.alice.auth)
+        .send({ itemIds: ['a'], cashCents: 2_000 })
+        .expect(200);
+    });
+    let bought: request.Response;
+    try {
+      bought = await accept(app, w.alice, 'edit-key-1234');
+    } finally {
+      hold.restore();
+    }
+    expect(hold.ran()).toBe(true);
+    expect({ status: bought.status, body: bought.body }).toMatchObject({
+      status: 200,
+      body: { data: { status: 'applied', cashCents: 9_000 } },
+    });
+    const lots = await liveShowLots(w, w.alice);
+    const lotCents = lots.map((lot) =>
+      lot.cost.state === 'known' ? lot.cost.unitCents * lot.quantity : null
+    );
+    expect(lotCents.sort()).toEqual([1_000, 3_200, 4_800]);
     expect(await budgetLeft(app, w.alice)).toBe(21_000);
   });
 

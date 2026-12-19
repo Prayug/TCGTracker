@@ -12,7 +12,7 @@ identities are real numbering, every figure is invented. Nothing below was
 verified against real market data.
 
 Run: `npm run e2e` (browser stories), `npm run verify` (everything, with a
-summary table). Last full browser run (Fri Dec 18 2026, 22:49 UTC, commit `16d17a7f`, on the
+summary table). Last full browser run (Sat Dec 19 2026, 00:02 UTC, on the Card Show Mode fix, on the
 production build): 74 passed, 0 failed, 0 skipped, 0 flaky (chromium-desktop
 37, chromium-phone 37), with no expected-failure markers left. WebKit: not run,
 the WebKit build is not installed on the build machine (`playwright.config.ts`
@@ -74,9 +74,9 @@ failed same-origin API call.
 
 ## Other checks
 
-| Check                                                  | How                                                                                   | Outcome                                    |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Seed data is deterministic and has the required shapes | `backend/src/testSupport/__tests__/seedData.test.ts` (9 tests)                        | pass                                       |
-| Seed database builds twice to one fingerprint          | two runs of `buildSeedDb.ts`                                                          | pass                                       |
-| `scripts/verify.sh`                                    | every step on `16d17a7f`, Fri Dec 18 2026 22:43 to 22:49 UTC (`HANDOFF.md` section 4) | pass                                       |
-| Price reconciliation                                   | `python3 -I scripts/reconcile-prices.py <isolated API>` on the seed                   | pass: 60 of 60 Pokémon, 14 of 14 One Piece |
+| Check                                                  | How                                                                                                              | Outcome                                    |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Seed data is deterministic and has the required shapes | `backend/src/testSupport/__tests__/seedData.test.ts` (9 tests)                                                   | pass                                       |
+| Seed database builds twice to one fingerprint          | two runs of `buildSeedDb.ts`                                                                                     | pass                                       |
+| `scripts/verify.sh`                                    | every step on the Card Show Mode fix, Fri Dec 18 2026 23:55 UTC to Sat Dec 19 00:02 UTC (`HANDOFF.md` section 4) | pass                                       |
+| Price reconciliation                                   | `python3 -I scripts/reconcile-prices.py <isolated API>` on the seed                                              | pass: 60 of 60 Pokémon, 14 of 14 One Piece |
