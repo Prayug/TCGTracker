@@ -83,7 +83,10 @@ describe('trade share links', () => {
     expect(token).toMatch(/^[A-Za-z0-9_-]+$/);
 
     const res = await request(app).get(`/api/trades/public/${token}`).expect(200);
-    const body = JSON.stringify(res.body);
+    // The trade's id and token are random, so a text check could find '185000' in them by
+    // chance. Their values are left out of this check; every other field is in it.
+    const { id: _id, shareToken: _token, ...shown } = res.body.data.trade;
+    const body = JSON.stringify({ ...res.body, data: { ...res.body.data, trade: shown } });
     expect(body).not.toContain('185000');
     expect(body).not.toContain('cousin');
     expect(body).not.toContain(alice.email);

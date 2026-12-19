@@ -137,7 +137,9 @@ format_check() {
 
 frontend_build() {
   # vite only: the type-check step already ran, and `tsc -b` would write build caches.
-  npx vite build --outDir "$OUT/dist" --emptyOutDir
+  # vite keeps a NODE_ENV that is already set, and NODE_ENV=test (above) gives development
+  # React, where StrictMode runs every mount effect twice. The e2e step tests this build.
+  NODE_ENV=production npx vite build --outDir "$OUT/dist" --emptyOutDir
 }
 
 backend_build() {

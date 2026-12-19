@@ -45,9 +45,10 @@ describe('grading operations answer only their owner', () => {
 
   beforeAll(async () => {
     fake = await startFakeVisionServer();
-    const gone = await startFakeVisionServer();
-    closedUrl = gone.url;
-    await gone.close();
+    // An address that refuses connections. Port 2 is privileged and below every
+    // ephemeral range, so no server a test starts can be handed it, as a port freed by
+    // closing a server can be; fetch refuses ports 1, 7 and 9 itself, so they would not do.
+    closedUrl = 'http://127.0.0.1:2';
     captureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'grading-owner-test-capture-'));
   });
   afterAll(async () => {

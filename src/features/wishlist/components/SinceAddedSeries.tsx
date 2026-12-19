@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { pricing } from '@tcgtracker/shared';
 import { MiniSeries } from '../../../components/exchange/MiniSeries';
 import { PriceHistoryApi } from '../../../services/priceHistoryApi';
 import { onePieceApi } from '../../../services/onepieceApi';
@@ -27,11 +28,12 @@ async function loadPrintSeries(want: Want): Promise<Obs[]> {
   });
 }
 
+/**
+ * The day in the want's timestamp, as written: the day the series below starts at. Read
+ * from its digits, so the label names that day in every time zone.
+ */
 function dayText(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso.slice(0, 10)
-    : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return pricing.formatMarketDay(pricing.isoDayOf(iso)) ?? iso.slice(0, 10);
 }
 
 /**

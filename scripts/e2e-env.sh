@@ -83,9 +83,16 @@ dist_is_stale() {
   [ -n "$newer" ]
 }
 
+# A development bundle runs every mount effect twice (React's StrictMode), so each page
+# sends its requests twice. React's production build carries this phrase; development does not.
+dist_is_development() {
+  ! grep -rqsF 'Minified React error' "$DIST/assets"
+}
+
 build_frontend() {
   # vite only: `npm run build` would also run tsc -b and write shared build caches.
-  (cd "$ROOT" && npx vite build --outDir "$DIST" --emptyOutDir)
+  # Always production: vite keeps a NODE_ENV the caller set (scripts/verify.sh sets "test").
+  (cd "$ROOT" && NODE_ENV=production npx vite build --outDir "$DIST" --emptyOutDir)
 }
 
 case "${1:-}" in
@@ -115,8 +122,9 @@ case "${1:-}" in
   web)
     if [ "${E2E_SKIP_BUILD:-0}" = "1" ]; then
       [ -f "$DIST/index.html" ] || die "E2E_SKIP_BUILD=1 but there is no build at $DIST"
+      ! dist_is_development || die "$DIST is a development build; the suite tests production builds"
       echo "e2e-env: reusing the existing build at $DIST (E2E_SKIP_BUILD=1)" >&2
-    elif dist_is_stale; then
+    elif dist_is_stale || dist_is_development; then
       build_frontend
     fi
     exec node "$ROOT/e2e/support/static-server.mjs" \

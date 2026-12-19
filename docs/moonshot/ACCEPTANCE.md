@@ -12,9 +12,10 @@ identities are real numbering, every figure is invented. Nothing below was
 verified against real market data.
 
 Run: `npm run e2e` (browser stories), `npm run verify` (everything, with a
-summary table). Last full browser run (Sat Dec 19 2026, 00:02 UTC, on the Card Show Mode fix, on the
-production build): 74 passed, 0 failed, 0 skipped, 0 flaky (chromium-desktop
-37, chromium-phone 37), with no expected-failure markers left. WebKit: not run,
+summary table). Last full browser run (Sat Dec 19 2026, 03:54 UTC, on the flake fixes, on the
+production build; earlier runs had tested a development build, see
+`docs/moonshot/HANDOFF.md` section 4): 74 passed, 0 failed, 0 skipped, 0 flaky
+(chromium-desktop 37, chromium-phone 37), with no expected-failure markers left. WebKit: not run,
 the WebKit build is not installed on the build machine (`playwright.config.ts`
 adds the two WebKit projects wherever it is).
 

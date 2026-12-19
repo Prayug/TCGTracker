@@ -425,7 +425,12 @@ describe('dated states', () => {
     const saved = { savedAt: '2026-12-18T16:40:00.000Z', data: payload(ROWS) };
     const n = notice({ slow: true, saved });
     expect(n?.kind).toBe('saved');
-    expect(n?.title).toMatch(/Dec 18/);
+    // The saved moment is shown in the device's time zone, so the expected day is read there.
+    const day = new Date(saved.savedAt).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+    });
+    expect(n?.title).toContain(`saved on ${day}`);
     expect(n?.detail).toMatch(/5 seconds/);
   });
 

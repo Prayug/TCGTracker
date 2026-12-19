@@ -66,6 +66,9 @@ function proxy(req, res) {
       port: api.port,
       path: req.url,
       method: req.method,
+      // A fresh connection per request. The API's keep-alive timer can close a pooled one
+      // while its single thread is busy quoting, and the request on it is lost (a 502).
+      agent: false,
       // The Host header stays the frontend's, as it would behind a rewrite.
       headers: { ...req.headers, 'x-forwarded-host': req.headers.host ?? '' },
     },

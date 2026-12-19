@@ -732,7 +732,12 @@ describe('One Piece', () => {
       Array.from({ length: 2000 }, (_, i) => op(`OPX-${i}`, { name: `Luffy ${i}` }))
     );
     renderAt('/browse?q=luffy');
-    await screen.findByText('2,000 One Piece cards match “luffy”');
-    expect(screen.getByText(/returned its first 2,000 matches/)).toBeInTheDocument();
+    // Counts are written in the device's locale, as everywhere in the app; the matcher sees
+    // the page's text with every space made plain, so the expected count is too.
+    const cap = (2000).toLocaleString().replace(/\s/g, ' ');
+    await screen.findByText(`${cap} One Piece cards match “luffy”`);
+    expect(
+      screen.getByText(`returned its first ${cap} matches`, { exact: false })
+    ).toBeInTheDocument();
   });
 });

@@ -373,8 +373,13 @@ describe('MoneyFlowPage', () => {
       saved: { data: PAYLOAD, market: null, savedAt: '2026-12-18T16:40:00.000Z' },
     });
     renderAt('/money-flow?days=30');
+    // The saved moment is shown in the device's time zone, so the expected day is read there.
+    const day = new Date('2026-12-18T16:40:00.000Z').toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+    });
     expect(
-      screen.getByText(/Showing the overview this device saved on Dec 18/)
+      screen.getByText(new RegExp(`Showing the overview this device saved on ${day}`))
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: '3 rose, 2 fell' })).toBeInTheDocument();
   });

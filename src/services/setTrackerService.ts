@@ -154,6 +154,24 @@ export function summarizeSetCards(
 }
 
 class SetTrackerService {
+  /** Requests on the wire by what they ask; an entry goes when it settles. */
+  private readonly inFlight = new Map<string, Promise<unknown>>();
+
+  /**
+   * Callers asking the same thing at once (an effect run twice, as React's
+   * StrictMode does in development) share one request. Nothing is kept after it
+   * settles, so a failed request is never handed to a later caller.
+   */
+  private shared<T>(key: string, load: () => Promise<T>): Promise<T> {
+    const pending = this.inFlight.get(key) as Promise<T> | undefined;
+    if (pending) return pending;
+    const request = load().finally(() => {
+      if (this.inFlight.get(key) === request) this.inFlight.delete(key);
+    });
+    this.inFlight.set(key, request);
+    return request;
+  }
+
   private async fetchJson<T>(path: string): Promise<T> {
     const response = await fetch(`${BACKEND_BASE_URL}${path}`, {
       headers: { Accept: 'application/json' },
@@ -189,13 +207,18 @@ class SetTrackerService {
       set = cached.set;
       cards = cached.cards;
     } else {
-      const data = await this.fetchJson<{
-        set: PokemonSet;
-        data: SetTrackerCard[];
-      }>(`/api/cards/sets/${encodeURIComponent(setId)}/cards`);
-      set = data.set;
-      cards = data.data;
-      cacheService.set(catalogKey, { set, cards }, 30 * 60 * 1000);
+      // Callers asking while this set is on the wire share one request; ownership stays per caller.
+      const catalog = await this.shared(catalogKey, async () => {
+        const data = await this.fetchJson<{
+          set: PokemonSet;
+          data: SetTrackerCard[];
+        }>(`/api/cards/sets/${encodeURIComponent(setId)}/cards`);
+        const fetched = { set: data.set, cards: data.data };
+        cacheService.set(catalogKey, fetched, 30 * 60 * 1000);
+        return fetched;
+      });
+      set = catalog.set;
+      cards = catalog.cards;
     }
 
     // Relink Collectr / slug vault rows onto catalog IDs for this set.
@@ -233,23 +256,25 @@ class SetTrackerService {
     basketSlotIds: string[] | null,
     game: 'pokemon' | 'onepiece' = 'pokemon'
   ): Promise<SetScopeHistory> {
-    const response = await fetch(
-      `${BACKEND_BASE_URL}/api/cards/sets/${encodeURIComponent(setId)}/scope-history`,
-      {
+    const url = `${BACKEND_BASE_URL}/api/cards/sets/${encodeURIComponent(setId)}/scope-history`;
+    const body = JSON.stringify({
+      range,
+      ...scopeToParams(scope),
+      basketSlotIds,
+      ...(game === 'onepiece' ? { game } : {}),
+    });
+    // The same question asked again while its answer is on the way waits for that answer.
+    return this.shared(`POST ${url} ${body}`, async () => {
+      const response = await fetch(url, {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          range,
-          ...scopeToParams(scope),
-          basketSlotIds,
-          ...(game === 'onepiece' ? { game } : {}),
-        }),
+        body,
+      });
+      if (!response.ok) {
+        throw new Error(`API ${response.status}: ${response.statusText}`);
       }
-    );
-    if (!response.ok) {
-      throw new Error(`API ${response.status}: ${response.statusText}`);
-    }
-    return response.json() as Promise<SetScopeHistory>;
+      return response.json() as Promise<SetScopeHistory>;
+    });
   }
 
   async getSetValueHistory(

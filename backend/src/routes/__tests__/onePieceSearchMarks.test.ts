@@ -54,6 +54,30 @@ const raw = (cardImageId: string, name: string, price: number): OPTCGCardRespons
     card_image_id: cardImageId,
   }) as OPTCGCardResponse;
 
+// The route and getCardQuote each read the clock, and a receipt names the New York day it
+// was read on, so two reads either side of New York midnight would differ. Only Date is
+// faked: it stands at 17:00 UTC today (midday in New York) until a test moves it on, never
+// past that New York day. Timers and the database run as usual.
+jest.useFakeTimers({
+  now: new Date().setUTCHours(17, 0, 0, 0),
+  doNotFake: [
+    'hrtime',
+    'nextTick',
+    'performance',
+    'queueMicrotask',
+    'requestAnimationFrame',
+    'cancelAnimationFrame',
+    'requestIdleCallback',
+    'cancelIdleCallback',
+    'setImmediate',
+    'clearImmediate',
+    'setInterval',
+    'clearInterval',
+    'setTimeout',
+    'clearTimeout',
+  ],
+});
+
 /** Yesterday (UTC) for whoever runs this, so the quote policy always sees a one-day-old mark. */
 const OBSERVED = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
@@ -125,6 +149,7 @@ afterAll(async () => {
   for (const table of ['onepiece_catalog', 'onepiece_price_history', 'graded_prices']) {
     await run(`DROP TABLE IF EXISTS ${table}`);
   }
+  jest.useRealTimers();
 });
 
 describe('GET /api/cards/onepiece result marks', () => {
@@ -142,6 +167,8 @@ describe('GET /api/cards/onepiece result marks', () => {
     // Distinct prints, distinct receipts.
     expect(rows[1].marketQuote?.traceRef).not.toBe(base?.traceRef);
 
+    // Later the same New York day, past the one-minute mark cache.
+    jest.setSystemTime(Date.now() + 61_000);
     // The card page's headline for the same print: same amount, same receipt.
     const page = await getCardQuote(
       { game: 'onepiece', cardId: ALT_ID, purpose: 'market_mark' },
@@ -175,6 +202,8 @@ describe('GET /api/cards/onepiece result marks', () => {
     notifyMarketDataChanged();
     const after = await request(app).get('/api/cards/onepiece').query({ query: 'OP90-119' });
     expect(after.body.data[0].marketQuote.price).toBe(52.1);
+    // Later the same New York day, past the one-minute mark cache.
+    jest.setSystemTime(Date.now() + 61_000);
     const page = summarize(
       (await getCardQuote(
         { game: 'onepiece', cardId: BASE_ID, purpose: 'market_mark' },
@@ -186,6 +215,8 @@ describe('GET /api/cards/onepiece result marks', () => {
 
   it('answers the same receipt twice in one day', async () => {
     const first = await request(app).get('/api/cards/onepiece').query({ query: 'OP90-119_p1' });
+    // Later the same New York day, past the one-minute mark cache.
+    jest.setSystemTime(Date.now() + 61_000);
     const second = await request(app).get('/api/cards/onepiece').query({ query: 'OP90-119_p1' });
     expect(first.body.data[0].marketQuote.traceRef).toBe(second.body.data[0].marketQuote.traceRef);
   });

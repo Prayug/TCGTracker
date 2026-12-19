@@ -137,7 +137,8 @@ describe('feed status', () => {
     expect(v.state).toBe('upstream_quota');
     expect(v.title).toBe('eBay search limit reached');
     expect(v.detail).toContain('in 42 min');
-    expect(v.detail).toContain('1,200 listings read so far stay below');
+    // Counts are written in the device's locale, as everywhere in the app.
+    expect(v.detail).toContain(`${(1200).toLocaleString()} listings read so far stay below`);
   });
 
   it('words a short throttle differently from a spent quota', () => {

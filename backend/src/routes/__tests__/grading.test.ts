@@ -65,10 +65,10 @@ describe('grading routes with a fake vision service', () => {
 
   beforeAll(async () => {
     fake = await startFakeVisionServer();
-    // A port that was open a moment ago and is now closed: connections are refused.
-    const gone = await startFakeVisionServer();
-    closedUrl = gone.url;
-    await gone.close();
+    // An address that refuses connections. Port 2 is privileged and below every
+    // ephemeral range, so no server a test starts can be handed it, as a port freed by
+    // closing a server can be; fetch refuses ports 1, 7 and 9 itself, so they would not do.
+    closedUrl = 'http://127.0.0.1:2';
     captureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'grading-test-capture-'));
   });
   afterAll(async () => {
