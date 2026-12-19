@@ -1,6 +1,7 @@
 import rateLimit from 'express-rate-limit';
 import { Request } from 'express';
 import { env } from '../config/env';
+import { isIsolatedEnv } from '../isolated/isolation';
 
 function isCaptureSessionsPath(req: Request): boolean {
   const url = req.originalUrl || req.url || '';
@@ -50,21 +51,50 @@ export const captureSessionLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-// Strict rate limiter for authentication endpoints
-export const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5, // 5 requests per window
-  message: 'Too many authentication attempts, please try again later.',
-  standardHeaders: true,
-  legacyHeaders: false,
-  skipSuccessfulRequests: true,
-});
+export interface LimiterBudget {
+  windowMs: number;
+  max: number;
+}
 
-// Very strict rate limiter for password change
-export const passwordChangeLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 3, // 3 requests per hour
-  message: 'Too many password change attempts, please try again later.',
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+/** Production budgets. These are the limits real users get. */
+export const AUTH_LIMIT: LimiterBudget = { windowMs: 15 * 60 * 1000, max: 5 };
+export const PASSWORD_CHANGE_LIMIT: LimiterBudget = { windowMs: 60 * 60 * 1000, max: 3 };
+
+/**
+ * Isolated dev/test mode only (TCG_ISOLATED=1, loopback, disposable users):
+ * end-to-end suites fail sign-ins on purpose against one long-lived local API,
+ * and the production budget turned those runs into 429s.
+ */
+export const ISOLATED_AUTH_LIMIT: LimiterBudget = { windowMs: 60 * 1000, max: 1000 };
+
+export function authLimitFor(envVars: NodeJS.ProcessEnv = process.env): LimiterBudget {
+  return isIsolatedEnv(envVars) ? ISOLATED_AUTH_LIMIT : AUTH_LIMIT;
+}
+
+export function passwordChangeLimitFor(envVars: NodeJS.ProcessEnv = process.env): LimiterBudget {
+  return isIsolatedEnv(envVars) ? ISOLATED_AUTH_LIMIT : PASSWORD_CHANGE_LIMIT;
+}
+
+/** Strict limiter for sign-in, registration and verification; failed attempts count. */
+export function createAuthLimiter(envVars: NodeJS.ProcessEnv = process.env) {
+  return rateLimit({
+    ...authLimitFor(envVars),
+    message: 'Too many authentication attempts, please try again later.',
+    standardHeaders: true,
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+  });
+}
+
+/** Very strict limiter for password change; every attempt counts. */
+export function createPasswordChangeLimiter(envVars: NodeJS.ProcessEnv = process.env) {
+  return rateLimit({
+    ...passwordChangeLimitFor(envVars),
+    message: 'Too many password change attempts, please try again later.',
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+}
+
+export const authLimiter = createAuthLimiter();
+export const passwordChangeLimiter = createPasswordChangeLimiter();

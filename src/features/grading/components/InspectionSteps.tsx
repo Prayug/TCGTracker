@@ -31,7 +31,7 @@ export function InspectionStepper({
   const row = byKey.get(active);
   return (
     <div className="mb-4">
-      <ol className="grid grid-cols-4 gap-1.5" aria-label="Inspection steps">
+      <ol className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" aria-label="Inspection steps">
         {ORDER.map((key, n) => {
           const r = byKey.get(key);
           const on = key === active;
@@ -62,7 +62,7 @@ export function InspectionStepper({
                   <span className="truncate text-[12.5px] font-medium">{LABEL[key]}</span>
                 </span>
                 <span className="mt-1 block font-mono text-[12px] tabular-nums text-ink-secondary">
-                  {!r || r.withheld ? 'Not scored' : r.score.toFixed(1)}
+                  {!r || r.score == null ? 'Not measured' : r.score.toFixed(1)}
                 </span>
                 {r?.limiting ? (
                   <span
@@ -92,7 +92,7 @@ export function InspectionStepper({
         <span className="flex shrink-0 gap-1">
           <button
             type="button"
-            className="grid h-8 w-8 place-items-center rounded-md border border-rule hover:bg-surface-hover disabled:opacity-40"
+            className="grid h-11 w-11 place-items-center rounded-md border border-rule hover:bg-surface-hover disabled:opacity-40 sm:h-8 sm:w-8"
             disabled={i === 0}
             onClick={() => onSelect(ORDER[i - 1])}
             aria-label="Previous step"
@@ -101,7 +101,7 @@ export function InspectionStepper({
           </button>
           <button
             type="button"
-            className="grid h-8 w-8 place-items-center rounded-md border border-rule hover:bg-surface-hover disabled:opacity-40"
+            className="grid h-11 w-11 place-items-center rounded-md border border-rule hover:bg-surface-hover disabled:opacity-40 sm:h-8 sm:w-8"
             disabled={i === 3}
             onClick={() => onSelect(ORDER[i + 1])}
             aria-label="Next step"

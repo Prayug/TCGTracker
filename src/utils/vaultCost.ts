@@ -33,8 +33,43 @@ export function isAssumedCost(vaultCard: VaultCard): boolean {
   return !hasKnownCost(vaultCard);
 }
 
-export function marketUnitPrice(card: PokemonCard | VaultCard['card']): number {
-  return getCardPrice(card);
+/** Market price per copy for one finish (0 when unknown, for legacy sums; see getCardQuote). */
+export function marketUnitPrice(
+  card: PokemonCard | VaultCard['card'],
+  variant?: string | null
+): number {
+  return getCardPrice(card, variant ?? undefined);
+}
+
+/** The exact finish a holding records (`variant` on the lot), if any. */
+export function holdingVariant(vaultCard: VaultCard): string | null {
+  const variant = (vaultCard as VaultCard & { variant?: unknown }).variant;
+  return typeof variant === 'string' && variant.trim() !== '' ? variant : null;
+}
+
+/**
+ * Marks the vault screens attached to a display copy of a holding: the quote
+ * the ledger, shelf and insurance inventory use for its lot (dollars per copy,
+ * or `null` when that lot has no quote). Held beside the object, never on it,
+ * so a mark is never saved with an edit and a copy made to save one reads the
+ * stored price again.
+ */
+const displayMarks = new WeakMap<object, number | null>();
+
+/** A display copy of `vaultCard` valued at `unitPrice` per copy (`null`: no quote, never $0 value). */
+export function withDisplayMark(vaultCard: VaultCard, unitPrice: number | null): VaultCard {
+  const copy = { ...vaultCard };
+  displayMarks.set(
+    copy,
+    unitPrice !== null && Number.isFinite(unitPrice) && unitPrice > 0 ? unitPrice : null
+  );
+  return copy;
+}
+
+/** Market price per copy of the finish this holding records (0 when unknown, for legacy sums). */
+export function holdingUnitPrice(vaultCard: VaultCard): number {
+  if (displayMarks.has(vaultCard)) return displayMarks.get(vaultCard) ?? 0;
+  return marketUnitPrice(vaultCard.card, holdingVariant(vaultCard));
 }
 
 /**
@@ -44,7 +79,7 @@ export function marketUnitPrice(card: PokemonCard | VaultCard['card']): number {
  */
 export function effectivePurchasePrice(vaultCard: VaultCard): number {
   if (hasKnownCost(vaultCard)) return vaultCard.purchasePrice;
-  return marketUnitPrice(vaultCard.card);
+  return holdingUnitPrice(vaultCard);
 }
 
 export function effectiveCostBasis(vaultCard: VaultCard): number {
@@ -57,7 +92,7 @@ export function knownCostBasis(vaultCard: VaultCard): number | null {
 }
 
 export function holdingMarketValue(vaultCard: VaultCard): number {
-  return marketUnitPrice(vaultCard.card) * vaultCard.quantity;
+  return holdingUnitPrice(vaultCard) * vaultCard.quantity;
 }
 
 /** P/L for one holding; null when cost or market price is unknown. */

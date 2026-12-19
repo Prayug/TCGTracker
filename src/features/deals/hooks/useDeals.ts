@@ -3,11 +3,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useGame } from '../../../contexts/GameContext';
 import { fetchDeals } from '../../../services/dealsApi';
+import { deriveEmptyView, deriveFeedView } from '../feedView';
 import { listingTitleLooksNonEnglish } from '../listingLanguage';
-import type { Deal, DealFeedTab, DealFiltersState, DealSort, DealsResult } from '../types';
+import { bidCeilingCents } from '../moneyView';
+import { createDealPoller, parseRetryAfter } from '../poller';
+import type { DealPoller, LoadError, PollerState } from '../poller';
+import { loadDeviceSnapshot, saveDeviceSnapshot } from '../snapshotCache';
+import type { Deal, DealFeedTab, DealFiltersState, DealSort } from '../types';
 import { DEFAULT_DEAL_FILTERS, isLiveAuction } from '../types';
 
-export const DEALS_LOAD_GAVE_UP = 'Could not load the eBay scan. Tap Refresh to try again.';
+const TAX_RATE_KEY = 'tcg.deals.taxRate.v1';
 
 function isAbort(err: unknown): boolean {
   if (err instanceof DOMException && err.name === 'AbortError') return true;
@@ -21,10 +26,61 @@ function isAbort(err: unknown): boolean {
   return false;
 }
 
-function axiosStatus(err: unknown): number | null {
-  if (typeof err !== 'object' || err === null || !('response' in err)) return null;
-  const status = (err as { response?: { status?: number } }).response?.status;
-  return typeof status === 'number' ? status : null;
+/** A failed request as the poller needs it: status and Retry-After. Null for an abort. */
+export function describeLoadError(err: unknown, now: number): LoadError | null {
+  if (isAbort(err)) return null;
+  const response =
+    typeof err === 'object' && err !== null && 'response' in err
+      ? (err as { response?: { status?: number; headers?: Record<string, unknown> } }).response
+      : undefined;
+  return {
+    status: typeof response?.status === 'number' ? response.status : null,
+    retryAfterMs: parseRetryAfter(response?.headers?.['retry-after'], now),
+  };
+}
+
+function readTaxRate(): number | null {
+  try {
+    const value = Number(window.localStorage.getItem(TAX_RATE_KEY));
+    return Number.isFinite(value) && value > 0 && value <= 25 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Language is not a filter the reader set: this feed is English listings only. */
+function isShowable(deal: Deal): boolean {
+  if ((deal.language || 'en') !== 'en') return false;
+  if (deal.uniqueIdentifier?.startsWith('ja|')) return false;
+  return !listingTitleLooksNonEnglish(deal.listingTitle);
+}
+
+function inTab(deal: Deal, tab: DealFeedTab): boolean {
+  if (tab === 'raw') return deal.dealCondition === 'raw';
+  if (tab === 'graded') return deal.dealCondition === 'graded';
+  if (tab === 'auctions') return deal.listingType === 'auction';
+  return true;
+}
+
+const FILTER_NAMES: Array<[keyof DealFiltersState, string]> = [
+  ['minDiscount', 'minimum discount'],
+  ['minSavings', 'minimum saving'],
+  ['minMarketValue', 'minimum market price'],
+  ['listingType', 'listing type'],
+  ['gradingCompany', 'grading company'],
+  ['grade', 'grade'],
+  ['set', 'set'],
+  ['freeShipping', 'free shipping only'],
+  ['cardCondition', 'condition'],
+];
+
+/** The filters the reader moved off their defaults. Sort order hides nothing, so it is not one. */
+export function changedFilterNames(filters: DealFiltersState, tab: DealFeedTab): string[] {
+  return FILTER_NAMES.filter(([key]) => {
+    // Review ignores the deal bar, so those three cannot hide anything there.
+    if (tab === 'review' && key.startsWith('min')) return false;
+    return filters[key] !== DEFAULT_DEAL_FILTERS[key];
+  }).map(([, name]) => name);
 }
 
 function passesDealFilters(deal: Deal, filters: DealFiltersState): boolean {
@@ -38,9 +94,6 @@ function passesDealFilters(deal: Deal, filters: DealFiltersState): boolean {
   }
   if (filters.freeShipping && deal.shipping > 0) return false;
   if (filters.cardCondition && deal.cardCondition !== filters.cardCondition) return false;
-  if ((deal.language || 'en') !== 'en') return false;
-  if (deal.uniqueIdentifier?.startsWith('ja|')) return false;
-  if (listingTitleLooksNonEnglish(deal.listingTitle)) return false;
   if (deal.marketValue < filters.minMarketValue) return false;
   if (deal.discountPercent < filters.minDiscount) return false;
   if (deal.discountAmount < filters.minSavings) return false;
@@ -73,21 +126,11 @@ function sortDeals(deals: Deal[], sort: DealSort): Deal[] {
   }
 }
 
+/** An auction's bid ceiling for the reader's margin, after resale fees (shared cost engine). */
 function withAuctionMargin(deal: Deal, margin: number): Deal {
   if (deal.listingType !== 'auction') return deal;
-  const ship = Number.isFinite(deal.shipping) && deal.shipping > 0 ? deal.shipping : 0;
-  if (!Number.isFinite(deal.marketValue) || deal.marketValue <= 0) {
-    return { ...deal, desiredAuctionMargin: margin, maxBid: null };
-  }
-  if (!Number.isFinite(margin) || margin < 0 || margin >= 100) {
-    return { ...deal, desiredAuctionMargin: margin, maxBid: null };
-  }
-  const maxBid = Math.round((deal.marketValue * (1 - margin / 100) - ship) * 100) / 100;
-  return {
-    ...deal,
-    desiredAuctionMargin: margin,
-    maxBid: maxBid > 0 ? maxBid : null,
-  };
+  const cents = bidCeilingCents(deal.money, margin);
+  return { ...deal, desiredAuctionMargin: margin, maxBid: cents == null ? null : cents / 100 };
 }
 
 export function useDeals() {
@@ -97,27 +140,23 @@ export function useDeals() {
 
   const [tab, setActiveTab] = useState<DealFeedTab>('best');
   const [filters, setFilters] = useState<DealFiltersState>(DEFAULT_DEAL_FILTERS);
-  const [result, setResult] = useState<DealsResult | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const loadId = useRef(0);
-  const inFlight = useRef(false);
-  const backoffUntil = useRef(0);
-  const hasResult = useRef(false);
-  const retryAttempt = useRef(0);
+  // The poller's state, kept with the feed it belongs to: on a game or card switch the
+  // previous feed's deals are never shown, even for the render before the new poller starts.
+  const feedKey = `${game}:${cardId ?? '*'}`;
+  const [polled, setPolled] = useState<{ key: string; state: PollerState } | null>(null);
+  const poll = polled?.key === feedKey ? polled.state : null;
+  const [now, setNow] = useState(() => Date.now());
+  const [taxRate, setTaxRateState] = useState<number | null>(readTaxRate);
+  const poller = useRef<DealPoller | null>(null);
+  const restoredAt = useRef<number | null>(null);
+  const taxRateRef = useRef(taxRate);
 
-  const load = useCallback(
-    async (signal?: AbortSignal, forceRefresh: boolean | 'full' = false, silent = false) => {
-      if (silent && inFlight.current) return;
-      if (silent && Date.now() < backoffUntil.current) return;
-      const id = loadId.current + 1;
-      loadId.current = id;
-      inFlight.current = true;
-      if (!silent) {
-        setLoading(true);
-        setError(null);
-      }
-      try {
+  useEffect(() => {
+    const key = `${game}:${cardId ?? '*'}`;
+    const initial = loadDeviceSnapshot(game, cardId, Date.now());
+    restoredAt.current = initial?.receivedAt ?? null;
+    const instance = createDealPoller({
+      load: async (refresh, signal) => {
         const data = await fetchDeals(
           {
             game,
@@ -127,76 +166,90 @@ export function useDeals() {
             minDiscount: 0,
             minSavings: 0,
             minMarketValue: 0,
-            refresh: forceRefresh,
+            refresh,
+            taxRate: taxRateRef.current,
           },
           signal
         );
-        if (signal?.aborted || loadId.current !== id) return;
-        hasResult.current = true;
-        retryAttempt.current = 0;
-        setResult(data);
-        setError(null);
-      } catch (err) {
-        if (isAbort(err) || signal?.aborted || loadId.current !== id) return;
-        const status = axiosStatus(err);
-        if (status === 429 || (status != null && status >= 500)) {
-          backoffUntil.current = Date.now() + (status === 429 ? 30_000 : 8_000);
-        }
-        if (silent && hasResult.current) return;
-        if (!hasResult.current) {
-          setError(
-            status === 429 ? 'Too many requests — retrying shortly' : 'Reconnecting to the scan'
-          );
-          return;
-        }
-        setError('Failed to load eBay deals');
-      } finally {
-        if (loadId.current === id) {
-          inFlight.current = false;
-          setLoading(false);
-        }
-      }
-    },
-    [game, cardId]
+        saveDeviceSnapshot(game, cardId, data, Date.now());
+        return data;
+      },
+      describeError: (err) => describeLoadError(err, Date.now()),
+      now: () => Date.now(),
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (handle) => window.clearTimeout(handle as number),
+      isHidden: () => document.hidden,
+      isOnline: () => navigator.onLine !== false,
+      onChange: (state) => {
+        setPolled({ key, state });
+        setNow(Date.now());
+      },
+      initial,
+    });
+    poller.current = instance;
+    setPolled({ key, state: instance.getState() });
+    instance.start();
+    const onVisibility = () => instance.visibilityChanged();
+    const onOnline = () => instance.onlineChanged();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOnline);
+    return () => {
+      instance.stop();
+      poller.current = null;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOnline);
+    };
+  }, [game, cardId]);
+
+  const result = poll?.result ?? null;
+  const connection = poll?.connection ?? 'connecting';
+  const loading = poll?.loading ?? true;
+  const fromDevice =
+    poll?.receivedAt != null && poll.receivedAt === restoredAt.current && connection !== 'online';
+
+  const view = useMemo(
+    () =>
+      deriveFeedView({
+        meta: result?.meta ?? null,
+        connection,
+        receivedAt: poll?.receivedAt ?? null,
+        fromDevice,
+        nextAttemptAt: poll?.nextAttemptAt ?? null,
+        lastErrorStatus: poll?.lastErrorStatus ?? null,
+        now,
+      }),
+    [
+      result,
+      connection,
+      poll?.receivedAt,
+      poll?.nextAttemptAt,
+      poll?.lastErrorStatus,
+      fromDevice,
+      now,
+    ]
   );
 
+  // Countdowns and progress tick each second; a settled feed only needs its age kept current.
+  const lively = view.scanning || view.state === 'upstream_quota' || connection !== 'online';
   useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-  }, [load]);
+    const timer = window.setInterval(() => setNow(Date.now()), lively ? 1_000 : 30_000);
+    return () => window.clearInterval(timer);
+  }, [lively]);
 
-  useEffect(() => {
-    if (!error || result || error === DEALS_LOAD_GAVE_UP) return;
-    retryAttempt.current += 1;
-    if (retryAttempt.current > 6) {
-      setError(DEALS_LOAD_GAVE_UP);
-      return;
+  const setTaxRate = useCallback((percent: number | null) => {
+    const next = percent != null && percent > 0 && percent <= 25 ? percent : null;
+    taxRateRef.current = next;
+    setTaxRateState(next);
+    try {
+      if (next == null) window.localStorage.removeItem(TAX_RATE_KEY);
+      else window.localStorage.setItem(TAX_RATE_KEY, String(next));
+    } catch {
+      // Storage blocked: the rate still applies for this visit.
     }
-    const delay = Math.min(12_000, 800 * 2 ** (retryAttempt.current - 1));
-    const timer = window.setTimeout(() => {
-      void load(undefined, false, false);
-    }, delay);
-    return () => window.clearTimeout(timer);
-  }, [error, result, load]);
-
-  const scanning = Boolean(result?.meta.scanning);
-  useEffect(() => {
-    if (!scanning) return;
-    const tick = () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      void load(undefined, false, true);
-    };
-    const timer = window.setInterval(tick, 5_000);
-    const onVisible = () => {
-      if (!document.hidden) tick();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [scanning, load]);
+    poller.current?.reload();
+  }, []);
 
   const clearCardWatch = useCallback(() => {
     setSearchParams(
@@ -213,26 +266,43 @@ export function useDeals() {
   useEffect(() => {
     if (prevGame.current === game) return;
     prevGame.current = game;
-    setResult(null);
-    hasResult.current = false;
     setActiveTab('best');
     if (cardId) clearCardWatch();
   }, [game, cardId, clearCardWatch]);
 
-  const deals: Deal[] = useMemo(() => {
+  const tabSource: Deal[] = useMemo(() => {
     if (!result) return [];
+    const source = tab === 'review' ? result.review : result.deals;
+    return source.filter((deal) => isShowable(deal) && inTab(deal, tab));
+  }, [result, tab]);
+
+  const deals: Deal[] = useMemo(() => {
     const filterState =
       tab === 'review' ? { ...filters, minDiscount: 0, minSavings: 0, minMarketValue: 0 } : filters;
-    const source = tab === 'review' ? result.review : result.deals;
-    let list = source.filter((deal) => passesDealFilters(deal, filterState));
-    if (tab === 'raw') list = list.filter((deal) => deal.dealCondition === 'raw');
-    if (tab === 'graded') list = list.filter((deal) => deal.dealCondition === 'graded');
-    if (tab === 'auctions') list = list.filter((deal) => deal.listingType === 'auction');
     return sortDeals(
-      list.map((deal) => withAuctionMargin(deal, filters.desiredAuctionMargin)),
+      tabSource
+        .filter((deal) => passesDealFilters(deal, filterState))
+        .map((deal) => withAuctionMargin(deal, filters.desiredAuctionMargin)),
       filters.sort
     );
-  }, [result, tab, filters]);
+  }, [tabSource, tab, filters]);
+
+  const emptyView = useMemo(
+    () =>
+      deriveEmptyView({
+        meta: result?.meta ?? null,
+        tab,
+        cardId,
+        serverDeals: result?.deals.length ?? 0,
+        tabDeals: tabSource.length,
+        changedFilters: changedFilterNames(filters, tab),
+        defaultBar: {
+          minDiscount: DEFAULT_DEAL_FILTERS.minDiscount,
+          minSavings: DEFAULT_DEAL_FILTERS.minSavings,
+        },
+      }),
+    [result, tab, cardId, tabSource.length, filters]
+  );
 
   const relaxFilters = useCallback(() => {
     setFilters((prev) => ({
@@ -242,6 +312,7 @@ export function useDeals() {
       minMarketValue: 0,
     }));
   }, []);
+  const resetFilters = useCallback(() => setFilters(DEFAULT_DEAL_FILTERS), []);
 
   return {
     game,
@@ -254,15 +325,17 @@ export function useDeals() {
     result,
     deals,
     loading,
-    error,
-    refresh: () => {
-      retryAttempt.current = 0;
-      void load(undefined, true);
-    },
-    fullRescan: () => {
-      retryAttempt.current = 0;
-      void load(undefined, 'full');
-    },
+    view,
+    emptyView,
+    now,
+    pausedHidden: poll?.pausedHidden ?? false,
+    /** TCGTracker asked us to wait until then (429 with Retry-After); Refresh waits too. */
+    holdUntil: poll?.holdUntil ?? null,
+    taxRate,
+    setTaxRate,
+    refresh: () => poller.current?.refresh(true),
+    fullRescan: () => poller.current?.refresh('full'),
     relaxFilters,
+    resetFilters,
   };
 }

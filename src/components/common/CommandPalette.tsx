@@ -25,6 +25,9 @@ import { useGame } from '../../contexts/GameContext';
 import { useAuth } from '../../hooks/useAuth';
 import { env } from '../../config/env';
 import { browseSearchPath } from '../../utils/routes';
+import { packNavCommands } from '../../features/packs/packNav';
+import { getCardQuote } from '../../utils/cardPrice';
+import { money } from '../exchange/rangeMath';
 
 const OPEN_EVENT = 'tcg:open-command-palette';
 
@@ -109,32 +112,8 @@ function getNavCommands(isOnePiece: boolean): NavCommand[] {
       keywords: 'binders plan planner page 3x3 organize collection',
       icon: Album,
     },
-    isOnePiece
-      ? {
-          label: 'OP booster simulator',
-          to: '/open',
-          keywords: 'packs booster rip simulator open one piece /open',
-          icon: Package,
-        }
-      : {
-          label: 'Pack shop',
-          to: '/packs',
-          keywords: 'packs booster rip simulator open /packs',
-          icon: Package,
-        },
-    isOnePiece
-      ? {
-          label: 'Pack shop',
-          to: '/packs',
-          keywords: 'packs tiered shop booster /packs',
-          icon: Package,
-        }
-      : {
-          label: 'OP booster simulator',
-          to: '/open',
-          keywords: 'packs open one piece /open simulator',
-          icon: Package,
-        },
+    // Which simulators are offered, and under what name, depends on the game.
+    ...packNavCommands(isOnePiece).map((command) => ({ ...command, icon: Package })),
     {
       label: 'Scan a card',
       to: '/scanner',
@@ -389,13 +368,15 @@ export const CommandPalette: React.FC = () => {
     };
 
     const cardItems: PaletteItem[] = cardResults.map((card) => {
-      const price = card.marketPrice ?? pokemonApi.extractCardPrice(card);
+      // Same reading as every other list: unknown stays unknown, never $0.
+      const { cents } = getCardQuote(card);
       return {
         id: `card-${card.id}`,
         label: card.name,
-        sublabel: `${card.set.name}${card.rarity ? ` · ${card.rarity}` : ''}${
-          price > 0 ? ` · $${price.toFixed(2)}` : ''
-        }`,
+        // The number names the exact print: two cards can share a name and a set.
+        sublabel: `${card.set.name}${card.number ? ` · No. ${card.number}` : ''}${
+          card.rarity ? ` · ${card.rarity}` : ''
+        }${cents != null ? ` · ${money(cents)}` : ''}`,
         icon: card.images?.small ? (
           <img src={card.images.small} alt="" className="h-8 w-6 rounded-sm object-cover" />
         ) : (
@@ -484,6 +465,7 @@ export const CommandPalette: React.FC = () => {
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={onInputKeyDown}
                 placeholder="Search cards, or jump to a view…"
+                aria-label="Search cards, or jump to a view"
                 className="flex-1 bg-transparent text-sm text-ink-primary placeholder:text-ink-muted focus:outline-none"
                 role="combobox"
                 aria-expanded="true"

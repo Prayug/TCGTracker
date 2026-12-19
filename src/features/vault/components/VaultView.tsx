@@ -16,13 +16,22 @@ import {
 } from '../../../services/portfolioApiService';
 import { formatCurrency } from '../../../utils/cardDisplay';
 import { summarizePortfolio, type EraBand } from '../../../utils/portfolio';
+import { vaultHeaderMeta } from './headerMeta';
 import { useSetReleaseDates } from '../../../hooks/useSetReleaseDates';
 import { GradeWorthinessList } from '../../market/components/GradeWorthinessList';
 import { HoldingsTable } from './HoldingsTable';
 import { HoldingSheet } from './HoldingSheet';
 import { VaultActivity, VaultSets } from './VaultModes';
-import { CollectionShowcase } from './CollectionShowcase';
+import { VaultShelf } from '../shelf/VaultShelf';
+import { FirstUse } from '../shelf/FirstUse';
+import { PortfolioHistoryPanel } from '../history/PortfolioHistoryPanel';
 import { PortfolioVisualization } from './PortfolioVisualization';
+import { LotLedger } from '../lots/LotLedger';
+import { useVaultLots } from '../lots/useVaultLots';
+import { useLotQuotes, waitingCopies } from '../lots/useLotQuotes';
+import { markHoldings } from '../lots/markedHoldings';
+import { VaultSyncPanel } from '../sync/VaultSyncPanel';
+import { VaultLocalError, vaultClient } from '../sync';
 import { motion } from 'motion/react';
 import {
   CONDITION_LABEL,
@@ -35,9 +44,10 @@ import {
 } from '../ledger';
 import { cn } from '@/lib/utils';
 
-type Mode = 'showcase' | 'portfolio' | 'holdings' | 'sets' | 'activity';
+type Mode = 'showcase' | 'ledger' | 'portfolio' | 'holdings' | 'sets' | 'activity';
 const MODES: { id: Mode; label: string }[] = [
   { id: 'showcase', label: 'Showcase' },
+  { id: 'ledger', label: 'Ledger' },
   { id: 'portfolio', label: 'Portfolio' },
   { id: 'holdings', label: 'Holdings' },
   { id: 'sets', label: 'By set' },
@@ -53,7 +63,7 @@ const SORTS: HoldingSort[] = ['value', 'pl', 'plPct', 'cost', 'name', 'set', 'qt
  * cost, and coverage shows how much of the collection those two describe.
  */
 export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }) {
-  const { cards, activity, game, refresh } = useVault();
+  const { cards: storedCards, activity, game, refresh } = useVault();
   const { isAuthenticated } = useAuth();
   const { showToast } = useToast();
   const [params, setParams] = useSearchParams();
@@ -70,6 +80,20 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
   const mode = (MODES.find((m) => m.id === rawMode)?.id ??
     LEGACY_MODE[rawMode] ??
     (filterOnly ? 'holdings' : 'showcase')) as Mode;
+  // Holdings, By set and Portfolio value each lot with the ledger's marks, so
+  // every tab states the same figures. The ledger and the shelf look their
+  // prices up themselves; this asks only while another tab is open.
+  const lots = useVaultLots(game);
+  const marksWanted = mode !== 'ledger' && mode !== 'showcase';
+  const quotes = useLotQuotes(lots, { enabled: marksWanted });
+  const { quoteFor } = quotes;
+  const marksWaiting = marksWanted ? waitingCopies(lots, quotes) : 0;
+  const marksLoading = quotes.status === 'loading' && marksWaiting > 0;
+  const marksFailed = quotes.status === 'failed' && marksWaiting > 0;
+  const cards = useMemo(
+    () => (marksWanted ? markHoldings(storedCards, lots, quoteFor) : storedCards),
+    [marksWanted, storedCards, lots, quoteFor]
+  );
   const sort = (SORTS.find((s) => s === params.get('sort')) ?? 'value') as HoldingSort;
   const dir: SortDir =
     params.get('dir') === 'asc' ? 'asc' : params.get('dir') === 'desc' ? 'desc' : defaultDir(sort);
@@ -145,6 +169,8 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
     for (const vc of cards) m.set(setKey(vc), vc.card.set?.name || 'Unknown set');
     return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   }, [cards]);
+  // Cards whose set was never recorded are not "1 set".
+  const knownSets = setOptions.filter(([k]) => k !== 'unknown').length;
   const openHolding = cards.find((c) => c.id === openId) ?? null;
   const filtersActive = Boolean(
     filter.q || filter.set || filter.condition || filter.missingCost || filter.era
@@ -182,8 +208,13 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
           vaultService.importVault(String(reader.result), game);
           refresh();
           showToast('Collection imported', 'success');
-        } catch {
-          showToast('That file is not a TCGTracker collection export', 'error');
+        } catch (err) {
+          showToast(
+            err instanceof VaultLocalError
+              ? `${err.message} Nothing was imported.`
+              : 'That file is not a TCGTracker collection export',
+            'error'
+          );
         }
       };
       reader.readAsText(file);
@@ -192,13 +223,24 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
   };
 
   const bulkDelete = () => {
-    selected.forEach((id) => vaultService.removeFromVault(id, game));
-    showToast(`Removed ${selected.size} holding${selected.size === 1 ? '' : 's'}`, 'info');
-    setSelected(new Set());
     setConfirmBulk(false);
+    try {
+      // One transaction: every selected holding goes, or none does.
+      vaultClient.applyTransaction({
+        ops: [...selected].map((lotId) => ({ type: 'lot.delete' as const, lotId, game })),
+        kind: 'delete',
+        label: `Removed ${selected.size} holdings`,
+      });
+      showToast(`Removed ${selected.size} holding${selected.size === 1 ? '' : 's'}`, 'info');
+      setSelected(new Set());
+    } catch (err) {
+      showToast(err instanceof VaultLocalError ? err.message : 'Nothing was removed.', 'error');
+    }
   };
 
   const gameLabel = game === 'onepiece' ? 'One Piece' : 'Pokémon';
+  // Read on every render: useVault re-renders this page on each vault change.
+  const syncAttention = vaultClient.getStatus().phase === 'attention';
 
   if (cards.length === 0) {
     return (
@@ -244,6 +286,9 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
             ))}
           </ol>
         </div>
+        <FirstUse game={game} />
+        {mode === 'ledger' ? <LotLedger game={game} /> : null}
+        <VaultSyncPanel />
       </div>
     );
   }
@@ -252,7 +297,7 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
     <div className="space-y-6">
       <PageHeader
         title="Vault"
-        meta={`${summary.uniqueCards} cards · ${summary.copies} copies · ${setOptions.length} sets`}
+        meta={vaultHeaderMeta(summary.uniqueCards, summary.copies, knownSets)}
         actions={
           <>
             <Link to="/browse" className="btn-primary">
@@ -307,8 +352,12 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
         }
       />
 
-      {/* Outside the ledger, the headline figures stay on one quiet line. */}
-      {mode !== 'holdings' ? (
+      {/* A merge waiting or a conflict needs the collector before anything else. */}
+      {syncAttention ? <VaultSyncPanel /> : null}
+
+      {/* By set and Activity keep the headline figures on one quiet line. The
+          ledger, shelf and portfolio history state their own, from the lots. */}
+      {mode === 'sets' || mode === 'activity' ? (
         <p
           aria-label="Collection summary"
           className="-mt-4 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-[13px] text-ink-secondary"
@@ -316,7 +365,25 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
           <span className="inline-flex items-baseline gap-1.5">
             <span className="text-ink-muted">Market value</span>
             <Price value={summary.marketValue} size="sm" />
+            {marksLoading ? (
+              <span className="text-ink-muted">
+                · looking up today’s price for {marksWaiting}{' '}
+                {marksWaiting === 1 ? 'copy' : 'copies'}
+              </span>
+            ) : null}
           </span>
+          {marksFailed ? (
+            <span role="status" className="inline-flex items-baseline gap-1.5">
+              <span className="text-ink-muted">Today’s prices could not be loaded.</span>
+              <button
+                type="button"
+                className="min-h-[44px] text-accent hover:underline"
+                onClick={quotes.retry}
+              >
+                Try again
+              </button>
+            </span>
+          ) : null}
           {summary.unrealized != null ? (
             <span className="inline-flex items-baseline gap-1.5">
               <span className="text-ink-muted">P/L on recorded cost</span>
@@ -334,7 +401,10 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
           <span className="inline-flex items-baseline gap-1.5">
             <span className="text-ink-muted">Cost recorded</span>
             <span className="font-mono tabular-nums">
-              {Math.round(summary.costCoverage * 100)}%
+              {/* A share of value only means something once something is priced. */}
+              {summary.marketValue > 0
+                ? `${Math.round(summary.costCoverage * 100)}% of value`
+                : `${summary.entries - summary.missingCostEntries} of ${summary.entries} holdings`}
             </span>
           </span>
         </p>
@@ -353,12 +423,27 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
               kind="Market estimate"
               source="TCGplayer"
               detail={
-                summary.unpricedEntries > 0
-                  ? `${summary.unpricedEntries} unpriced holding${summary.unpricedEntries === 1 ? '' : 's'} not counted`
-                  : 'Near Mint, raw'
+                marksLoading
+                  ? `looking up today’s price for ${marksWaiting} ${marksWaiting === 1 ? 'copy' : 'copies'}`
+                  : summary.unpricedEntries > 0
+                    ? `${summary.unpricedEntries} unpriced holding${summary.unpricedEntries === 1 ? '' : 's'} not counted`
+                    : 'Near Mint, raw'
               }
               className="mt-1.5"
             />
+            {marksFailed ? (
+              <p role="status" className="mt-1 text-[12.5px] text-ink-secondary">
+                Today’s prices could not be loaded for {marksWaiting}{' '}
+                {marksWaiting === 1 ? 'copy' : 'copies'}.{' '}
+                <button
+                  type="button"
+                  className="min-h-[44px] text-accent hover:underline"
+                  onClick={quotes.retry}
+                >
+                  Try again
+                </button>
+              </p>
+            ) : null}
           </div>
           <div>
             <p className="text-meta text-ink-muted">Unrealized profit / loss</p>
@@ -380,7 +465,9 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
               </>
             ) : (
               <p className="mt-2 text-[13.5px] text-ink-secondary">
-                Record what you paid for a card to see profit and loss.
+                {summary.entries > summary.missingCostEntries
+                  ? 'Not stated: no holding has both a recorded cost and a price.'
+                  : 'Record what you paid for a card to see profit and loss.'}
               </p>
             )}
             {remote?.realizedPnl != null && remote.realizedPnl !== 0 ? (
@@ -394,22 +481,34 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
           </div>
           <div>
             <p className="text-meta text-ink-muted">Cost coverage</p>
-            <p className="mt-1 font-mono text-[28px] font-medium leading-none tabular-nums tracking-[-0.025em]">
-              {Math.round(summary.costCoverage * 100)}%
-            </p>
-            <span className="mt-2.5 block">
-              <CoverageMeter value={summary.costCoverage} />
-            </span>
+            {/* A share of value only means something once something is priced. */}
+            {summary.marketValue > 0 ? (
+              <>
+                <p className="mt-1 font-mono text-[28px] font-medium leading-none tabular-nums tracking-[-0.025em]">
+                  {Math.round(summary.costCoverage * 100)}%
+                </p>
+                <span className="mt-2.5 block">
+                  <CoverageMeter value={summary.costCoverage} />
+                </span>
+              </>
+            ) : (
+              <p className="mt-1 font-mono text-[28px] font-medium leading-none tabular-nums tracking-[-0.025em]">
+                {summary.entries - summary.missingCostEntries} of {summary.entries}
+              </p>
+            )}
             <p className="mt-1.5 text-[12px] text-ink-muted">
-              of value has a recorded cost.{' '}
+              {summary.marketValue > 0
+                ? 'of value has a recorded cost.'
+                : `${summary.entries === 1 ? 'holding has' : 'holdings have'} a recorded cost; none is priced yet.`}{' '}
               {summary.missingCostEntries > 0 ? (
                 <button
                   type="button"
                   onClick={() => update({ mode: 'holdings', filter: 'missing-cost' })}
                   className="text-accent hover:underline"
                 >
-                  {summary.missingCostEntries} holding{summary.missingCostEntries === 1 ? '' : 's'}{' '}
-                  need a cost
+                  {summary.missingCostEntries === 1
+                    ? '1 holding needs a cost'
+                    : `${summary.missingCostEntries} holdings need a cost`}
                 </button>
               ) : (
                 'Every holding has one.'
@@ -448,7 +547,9 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
         ))}
       </div>
 
-      {mode === 'holdings' || mode === 'showcase' ? (
+      {mode === 'showcase' ? <VaultShelf game={game} /> : null}
+
+      {mode === 'holdings' ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[12rem] flex-1">
@@ -571,7 +672,7 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
                 ? 'Every holding has a recorded cost.'
                 : 'Try a different search or clear the filters.'}
             </Unavailable>
-          ) : mode === 'holdings' ? (
+          ) : (
             <HoldingsTable
               rows={rows}
               game={game}
@@ -597,8 +698,6 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
               }
               onOpen={(vc: VaultCard) => setOpenId(vc.id)}
             />
-          ) : (
-            <CollectionShowcase rows={rows} onEdit={(vc) => setOpenId(vc.id)} />
           )}
 
           {mode === 'holdings' && game === 'pokemon' && !filtersActive ? (
@@ -621,6 +720,7 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
       ) : null}
       {mode === 'portfolio' ? (
         <>
+          <PortfolioHistoryPanel game={game} signedIn={isAuthenticated} />
           <PortfolioVisualization
             cards={cards}
             game={game}
@@ -631,6 +731,8 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
         </>
       ) : null}
       {mode === 'activity' ? <VaultActivity items={activity} /> : null}
+      {mode === 'ledger' ? <LotLedger game={game} /> : null}
+      {syncAttention ? null : <VaultSyncPanel className="pt-6" />}
 
       <HoldingSheet
         holding={openHolding}
@@ -657,10 +759,17 @@ export function VaultView({ onOpenSet }: { onOpenSet?: (setId: string) => void }
       <ConfirmDialog
         isOpen={confirmClear}
         onConfirm={() => {
-          vaultService.clearVault(game);
           setConfirmClear(false);
-          setSelected(new Set());
-          showToast('Collection cleared', 'info');
+          try {
+            vaultService.clearVault(game);
+            setSelected(new Set());
+            showToast('Collection cleared', 'info');
+          } catch (err) {
+            showToast(
+              err instanceof VaultLocalError ? err.message : 'Nothing was cleared.',
+              'error'
+            );
+          }
         }}
         onCancel={() => setConfirmClear(false)}
         title="Clear the whole collection?"

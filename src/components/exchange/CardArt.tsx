@@ -66,7 +66,7 @@ export function CardArt({
           width={size === 'large' ? 734 : 245}
           height={size === 'large' ? 1024 : 342}
           className={cn(
-            'h-full w-full object-cover transition-opacity duration-300',
+            'h-full w-full object-cover transition-opacity duration-200',
             state.loaded ? 'opacity-100' : 'opacity-0',
             imgClassName
           )}
@@ -93,7 +93,7 @@ export function CardArt({
 function ArtSlip({ card }: { card: CardArtSource }) {
   return (
     <div
-      className="art-slip flex h-full w-full flex-col justify-between p-[9%] text-left"
+      className="art-slip flex h-full w-full flex-col justify-between gap-1 overflow-hidden p-[9%] text-left"
       role="img"
       aria-label={`${card.name}: no artwork on file`}
     >
@@ -122,7 +122,7 @@ function ArtSlip({ card }: { card: CardArtSource }) {
         </svg>
       </span>
       <span className="min-w-0">
-        <span className="block text-[clamp(11px,1.05vw,15px)] font-semibold leading-tight text-ink-primary">
+        <span className="line-clamp-3 break-words text-[clamp(11px,1.05vw,15px)] font-semibold leading-tight text-ink-primary">
           {card.name}
         </span>
         {card.set?.name ? (
@@ -131,7 +131,7 @@ function ArtSlip({ card }: { card: CardArtSource }) {
           </span>
         ) : null}
       </span>
-      <span className="self-start rounded-full border border-rule-strong px-1.5 py-px text-[10px] font-medium text-ink-muted">
+      <span className="max-w-full self-start truncate rounded-full border border-rule-strong px-1.5 py-px text-[10px] font-medium text-ink-muted">
         No artwork
       </span>
     </div>

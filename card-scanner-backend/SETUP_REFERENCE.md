@@ -1,77 +1,55 @@
-# Setting Up the Card Reference Database
+# Reference index for identification
 
-## The Problem
+Identification compares what was read from a card (collector number, set size,
+set code, name, language, and optionally an image signature) with a local
+index of known prints. Without an index for a game, `POST /api/identify`
+answers `503 not_ready` with `missing: ["referenceIndex.<game>"]` and
+`fallback: "manual_lookup"`, and `/readiness` reports `referenceIndex.<game>: null`.
+Grading and capture checks do not need the index.
 
-The card scanner backend requires a reference database of Pokemon cards to identify them. This database was supposed to come pre-built with the PyPI package, but there was an issue with the package installation.
+## Build it
 
-## Solution Options
+Sources are local. Nothing is downloaded and no API key is used.
 
-### Option 1: Use Pre-built Reference (Recommended - But Currently Broken)
-
-The PyPI `pokemon-card-recognizer` package should include pre-built reference databases, but the package we tried had installation issues.
-
-### Option 2: Build the Reference Database Yourself
-
-**⚠️ Warning**: This takes 30-60 minutes and requires:
-- Pokemon TCG API key (free from https://pokemontcg.io/)
-- Good internet connection
-- Patience!
-
-**Steps**:
 ```bash
-# 1. Get an API key from https://pokemontcg.io/
+# From the app's own catalogue database (opened read-only):
+python build_reference.py --from-app-db /path/to/app.db --game pokemon --game onepiece
 
-# 2. Run the build script
-python build_reference.py YOUR_API_KEY_HERE
+# From a JSONL export, one card per line
+# ({"cardId", "name", "setCode", "setName", "number", "language", "variant"}):
+python build_reference.py --from-jsonl cards.jsonl --game pokemon
+
+# Optional: add image signatures from card images you already hold,
+# named <cardId>.jpg or .png:
+python build_reference.py --from-app-db /path/to/app.db --game pokemon --images-dir /path/to/images
+
+# Coverage per game:
+python build_reference.py --status
 ```
 
-### Option 3: Use a Simpler Mock Version (For Testing)
+The build is resumable. Progress is committed every 500 cards with a cursor, so
+a stopped build continues after the last committed card when the same command
+is run again. `--max-records N` builds in slices. `--restart` discards a partial
+index or one built from another source.
 
-For development/testing purposes, you can use a mock version that returns fake results:
+A partial index is searchable but is reported as `ready: false, complete: false`
+with its real card count. A finished index gets a version (`idx-1-<hash of its
+contents>`) and a `builtAt` time, both shown by `/readiness`.
 
-1. The app will detect missing reference and show helpful errors
-2. You can test the API endpoints without actual card recognition
-3. Good for frontend development
+## What the index can and cannot do
 
-## Current Status
+- A match needs the collector number or the artwork to agree, at least two
+  kinds of evidence, and something that fixes the set. The same name and number
+  recur across reprints and languages, so name plus number alone is `ambiguous`.
+- A collector number or set code that no indexed print carries is `unknown`,
+  not the nearest neighbour.
+- One Piece parallels share a printed code. Without an image signature in the
+  index they come back as `ambiguous` with every print listed.
+- Reading text off a photo needs an OCR engine. None is installed by default,
+  so the read comes from typed or client-read hints.
 
-Currently, the backend is set up but the reference database is missing. The server will start successfully but scanning will fail with a helpful error message explaining the situation.
+Measure it on your own index (typed evidence only, no photo reading):
 
-## Next Steps
-
-### For Production Use:
-You'll need Option 1 or 2 above.
-
-### For Development/Testing:
-The current setup is fine! You can:
-- Test the API endpoints
-- Develop the frontend UI
-- Mock the scan results in the frontend for now
-
-## Technical Details
-
-The reference database includes:
-- All Pokemon cards across all sets
-- OCR-optimized word dictionaries
-- Card metadata (names, sets, numbers)
-- Pre-computed classification features
-
-File location (when built):
+```bash
+python eval_identification.py --index-dir index_data --game pokemon --scratch ./ident-scratch
 ```
-pokemon-card-recognizer/
-  pokemon_card_recognizer/
-    reference/
-      data/
-        ref_build/
-          *.pkl  ← Reference database files
-```
-
-## Workaround for Now
-
-Since we're in development mode, I recommend:
-
-1. **Start the backend anyway**: It will run and respond to health checks
-2. **Mock frontend responses**: Make the frontend work with fake scan results
-3. **Build reference later**: When you're ready for real scanning, build the database
-
-The backend is fully functional except for the actual card recognition part!

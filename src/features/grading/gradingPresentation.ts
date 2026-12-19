@@ -3,6 +3,8 @@ import {
   CornerDetail,
   CropImage,
   DefectRegion,
+  GradingHistoryEntry,
+  GradingReport,
   GradingResult,
   SideGrading,
   gradeToVaultCondition,
@@ -21,6 +23,8 @@ export const CATEGORY_LABEL: Record<CategoryKey, string> = {
   edges: 'Edges',
   surface: 'Surface',
 };
+
+export const NOT_MEASURED = 'Not measured from these photos';
 
 const PLACEHOLDER_NAMES = new Set(['graded card', 'unknown card', 'card', 'unidentified card']);
 
@@ -75,11 +79,20 @@ export function formatVaultCondition(result: GradingResult): string {
   return raw.replace(/-/g, ' ');
 }
 
+/** A category nothing was reported for. It is unknown, so it carries no score. */
 export function emptyCategory(): CategoryDetails {
-  return { score: 0, details: '', defects: [] };
+  return {
+    score: null,
+    status: 'withheld',
+    reason: NOT_MEASURED,
+    withheld: true,
+    withheldReason: NOT_MEASURED,
+    details: '',
+    defects: [],
+  };
 }
 
-export function sideData(result: GradingResult, side: 'front' | 'back'): SideGrading | undefined {
+export function sideData(result: GradingReport, side: 'front' | 'back'): SideGrading | undefined {
   if (side === 'back') return result.back;
   return (
     result.front || {
@@ -91,7 +104,7 @@ export function sideData(result: GradingResult, side: 'front' | 'back'): SideGra
   );
 }
 
-export function categoryFromResult(result: GradingResult, key: CategoryKey): CategoryDetails {
+export function categoryFromResult(result: GradingReport, key: CategoryKey): CategoryDetails {
   const top = result[key];
   if (top && (typeof top.score === 'number' || top.score === null || 'withheld' in top)) {
     return top as CategoryDetails;
@@ -102,7 +115,8 @@ export function categoryFromResult(result: GradingResult, key: CategoryKey): Cat
 export type RankedCategory = {
   key: CategoryKey;
   label: string;
-  score: number;
+  /** Null when the category was withheld. There is no stand-in number. */
+  score: number | null;
   defects: string[];
   summary: string;
   limiting: boolean;
@@ -112,7 +126,7 @@ export type RankedCategory = {
   scoreHigh?: number;
 };
 
-export function rankedCategories(result: GradingResult): RankedCategory[] {
+export function rankedCategories(result: GradingReport): RankedCategory[] {
   const limitingKey = limitingCategoryKey(result);
   return CATEGORY_KEYS.map((key) => {
     const data = categoryFromResult(result, key);
@@ -120,10 +134,10 @@ export function rankedCategories(result: GradingResult): RankedCategory[] {
     return {
       key,
       label: CATEGORY_LABEL[key],
-      score: withheld ? 99 : normalizeScore(data.score ?? 0),
+      score: withheld || data.score == null ? null : normalizeScore(data.score),
       defects: withheld ? [] : data.defects || [],
       summary: withheld
-        ? data.withheldReason || 'Not scored from this photo'
+        ? data.withheldReason || data.reason || NOT_MEASURED
         : categorySummary(key, data),
       limiting: !withheld && key === limitingKey,
       withheld,
@@ -132,7 +146,10 @@ export function rankedCategories(result: GradingResult): RankedCategory[] {
       scoreHigh: data.scoreHigh,
     };
   }).sort((a, b) => {
-    if (a.withheld !== b.withheld) return a.withheld ? 1 : -1;
+    // Measured categories first, worst to best; withheld ones after, in a fixed order.
+    if (a.score == null || b.score == null) {
+      return a.score == null && b.score == null ? 0 : a.score == null ? 1 : -1;
+    }
     return a.score - b.score || Number(b.limiting) - Number(a.limiting);
   });
 }
@@ -146,7 +163,7 @@ function defectSeverity(data: CategoryDetails): number {
   return 0;
 }
 
-export function limitingCategoryKey(result: GradingResult): CategoryKey {
+export function limitingCategoryKey(result: GradingReport): CategoryKey {
   let worst: CategoryKey = 'corners';
   let worstScore = Infinity;
   let worstSeverity = -1;
@@ -170,14 +187,17 @@ export function whyThisGrade(result: GradingResult): string {
   const rows = rankedCategories(result);
   const limiting = rows[0];
   const centering = rows.find((r) => r.key === 'centering');
-  if (!limiting) return `Estimated ${formatScore(result.grade)} · ${result.gradeLabel}.`;
+  if (!limiting || limiting.score == null) {
+    return `Estimated ${formatScore(result.grade)} · ${result.gradeLabel}.`;
+  }
 
   if (limiting.score >= 8.5 && limiting.defects.length === 0) {
     return `No major issues detected. Estimated ${formatScore(result.grade)} · ${result.gradeLabel}.`;
   }
 
   const reason = limitingReason(limiting);
-  const centeringOk = centering && centering.score >= 8.5 && centering.key !== limiting.key;
+  const centeringOk =
+    centering?.score != null && centering.score >= 8.5 && centering.key !== limiting.key;
   return centeringOk ? `${reason} Centering is fine.` : reason;
 }
 
@@ -208,26 +228,36 @@ function limitingReason(row: RankedCategory): string {
 
 export function categorySummary(key: CategoryKey, data: CategoryDetails): string {
   if (data.withheld || data.score == null) {
-    return data.withheldReason || 'Not scored from this photo';
+    return data.withheldReason || data.reason || NOT_MEASURED;
   }
   const defects = data.defects || [];
   if (defects.length === 0) {
+    // Wear described only in the notes is still wear: never summarise it as none.
+    const notes = plainNotes(data.details);
+    if (notes) return notes.replace(/\.$/, '');
     if (key === 'centering') return 'No centering issues';
     return `No ${key} issues`;
   }
-  if (defects.length === 1) return defects[0];
   return defects[0];
+}
+
+/** The service's notes when they read as one plain sentence, else null. */
+function plainNotes(details: string | undefined): string | null {
+  const text = (details || '').trim();
+  return text && !SPECIALIST_JARGON.test(text) && text.length < 160 ? text : null;
 }
 
 export function humanCategoryNarrative(key: CategoryKey, data: CategoryDetails): string {
   if (data.withheld || data.score == null) {
     return (
-      data.withheldReason || data.details || 'Not scored from this photo. Retake without glare.'
+      data.withheldReason || data.reason || data.details || `${NOT_MEASURED}. Retake without glare.`
     );
   }
   const defects = data.defects || [];
   const details = (data.details || '').trim();
   if (defects.length === 0) {
+    const notes = plainNotes(details);
+    if (notes) return notes;
     if (key === 'centering') return 'No centering issues.';
     return `No ${key} issues.`;
   }
@@ -413,4 +443,30 @@ export function psaWorthItCopy(grade: number, identified: boolean): string | nul
     return 'This condition is in the range where professional grading can add value — if the card’s market supports it.';
   }
   return 'Borderline for professional grading. Whether it is worth submitting depends on this specific card’s market.';
+}
+
+export function relativeTime(iso: string, now: number): string {
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return '';
+  const mins = Math.round((now - then) / 60_000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+/** The headline for one saved estimate. A withheld estimate says so; it is never a number. */
+export function historyHeadline(entry: GradingHistoryEntry): string {
+  if (entry.grade == null) {
+    const measured = CATEGORY_KEYS.filter((axis) => entry.axes[axis]?.score != null).length;
+    return measured > 0 ? `No overall estimate · ${measured} of 4 measured` : 'No overall estimate';
+  }
+  const range =
+    entry.gradeLow != null && entry.gradeHigh != null && entry.gradeLow !== entry.gradeHigh
+      ? `${formatScore(entry.gradeLow)} to ${formatScore(entry.gradeHigh)}`
+      : formatScore(entry.grade);
+  return `Estimate ${range}`;
 }

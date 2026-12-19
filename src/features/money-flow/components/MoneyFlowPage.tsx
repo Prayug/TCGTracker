@@ -1,746 +1,304 @@
-import { useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { useCallback, useMemo, useState } from 'react';
+import type { MoneyFlowWindowDays } from '@tcgtracker/shared';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useGame } from '../../../contexts/GameContext';
+import { Unavailable } from '../../../components/exchange/Price';
+import { LoadingRows } from '../../../components/exchange/States';
 import type {
-  MoneyFlowBreadthBucket,
-  MoneyFlowCohort,
-  MoneyFlowMoverRow,
-  MoneyFlowResponse,
-  MoneyFlowWindowDays,
-} from '@tcgtracker/shared';
-import { MONEY_FLOW_PSA10_MIN_PRICE, MONEY_FLOW_RAW_MIN_PRICE } from '@tcgtracker/shared';
-import { useSearchParams } from 'react-router-dom';
-import { useCardModal } from '../../../contexts/CardModalContext';
-import { EraHeatmap, MarketTreemap, MoversGallery, PulseStage } from './MarketPulse';
-import { CardArt } from '../../../components/exchange/CardArt';
-import { Delta, Price, Unavailable } from '../../../components/exchange/Price';
+  MoneyFlowMarket,
+  MoneyFlowMember,
+  MoneyFlowPayload,
+} from '../../../services/moneyFlowApi';
 import { useMoneyFlow } from '../hooks/useMoneyFlow';
-import { filterFromCohort, moverMatchesFilter, type SegmentFilter } from '../lib/filter';
-import { formatDate, formatSignedMoney, formatShare } from '../lib/format';
-import { cn } from '@/lib/utils';
+import { useCollectorScope } from '../hooks/useCollectorScope';
+import {
+  breadthOf,
+  exclusionsOf,
+  flowRows,
+  MOVE_SCALE,
+  overviewNotice,
+  rankMoves,
+  scopeRows,
+  summaryBreadth,
+  type Scope,
+  type ScopeSets,
+} from '../lib/overview';
+import { gameMarketLabel } from '../lib/format';
+import { Lead, MeasureNote, MoveList, SegmentBars } from './OverviewParts';
+import {
+  SCOPE_COPY,
+  SCOPE_PRINTS,
+  SCOPE_SHORT,
+  addTarget,
+  imageIndex,
+  type TargetOutcome,
+} from '../lib/rows';
 
 const WINDOWS: MoneyFlowWindowDays[] = [7, 30, 90];
 
-const CONFIDENCE_COPY: Record<string, string> = {
-  high: 'High confidence',
-  medium: 'Medium confidence',
-  low: 'Low confidence',
-  thin: 'Too few prints to read',
+/** Where each collector view's cards live, as the next step from an empty view. */
+const SCOPE_HOME: Record<Scope, { to: string; label: string }> = {
+  all: { to: '/', label: 'Search for a card' },
+  holdings: { to: '/vault', label: 'Open your collection' },
+  wishlist: { to: '/wishlist', label: 'Open your wishlist' },
+  missing: { to: '/sets', label: 'Browse your sets' },
 };
+const SCOPES: Scope[] = ['all', 'holdings', 'wishlist', 'missing'];
 
 /**
- * Market overview. Every figure is a median or count over the tracked
- * "chase" pool (bulk and sub-floor prints removed), with its sample size
- * and confidence shown next to it. Commentary is built as
- * signal → evidence → uncertainty → next action, from the payload only.
+ * Market overview: what changed over a window. Every figure is derived from
+ * the served rows (lib/overview.ts) with its dates, coverage and exclusions;
+ * a slow, failed or refreshing load keeps a dated copy on screen.
  */
 export function MoneyFlowPage() {
   const [params, setParams] = useSearchParams();
   const days = (WINDOWS.find((w) => String(w) === params.get('days')) ?? 7) as MoneyFlowWindowDays;
-  const [filter, setFilter] = useState<SegmentFilter | null>(null);
-  const { data, loading, refreshing, error } = useMoneyFlow(days);
+  const scope = (SCOPES.find((s) => s === params.get('scope')) ?? 'all') as Scope;
+  const { game } = useGame();
+  const flow = useMoneyFlow(days, game);
+  const scopeSets = useCollectorScope(game);
 
-  const setDays = (d: MoneyFlowWindowDays) => {
-    setFilter(null);
+  const setParam = (key: string, value: string | null) =>
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        if (d === 7) next.delete('days');
-        else next.set('days', String(d));
+        if (value == null) next.delete(key);
+        else next.set(key, value);
         return next;
       },
       { replace: true, preventScrollReset: true }
     );
-  };
 
-  const pick = (c: MoneyFlowCohort) => {
-    setFilter((prev) => (prev?.cohortId === c.id ? null : filterFromCohort(c)));
-    window.requestAnimationFrame(() =>
-      document.getElementById('movers')?.scrollIntoView({ block: 'start' })
-    );
-  };
+  const shown = flow.data ?? flow.saved?.data ?? null;
+  const shownMarket = flow.data ? flow.market : (flow.saved?.market ?? null);
+  const notice = overviewNotice({
+    gameLabel: gameMarketLabel(game),
+    days,
+    data: flow.data,
+    market: flow.market,
+    computing: flow.computing,
+    unsupported: flow.unsupported,
+    slow: flow.slow,
+    failure: flow.error,
+    saved: flow.saved,
+  });
+
+  const keepExploring = (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+      {flow.unsupported ? null : (
+        <button
+          type="button"
+          className="inline-flex min-h-[44px] items-center text-accent hover:underline sm:min-h-0"
+          onClick={flow.retry}
+        >
+          Try again
+        </button>
+      )}
+      <Link
+        to="/sets"
+        className="inline-flex min-h-[44px] items-center text-accent hover:underline sm:min-h-0"
+      >
+        Browse recent sets
+      </Link>
+      <Link
+        to="/"
+        className="inline-flex min-h-[44px] items-center text-accent hover:underline sm:min-h-0"
+      >
+        {flow.unsupported ? 'Movers on Home' : 'Search for a card'}
+      </Link>
+    </div>
+  );
 
   return (
-    <div className="space-y-10">
-      {loading && !data ? (
-        <div className="space-y-6" aria-busy="true">
-          <div className="skeleton h-8 w-2/3 rounded" />
-          <div className="skeleton h-14 rounded" />
-          <div className="grid gap-6 md:grid-cols-2">
-            <div className="skeleton h-56 rounded" />
-            <div className="skeleton h-56 rounded" />
+    <div className="space-y-8">
+      {flow.unsupported ? null : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="segmented" role="radiogroup" aria-label="Window">
+            {WINDOWS.map((w) => (
+              <button
+                key={w}
+                type="button"
+                role="radio"
+                aria-checked={days === w}
+                onClick={() => setParam('days', w === 7 ? null : String(w))}
+              >
+                {w} days
+              </button>
+            ))}
+          </div>
+          <div className="segmented" role="radiogroup" aria-label="Show">
+            {SCOPES.map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="radio"
+                aria-checked={scope === s}
+                onClick={() => setParam('scope', s === 'all' ? null : s)}
+              >
+                <span className="sm:hidden">{SCOPE_SHORT[s]}</span>
+                <span className="hidden sm:inline">{SCOPE_COPY[s]}</span>
+              </button>
+            ))}
           </div>
         </div>
-      ) : !data ? (
-        <Unavailable title="Market data did not load">
-          {error ?? 'The price service returned nothing for this window.'} Try another window or
-          check back after the next daily snapshot.
-        </Unavailable>
-      ) : (
-        <Overview
-          data={data}
-          days={days}
-          refreshing={refreshing}
-          windowControl={
-            <div className="segmented" role="radiogroup" aria-label="Window">
-              {WINDOWS.map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  role="radio"
-                  aria-checked={days === w}
-                  onClick={() => setDays(w)}
-                >
-                  {w} days
-                </button>
-              ))}
-            </div>
-          }
-          filter={filter}
-          onPick={pick}
-          onClear={() => setFilter(null)}
-        />
       )}
+      {notice?.kind === 'refreshing' ? (
+        <p role="status" className="text-[12.5px] text-ink-muted">
+          {notice.title}. {notice.detail}
+        </p>
+      ) : notice ? (
+        <Unavailable
+          compact={Boolean(shown)}
+          title={notice.title}
+          action={notice.kind === 'partial' ? undefined : keepExploring}
+        >
+          {notice.detail}
+        </Unavailable>
+      ) : null}
+      {shown && !flow.unsupported ? (
+        <Overview
+          data={shown}
+          market={shownMarket}
+          days={days}
+          scope={scope}
+          scopeSets={scopeSets}
+          game={game}
+        />
+      ) : flow.loading && !flow.unsupported ? (
+        <LoadingRows rows={6} art label={`Loading the ${days}-day overview`} />
+      ) : null}
     </div>
   );
 }
 
 function Overview({
   data,
+  market,
   days,
-  refreshing,
-  windowControl,
-  filter,
-  onPick,
-  onClear,
+  scope,
+  scopeSets,
+  game,
 }: {
-  data: MoneyFlowResponse;
+  data: MoneyFlowPayload;
+  market: MoneyFlowMarket | null;
   days: number;
-  refreshing: boolean;
-  windowControl: React.ReactNode;
-  filter: SegmentFilter | null;
-  onPick: (c: MoneyFlowCohort) => void;
-  onClear: () => void;
+  scope: Scope;
+  scopeSets: ScopeSets;
+  game: 'pokemon' | 'onepiece';
 }) {
-  const { headline, summary } = data;
+  const all = useMemo(() => flowRows(data), [data]);
+  const scale = MOVE_SCALE;
+  const rows = useMemo(() => scopeRows(all.rows, scope, scopeSets), [all, scope, scopeSets]);
+  // When only the largest moves are on hand, the whole read's figures come from its own totals.
+  const serverTotals = scope === 'all' && !all.complete;
+  const breadth = useMemo(
+    () =>
+      serverTotals ? summaryBreadth(data) : breadthOf(rows, scope === 'all' ? all.unlistedFlat : 0),
+    [serverTotals, data, rows, scope, all]
+  );
+  const images = useMemo(() => imageIndex(data), [data]);
+  const exclusions = useMemo(() => exclusionsOf(data, market), [data, market]);
+  const [targeted, setTargeted] = useState<ReadonlyMap<string, TargetOutcome>>(() => new Map());
+  const onTarget = useCallback(
+    (row: MoneyFlowMember) => {
+      const outcome = addTarget(row, game);
+      if (outcome) setTargeted((prev) => new Map(prev).set(row.key, outcome));
+    },
+    [game]
+  );
+
+  const featured = useMemo(() => {
+    const up = rankMoves(rows, 'up', 'dollars')[0];
+    const down = rankMoves(rows, 'down', 'dollars')[0];
+    if (!up) return down ?? null;
+    if (!down) return up;
+    return Math.abs(down.moveCents) > up.moveCents ? down : up;
+  }, [rows]);
+
+  const scopeActions = (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+      <Link
+        to={`/money-flow${days === 7 ? '' : `?days=${days}`}`}
+        className="inline-flex min-h-[44px] items-center text-accent hover:underline sm:min-h-0"
+      >
+        See all tracked prints
+      </Link>
+      <Link
+        to={SCOPE_HOME[scope].to}
+        className="inline-flex min-h-[44px] items-center text-accent hover:underline sm:min-h-0"
+      >
+        {SCOPE_HOME[scope].label}
+      </Link>
+    </div>
+  );
+  const raw = exclusions.bases.find((b) => b.basis === 'raw') ?? null;
+  const psa10 = exclusions.bases.find((b) => b.basis === 'psa10') ?? null;
+  const scopeEmpty = scope !== 'all' && rows.length === 0;
+
   return (
     <>
-      <PulseStage data={data} days={days} windowControl={windowControl} />
-      <p className="-mt-4 max-w-[95ch] text-[12.5px] leading-relaxed text-ink-muted">
-        {formatDate(data.date || headline.asOfDate)}
-        {refreshing ? ' · updating' : ''}. {days}-day change in TCGplayer market price for{' '}
-        {headline.rawSampleSize.toLocaleString()} raw prints over ${MONEY_FLOW_RAW_MIN_PRICE} and{' '}
-        {headline.slabSampleSize.toLocaleString()} PSA 10 prints over ${MONEY_FLOW_PSA10_MIN_PRICE}.{' '}
-        {headline.filteredOutCount > 0
-          ? `${headline.filteredOutCount.toLocaleString()} bulk or low-value prints were left out. `
-          : ''}
-        Segment figures are medians, so one runaway card can’t carry a segment. Price change is not
-        volume: a segment can rise on very few sales.
-      </p>
-
-      <MarketTreemap
-        cohorts={data.eraFinishes}
-        specials={data.specials}
-        filter={filter}
-        onPick={onPick}
-        days={days}
-      />
-
-      <BreadthStrip
-        buckets={data.breadthBuckets}
-        rising={summary.risingCount}
-        flat={summary.flatCount}
-        falling={summary.fallingCount}
-        median={summary.medianMovePct}
-        days={days}
-      />
-
-      <div className="grid gap-x-10 gap-y-10 xl:grid-cols-2">
-        <EraHeatmap cohorts={data.eraFinishes} filter={filter} onPick={onPick} days={days} />
-        <RotationBoard
-          into={data.rotationInto}
-          out={data.rotationOut}
-          filter={filter}
-          onPick={onPick}
+      {scopeEmpty ? null : (
+        <Lead
+          featured={featured}
+          breadth={breadth}
+          days={days}
+          raw={raw}
+          psa10={psa10}
+          partial={scope !== 'all' && !all.complete}
+          showPsa10Span={
+            serverTotals ? data.headline.slabSampleSize > 0 : rows.some((r) => r.finish === 'psa10')
+          }
+          scope={scope}
+          images={images}
+          scale={scale}
+          onTarget={onTarget}
+          targeted={targeted}
         />
-      </div>
-
-      {data.insights.length > 0 ? (
-        <section aria-labelledby="notes-h">
-          <h2 id="notes-h" className="border-b border-rule-strong pb-2 text-h2">
-            Notes from this window
-          </h2>
-          <ul className="max-w-[80ch]">
-            {data.insights.map((i) => (
-              <li key={i.id} className="border-b border-rule py-2.5 text-[14px] text-ink-secondary">
-                {i.text}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      <MoversGallery
-        gainers={data.topGainers}
-        losers={data.topLosers}
-        filter={filter}
-        match={(r) => moverMatchesFilter(r, filter)}
-        days={days}
-      />
-
-      <Movers
-        gainers={data.topGainers}
-        losers={data.topLosers}
-        filter={filter}
-        onClear={onClear}
-        days={days}
-      />
-    </>
-  );
-}
-
-/* ---------------------------------------------------------------- breadth */
-
-const BUCKET_TONE = (b: MoneyFlowBreadthBucket): string => {
-  const mid =
-    b.minPct == null
-      ? (b.maxPct ?? 0) - 20
-      : b.maxPct == null
-        ? b.minPct + 20
-        : (b.minPct + b.maxPct) / 2;
-  if (Math.abs(mid) < 1) return 'var(--ink-muted)';
-  const strength = Math.min(1, Math.abs(mid) / 25);
-  const pct = Math.round(35 + strength * 65);
-  return `color-mix(in srgb, ${mid > 0 ? 'var(--gain)' : 'var(--loss)'} ${pct}%, var(--surface-base))`;
-};
-
-function bucketLabel(b: MoneyFlowBreadthBucket): string {
-  if (b.label) return b.label;
-  if (b.minPct == null) return `Below ${b.maxPct}%`;
-  if (b.maxPct == null) return `${b.minPct}% or more`;
-  return `${b.minPct}% to ${b.maxPct}%`;
-}
-
-function BreadthStrip({
-  buckets,
-  rising,
-  flat,
-  falling,
-  median,
-  days,
-}: {
-  buckets: MoneyFlowBreadthBucket[];
-  rising: number;
-  flat: number;
-  falling: number;
-  median: number | null;
-  days: number;
-}) {
-  const total = rising + flat + falling;
-  const ordered = [...buckets].sort((a, b) => (a.minPct ?? -Infinity) - (b.minPct ?? -Infinity));
-  return (
-    <section aria-labelledby="breadth-h">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule-strong pb-2">
-        <h2 id="breadth-h" className="text-h2">
-          Breadth
-        </h2>
-        <p className="text-meta text-ink-muted">Tracked prints by size of {days}-day move</p>
-      </div>
-      <dl className="mt-4 flex flex-wrap gap-x-10 gap-y-3">
-        <Fact label="Rising" value={rising} total={total} tone="gain" />
-        <Fact label="Flat" value={flat} total={total} />
-        <Fact label="Falling" value={falling} total={total} tone="loss" />
-        <div>
-          <dt className="text-meta text-ink-muted">Median move</dt>
-          <dd className="mt-0.5">
-            <Delta pct={median} size="md" />
-          </dd>
-        </div>
-      </dl>
-      {ordered.length > 0 ? (
-        <figure className="mt-5">
-          <div className="flex h-9 w-full overflow-hidden rounded-sm" aria-hidden>
-            {ordered.map((b) =>
-              b.sharePct > 0 ? (
-                <div
-                  key={b.key}
-                  className="h-full border-r border-surface-base last:border-r-0"
-                  style={{ width: `${b.sharePct}%`, background: BUCKET_TONE(b) }}
-                  title={`${bucketLabel(b)}: ${b.count}`}
-                />
-              ) : null
-            )}
-          </div>
-          <div
-            className="mt-1.5 grid text-[11.5px] text-ink-muted"
-            style={{ gridTemplateColumns: `repeat(${ordered.length}, minmax(0,1fr))` }}
-            aria-hidden
-          >
-            {ordered.map((b) => (
-              <span key={b.key} className="hidden truncate text-center sm:block">
-                {bucketLabel(b)}
-              </span>
-            ))}
-          </div>
-          <figcaption className="sr-only">
-            Distribution of moves:{' '}
-            {ordered
-              .map((b) => `${bucketLabel(b)}, ${b.count} prints (${Math.round(b.sharePct)}%)`)
-              .join('; ')}
-          </figcaption>
-          <details className="mt-2 text-[12.5px]">
-            <summary className="cursor-pointer text-ink-muted hover:text-ink-primary">
-              Show the numbers
-            </summary>
-            <table className="ledger ledger-tight mt-2 max-w-md">
-              <thead>
-                <tr>
-                  <th scope="col">Move</th>
-                  <th scope="col" className="num">
-                    Prints
-                  </th>
-                  <th scope="col" className="num">
-                    Share
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {ordered.map((b) => (
-                  <tr key={b.key}>
-                    <th scope="row" className="text-left font-normal">
-                      {bucketLabel(b)}
-                    </th>
-                    <td className="num">{b.count}</td>
-                    <td className="num">{Math.round(b.sharePct)}%</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </details>
-        </figure>
-      ) : null}
-    </section>
-  );
-}
-
-function Fact({
-  label,
-  value,
-  total,
-  tone,
-}: {
-  label: string;
-  value: number;
-  total: number;
-  tone?: 'gain' | 'loss';
-}) {
-  return (
-    <div>
-      <dt className="text-meta text-ink-muted">{label}</dt>
-      <dd
-        className={cn(
-          'mt-0.5 font-mono text-[22px] font-medium tabular-nums leading-none',
-          tone === 'gain' && 'text-gain',
-          tone === 'loss' && 'text-loss'
-        )}
-      >
-        {total > 0 ? `${Math.round((value / total) * 100)}%` : '—'}
-        <span className="ml-1.5 text-[12px] font-normal text-ink-muted">
-          {value.toLocaleString()}
-        </span>
-      </dd>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------- era matrix */
-
-/* --------------------------------------------------------------- rotation */
-
-function RotationBoard({
-  into,
-  out,
-  filter,
-  onPick,
-}: {
-  into: MoneyFlowCohort[];
-  out: MoneyFlowCohort[];
-  filter: SegmentFilter | null;
-  onPick: (c: MoneyFlowCohort) => void;
-}) {
-  const rows = [...into, ...out];
-  const max = Math.max(1, ...rows.map((c) => Math.abs(c.netDollarMove)));
-  const [open, setOpen] = useState<string | null>(rows[0]?.id ?? null);
-  return (
-    <section aria-labelledby="rot-h">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule-strong pb-2">
-        <h2 id="rot-h" className="text-h2">
-          Rotation
-        </h2>
-        <p className="text-meta text-ink-muted">Net dollar change across each segment’s prints</p>
-      </div>
-      {rows.length ? (
-        <div
-          aria-hidden
-          className="mt-2 grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_5.5rem] gap-x-3 text-[12.5px] text-ink-muted sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_6rem]"
-        >
-          <span />
-          <span className="flex justify-between">
-            <span className="whitespace-nowrap text-loss">← Out</span>
-            <span className="whitespace-nowrap text-gain">Into →</span>
-          </span>
-          <span />
-        </div>
-      ) : null}
-      {rows.length === 0 ? (
-        <p className="mt-3 text-meta text-ink-muted">
-          No segment moved clearly enough to call a rotation.
-        </p>
-      ) : (
-        <ul className="mt-1">
-          {rows.map((c) => {
-            const share = Math.abs(c.netDollarMove) / max;
-            const up = c.netDollarMove >= 0;
-            const expanded = open === c.id;
-            return (
-              <li key={c.id} className="border-b border-rule">
-                <button
-                  type="button"
-                  onClick={() => setOpen(expanded ? null : c.id)}
-                  aria-expanded={expanded}
-                  className="grid w-full grid-cols-[minmax(0,9rem)_minmax(0,1fr)_5.5rem] items-center gap-x-3 py-2.5 text-left hover:bg-surface-hover/50 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_6rem]"
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate text-[13.5px] font-medium">{c.label}</span>
-                    <span className="block font-mono text-[11px] text-ink-muted">
-                      n={c.sampleSize} · {c.confidence}
-                    </span>
-                  </span>
-                  <span className="relative block h-5" aria-hidden>
-                    <span className="absolute inset-y-0 left-1/2 w-px bg-rule-strong" />
-                    <motion.span
-                      className={cn(
-                        'absolute inset-y-0.5 rounded-[3px]',
-                        up ? 'left-1/2 bg-gain' : 'right-1/2 bg-loss',
-                        c.confidence === 'thin' && 'opacity-40'
-                      )}
-                      initial={{ width: 0 }}
-                      animate={{ width: `${share * 50}%` }}
-                      transition={{ duration: 0.7, ease: [0.2, 0.8, 0.2, 1] }}
-                    />
-                  </span>
-                  <span
-                    className={cn(
-                      'text-right font-mono text-[12.5px] tabular-nums',
-                      up ? 'text-gain' : 'text-loss'
-                    )}
-                  >
-                    {formatSignedMoney(c.netDollarMove, c.netDollarMove)}
-                  </span>
-                </button>
-                {expanded ? (
-                  <Commentary c={c} active={filter?.cohortId === c.id} onPick={onPick} />
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
       )}
-      <p className="mt-3 text-[12px] text-ink-muted">
-        Bars compare the summed change in market price across a segment’s tracked prints. It
-        reflects price, not how much money actually changed hands.
-      </p>
-    </section>
-  );
-}
-
-function Commentary({
-  c,
-  active,
-  onPick,
-}: {
-  c: MoneyFlowCohort;
-  active: boolean;
-  onPick: (c: MoneyFlowCohort) => void;
-}) {
-  const { openCard } = useCardModal();
-  return (
-    <div className="grid gap-4 pb-4 pt-1 sm:grid-cols-[minmax(0,1fr)_auto]">
-      <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]">
-        <dt className="text-ink-muted">Signal</dt>
-        <dd>{c.story}</dd>
-        <dt className="text-ink-muted">Evidence</dt>
-        <dd className="font-mono text-[12px] text-ink-secondary">
-          median{' '}
-          {c.medianReturnPct != null
-            ? `${c.medianReturnPct > 0 ? '+' : ''}${c.medianReturnPct.toFixed(1)}%`
-            : '—'}{' '}
-          · {formatShare(c.breadthUpPct)} rising · {c.upCount} up / {c.downCount} down
-        </dd>
-        <dt className="text-ink-muted">Uncertainty</dt>
-        <dd className="text-ink-secondary">
-          {CONFIDENCE_COPY[c.confidence]}
-          {c.dataNote ? `. ${c.dataNote}` : ''}
-        </dd>
-        <dt className="text-ink-muted">Next</dt>
-        <dd>
-          <button type="button" onClick={() => onPick(c)} className="text-accent hover:underline">
-            {active ? 'Showing these prints below' : `List the ${c.sampleSize} prints`}
-          </button>
-        </dd>
-      </dl>
-      {c.exemplars.length > 0 ? (
-        <ul
-          className="flex gap-2 sm:w-[11rem] sm:justify-end"
-          aria-label={`Example prints in ${c.label}`}
+      {scopeEmpty && !all.complete ? (
+        <Unavailable
+          title={`No ${SCOPE_PRINTS[scope]} are among the moves listed here`}
+          action={scopeActions}
         >
-          {c.exemplars.slice(0, 3).map((e, i) => (
-            <li key={`${e.cardId}-${i}`} className="w-14">
-              <button
-                type="button"
-                disabled={!e.cardId}
-                onClick={() =>
-                  e.cardId &&
-                  openCard({
-                    id: e.cardId,
-                    name: e.productName,
-                    images: {
-                      small: e.imageSmall || '',
-                      large: e.imageLarge || e.imageSmall || '',
-                    },
-                    set: { id: e.setId || '', name: e.setName || '', releaseDate: '', total: 0 },
-                    number: '',
-                  })
-                }
-                className="block w-full text-left disabled:cursor-default"
-                title={`${e.productName} ${e.changePercent > 0 ? '+' : ''}${e.changePercent.toFixed(1)}%`}
-              >
-                <CardArt
-                  card={{
-                    name: e.productName,
-                    images: { small: e.imageSmall ?? undefined, large: e.imageLarge ?? undefined },
-                  }}
-                  flat
-                />
-                <span className="sr-only">{e.productName}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
-  );
-}
-
-/* ----------------------------------------------------------------- movers */
-
-type MoverSort = 'pct' | 'dollar';
-
-function Movers({
-  gainers,
-  losers,
-  filter,
-  onClear,
-  days,
-}: {
-  gainers: MoneyFlowMoverRow[];
-  losers: MoneyFlowMoverRow[];
-  filter: SegmentFilter | null;
-  onClear: () => void;
-  days: number;
-}) {
-  const { openCard } = useCardModal();
-  const [side, setSide] = useState<'up' | 'down'>('up');
-  const [sort, setSort] = useState<MoverSort>('pct');
-  const [limit, setLimit] = useState(25);
-  const rows = useMemo(() => {
-    const src = (side === 'up' ? gainers : losers).filter((r) => moverMatchesFilter(r, filter));
-    return [...src].sort((a, b) =>
-      sort === 'pct'
-        ? Math.abs(b.changePercent) - Math.abs(a.changePercent)
-        : b.absDollarMove - a.absDollarMove
-    );
-  }, [side, sort, gainers, losers, filter]);
-
-  return (
-    <section
-      id="movers"
-      aria-labelledby="movers-h"
-      className="scroll-mt-[calc(var(--header-h)+16px)]"
-    >
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule-strong pb-2">
-        <div>
-          <h2 id="movers-h" className="text-h2">
-            Prints behind the read
-          </h2>
-          <p className="text-meta text-ink-muted">
-            {filter ? (
-              <>
-                Showing {filter.label}{' '}
-                <button type="button" onClick={onClear} className="text-accent hover:underline">
-                  Show all segments
-                </button>
-              </>
-            ) : (
-              `Largest ${days}-day moves in the tracked pool`
-            )}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <div className="segmented" role="radiogroup" aria-label="Direction">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={side === 'up'}
-              onClick={() => setSide('up')}
-            >
-              Rising
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={side === 'down'}
-              onClick={() => setSide('down')}
-            >
-              Falling
-            </button>
-          </div>
-          <div className="segmented" role="radiogroup" aria-label="Rank by">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={sort === 'pct'}
-              onClick={() => setSort('pct')}
-            >
-              By %
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={sort === 'dollar'}
-              onClick={() => setSort('dollar')}
-            >
-              By $
-            </button>
-          </div>
-        </div>
-      </div>
-      {rows.length === 0 ? (
-        <p className="mt-3 text-meta text-ink-muted">
-          No {side === 'up' ? 'rising' : 'falling'} prints in this segment.
-        </p>
+          {`This read covers ${all.total.toLocaleString()} prints and lists its ${all.rows.length.toLocaleString()} largest moves one by one. Yours may be among the smaller moves it counts but does not list.`}
+        </Unavailable>
+      ) : scopeEmpty ? (
+        <Unavailable title={`No ${SCOPE_PRINTS[scope]} are in this read`} action={scopeActions}>
+          {scope === 'missing'
+            ? 'Missing means cards from sets you have started that you do not own yet. None of them had comparable prices at both ends of the window, or you have not started a set in this game.'
+            : `The read tracks raw prints at $8 or more and PSA 10s at $25 or more with comparable prices at both ends of the window, matched by their own finish or grade; none of ${scope === 'holdings' ? 'your cards' : 'your wishlist'} qualified.`}
+        </Unavailable>
       ) : (
         <>
-          <div className="overflow-x-auto">
-            <table className="ledger ledger-tight">
-              <caption className="sr-only">
-                Individual prints, {side === 'up' ? 'rising' : 'falling'}
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col" className="w-11">
-                    <span className="sr-only">Artwork</span>
-                  </th>
-                  <th scope="col">Print</th>
-                  <th scope="col" className="hidden md:table-cell">
-                    Segment
-                  </th>
-                  <th scope="col" className="num hidden sm:table-cell">
-                    Was
-                  </th>
-                  <th scope="col" className="num">
-                    Now
-                  </th>
-                  <th scope="col" className="num">
-                    Change
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.slice(0, limit).map((r) => (
-                  <tr key={r.id}>
-                    <td className="pr-0">
-                      <span className="block w-8">
-                        <CardArt
-                          card={{
-                            name: r.productName,
-                            images: {
-                              small: r.imageSmall ?? undefined,
-                              large: r.imageLarge ?? undefined,
-                            },
-                          }}
-                          flat
-                        />
-                      </span>
-                    </td>
-                    <td>
-                      {r.cardId ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openCard({
-                              id: r.cardId as string,
-                              name: r.productName,
-                              images: {
-                                small: r.imageSmall || '',
-                                large: r.imageLarge || r.imageSmall || '',
-                              },
-                              set: { id: '', name: r.setName || '', releaseDate: '', total: 0 },
-                              number: '',
-                            })
-                          }
-                          className="block max-w-[34vw] truncate text-left font-medium hover:underline sm:max-w-[22rem]"
-                        >
-                          {r.productName}
-                        </button>
-                      ) : (
-                        <span className="block max-w-[34vw] truncate font-medium sm:max-w-[22rem]">
-                          {r.productName}
-                        </span>
-                      )}
-                      <span className="block max-w-[34vw] truncate text-meta text-ink-muted sm:max-w-[22rem]">
-                        {r.setName ?? 'Set unknown'}
-                        {r.finish === 'psa10' ? ' · PSA 10' : ''}
-                      </span>
-                    </td>
-                    <td className="hidden text-[12.5px] text-ink-secondary md:table-cell">
-                      {r.segmentLabel}
-                    </td>
-                    <td className="num hidden text-ink-muted sm:table-cell">
-                      <Price
-                        value={r.previousPrice}
-                        size="sm"
-                        className="font-normal text-ink-muted"
-                      />
-                    </td>
-                    <td className="num">
-                      <Price value={r.currentPrice} size="sm" />
-                    </td>
-                    <td className="num">
-                      <Delta pct={r.changePercent} />
-                      <span className="block text-[11px] text-ink-muted">
-                        {formatSignedMoney(
-                          r.currentPrice - r.previousPrice,
-                          r.currentPrice - r.previousPrice
-                        )}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {rows.length > limit ? (
-            <button
-              type="button"
-              onClick={() => setLimit((l) => l + 25)}
-              className="btn-secondary mt-4"
-            >
-              Show {Math.min(25, rows.length - limit)} more
-            </button>
-          ) : null}
+          <SegmentBars
+            data={data}
+            rows={rows}
+            serverTotals={serverTotals}
+            images={images}
+            scale={scale}
+            onTarget={onTarget}
+            targeted={targeted}
+            days={days}
+          />
+          <MoveList
+            rows={rows}
+            totals={serverTotals ? { up: breadth.rising, down: breadth.falling } : undefined}
+            images={images}
+            scale={scale}
+            onTarget={onTarget}
+            targeted={targeted}
+            days={days}
+            scope={scope}
+          />
         </>
       )}
-    </section>
+      <MeasureNote
+        exclusions={exclusions}
+        total={all.total}
+        listed={all.rows.length}
+        complete={all.complete}
+      />
+    </>
   );
 }
 

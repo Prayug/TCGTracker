@@ -1,5 +1,6 @@
 import { getDb } from '../db/database';
 import { logger } from '../utils/logger';
+import { notifyMarketDataChanged } from './moverSummaryService';
 import {
   fetchPriceChartingHtml,
   searchBestProduct,
@@ -190,6 +191,8 @@ export async function importSoldGuideHistoryForCard(input: {
     psa10: psa10Upserted,
     productId,
   });
+  // One import writes three series; the summaries hear about it once.
+  if (ungradedUpserted + psa9Upserted + psa10Upserted > 0) notifyMarketDataChanged();
 
   return {
     matched: true,

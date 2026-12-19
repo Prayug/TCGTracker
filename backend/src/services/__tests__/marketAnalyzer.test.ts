@@ -1,6 +1,8 @@
 import {
   getPriceAtDate,
+  computeMarketBenchmark,
   computeMovingAverages,
+  computePriceChanges,
   computeVolatility,
   PricePoint,
 } from '../marketAnalyzer';
@@ -93,5 +95,53 @@ describe('computeVolatility (gap-normalized)', () => {
     const vol = computeVolatility([]);
     expect(vol.dailyVolatility).toBeCloseTo(0.05);
     expect(vol.monthlyVolatility).toBeCloseTo(0.25);
+  });
+});
+
+describe('price changes over calendar days', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  // $101 on 1 July rising $1 a day to $120 on 20 July.
+  const daily: PricePoint[] = Array.from({ length: 20 }, (_, i) =>
+    point(`2026-07-${String(i + 1).padStart(2, '0')}`, 101 + i)
+  );
+
+  // On a server west of UTC (production runs on US Eastern time) the latest date used to
+  // be read as the evening before, so the "7-day" change compared against eight days back.
+  it('measures the 7-day change against the quote seven days back', () => {
+    // 20 July ($120) against 13 July ($113).
+    expect(computePriceChanges(daily).change7d).toBeCloseTo(((120 - 113) / 113) * 100, 10);
+    expect(computeMarketBenchmark([daily], 7).medianReturn).toBeCloseTo((120 - 113) / 113, 10);
+  });
+
+  it('never reads the server timezone', () => {
+    const localReads = [
+      jest.spyOn(Date.prototype, 'getDate'),
+      jest.spyOn(Date.prototype, 'setDate'),
+      jest.spyOn(Date.prototype, 'getMonth'),
+      jest.spyOn(Date.prototype, 'getFullYear'),
+    ];
+    computePriceChanges(daily);
+    computeMarketBenchmark([daily], 7);
+    getPriceAtDate(daily, new Date('2026-07-12T00:00:00Z'));
+    for (const read of localReads) expect(read).not.toHaveBeenCalled();
+  });
+
+  it('counts a timestamped quote on the target day itself', () => {
+    const points = [
+      point('2026-07-10', 10),
+      { ...point('2026-07-12', 12), date: '2026-07-12T09:00:00.000Z' },
+      point('2026-07-20', 14),
+    ];
+    expect(getPriceAtDate(points, new Date('2026-07-12T00:00:00Z'))).toBe(12);
+  });
+
+  it('reads a timestamped latest quote by its calendar day', () => {
+    const points = [
+      point('2026-07-13', 113),
+      point('2026-07-14', 114),
+      { ...point('2026-07-20', 120), date: '2026-07-20 23:30:00' },
+    ];
+    expect(computePriceChanges(points).change7d).toBeCloseTo(((120 - 113) / 113) * 100, 10);
   });
 });

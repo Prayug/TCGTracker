@@ -3,6 +3,7 @@
  * Each signal carries strength, bullish flag, and evidence — no conclusions here.
  */
 
+import { cost } from '@tcgtracker/shared';
 import { clamp, round2 } from './stats';
 import type { BuyThesisFeatures } from './features';
 import type {
@@ -34,6 +35,80 @@ function rarityBullishness(rarity: string | null | undefined): {
     return { score: -0.2, label: rarity };
   }
   return { score: 0, label: rarity };
+}
+
+export interface GradingSpreadEconomics {
+  /** Estimated PSA service fee plus insurance, declared at the PSA 10 price. */
+  fee: number;
+  /** Fee, shipping both ways and insurance. */
+  gradingCost: number;
+  /** PSA 10 sale after selling costs, less the raw card and every grading cost. */
+  netProfit: number;
+  /** netProfit over all cash paid out, in percent. */
+  netRoiPct: number;
+  /** What a PSA 10 nets over selling the raw copy now. */
+  gradingAdvantage: number;
+  feeSchedule: string;
+  feeAsOf: string;
+  feeIsEstimate: boolean;
+}
+
+/**
+ * PSA 10 scenario economics for the grading signal, from the shared cost
+ * engine with its default assumptions. Pure. Returns null when the engine
+ * cannot price the submission.
+ */
+export function gradingSpreadEconomics(input: {
+  raw: number;
+  psa10: number;
+  psa9?: number | null;
+}): GradingSpreadEconomics | null {
+  // A figure outside the engine's exact range is a bad row, not a price.
+  if (!cost.isWorkableDollars(input.raw) || !cost.isWorkableDollars(input.psa10)) return null;
+  if (input.psa9 != null && !cost.isWorkableDollars(input.psa9)) return null;
+  const rawCents = cost.toCents(input.raw);
+  const psa10Cents = cost.toCents(input.psa10);
+  const {
+    result,
+    input: built,
+    schedule,
+  } = cost.quoteGradeDecision({
+    position: 'prospective',
+    grader: 'psa',
+    paidPriceCents: rawCents,
+    rawPriceCents: rawCents,
+    outcomes: [
+      { key: '10', label: 'PSA 10', salePriceCents: psa10Cents },
+      {
+        key: '9',
+        label: 'PSA 9',
+        salePriceCents: input.psa9 != null && input.psa9 > 0 ? cost.toCents(input.psa9) : null,
+      },
+    ],
+    declaredValueCents: psa10Cents,
+  });
+  const ten = result.outcomes[0];
+  const flat = cost.gradingCostFor(built.grading, null);
+  if (
+    !schedule ||
+    ten.gradeProfitCents == null ||
+    ten.gradingAdvantageCents == null ||
+    ten.returnOnCash?.ratioPpm == null ||
+    ten.grading.totalCents == null ||
+    flat.serviceFeeCents == null
+  ) {
+    return null;
+  }
+  return {
+    fee: cost.fromCents(flat.serviceFeeCents + (flat.insuranceCents ?? 0)),
+    gradingCost: cost.fromCents(ten.grading.totalCents),
+    netProfit: cost.fromCents(ten.gradeProfitCents),
+    netRoiPct: ten.returnOnCash.ratioPpm / 10_000,
+    gradingAdvantage: cost.fromCents(ten.gradingAdvantageCents),
+    feeSchedule: schedule.id,
+    feeAsOf: schedule.provenance.asOf,
+    feeIsEstimate: schedule.provenance.status !== 'verified',
+  };
 }
 
 export function buildSignals(input: {
@@ -173,9 +248,16 @@ export function buildSignals(input: {
     const g = f.graded;
     const raw = g?.rawPrice ?? price;
     const psa10 = g?.psa10Price;
-    if (raw != null && raw > 0 && psa10 != null && psa10 > 0) {
-      const fee = g?.gradingFeeEstimate ?? Math.max(20, raw * 0.15);
-      const netRoi = ((psa10 - raw - fee) / (raw + fee)) * 100;
+    // One cost engine for every screen: buy the raw copy at market, submit to
+    // PSA, sell the slab if it 10s. `g.gradingFeeEstimate` is not read: its
+    // production writer fills it with a percentage of the raw price, which is
+    // not how a grader bills and disagrees with every other screen.
+    const economics =
+      raw != null && raw > 0 && psa10 != null && psa10 > 0
+        ? gradingSpreadEconomics({ raw, psa10, psa9: g?.psa9Price ?? null })
+        : null;
+    if (raw != null && psa10 != null && economics) {
+      const netRoi = economics.netRoiPct;
       const thin = (g?.soldListings ?? 0) < 3;
       const strength = clamp(netRoi / 80, -0.5, 1) * (thin ? 0.5 : 1);
       signals.push({
@@ -183,14 +265,20 @@ export function buildSignals(input: {
         label: 'Grading ROI',
         strength,
         bullish: netRoi > 15 && !thin,
-        summary: `PSA10 $${psa10.toFixed(2)} vs raw $${raw.toFixed(2)}; est. net ROI ${netRoi.toFixed(0)}%${
+        summary: `PSA10 $${psa10.toFixed(2)} vs raw $${raw.toFixed(2)}; if it 10s, est. ${netRoi.toFixed(0)}% return on cash after fees, shipping and grading${
           thin ? ' (thin comps)' : ''
         }`,
         evidence: {
           raw,
           psa10,
-          fee: round2(fee),
+          fee: economics.fee,
+          gradingCost: economics.gradingCost,
+          netProfit: economics.netProfit,
           netRoiPct: round2(netRoi),
+          gradingAdvantage: economics.gradingAdvantage,
+          feeSchedule: economics.feeSchedule,
+          feeAsOf: economics.feeAsOf,
+          feeIsEstimate: economics.feeIsEstimate,
           soldListings: g?.soldListings ?? null,
           thinComps: thin,
         },

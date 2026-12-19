@@ -1,18 +1,32 @@
-import React, { Suspense, lazy, useRef, useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { Pack, PackPull } from '../../../types/pokemon';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
+import { BookmarkPlus, Check, FastForward, RotateCcw, X } from 'lucide-react';
 import { Modal } from '../../../components/common/Modal';
-import { tieredPackService } from '../../../services/tieredPackService';
-import { vaultService } from '../../../services/vaultService';
-import { useToast } from '../../../components/common/Toast';
+import { tieredPackService, TieredPackService } from '../../../services/tieredPackService';
 import { useGame } from '../../../contexts/GameContext';
-import { FastForward, Sparkles, Vault, Zap } from 'lucide-react';
-import { pokemonApi } from '../../../services/pokemonApi';
-import { markOnboardingStep } from '../../../components/common/OnboardingChecklist';
-import { PackPullCardDisplay } from './PackPullCardDisplay';
-import { PackPullResults } from './PackPullResults';
+import { Artwork } from '../../../components/exchange/Artwork';
+import { MOTION } from '../../../components/exchange/motion';
 import { PackOddsTable } from './PackOddsTable';
-import { activePackRanges, getPullTheme, packTierTheme } from '../packPresentation';
+import { PackPullSheet } from './PackPullSheet';
+import { versusPrice } from '../packSheetMath';
+import { BeatsSwatch, PackRateStrip } from './PackRateStrip';
+import { SealedPack } from './SealedPack';
+import { formatBracketRange, formatChance, packModeSummary } from '../packPresentation';
+import {
+  fromResolvedPull,
+  simulatedCollection,
+  SimulatedCollection,
+  simulatedPullKey,
+} from '../simulatedCollection';
+import { usePackOpening } from '../usePackOpening';
+import type {
+  CatalogPack,
+  PackCatalog,
+  PackMode,
+  PackRequestError,
+  PoolSummary,
+  ResolvedPull,
+} from '../types';
 import { formatCurrency } from '../../../utils/cardDisplay';
 import { cn } from '../../../lib/utils';
 
@@ -30,214 +44,205 @@ function supportsWebGL(): boolean {
   }
 }
 
+function prefersReducedMotion(): boolean {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
 interface PackOpeningModalProps {
-  pack: Pack | null;
+  pack: CatalogPack | null;
+  catalog: PackCatalog | null;
   isOpen: boolean;
   onClose: () => void;
   initialBoosted?: boolean;
+  /** Test seams; the app uses the shared instances. */
+  service?: Pick<TieredPackService, 'createDraw' | 'resolveDraw'>;
+  collection?: Pick<SimulatedCollection, 'add' | 'has'>;
+}
+
+function glamourLevel(pull: ResolvedPull): 'normal' | 'good' | 'amazing' | 'legendary' | 'god' {
+  const ratio = pull.valueCents / pull.pack.priceCents;
+  if (ratio >= 4) return 'god';
+  if (ratio >= 2) return 'legendary';
+  if (ratio >= 1.5) return 'amazing';
+  if (ratio >= 1.1) return 'good';
+  return 'normal';
+}
+
+/** The pull in words for a live region: the arrow and colour of the visible label are not read. */
+function pullAnnouncement(pull: ResolvedPull): string {
+  const versus = versusPrice(pull);
+  const difference = formatCurrency(Math.abs(versus.cents) / 100);
+  const against =
+    versus.tone === 'gain'
+      ? `${difference} more than the pack price`
+      : versus.tone === 'loss'
+        ? `${difference} less than the pack price`
+        : 'the same as the pack price';
+  const what =
+    pull.kind === 'slab'
+      ? `${pull.card.name}, ${pull.grader ?? 'PSA'} ${pull.grade ?? '10'}`
+      : pull.card.name;
+  return `${what}, worth ${formatCurrency(pull.valueCents / 100)}, ${against}.`;
+}
+
+function warmingMessage(pool: PoolSummary | null): string {
+  const progress = pool?.progress;
+  const percent =
+    progress && progress.total > 0
+      ? ` (${Math.min(99, Math.floor((progress.done / progress.total) * 100))}%)`
+      : '';
+  return `Getting the card pool ready${percent}. The first pack after a price refresh takes longer. Your draw is kept.`;
+}
+
+function failureCopy(error: PackRequestError): { title: string; body: string } {
+  switch (error.kind) {
+    case 'timeout':
+      return {
+        title: 'The pack service did not answer in time',
+        body: `${error.message} Trying again asks for the same draw, so the result cannot change.`,
+      };
+    case 'network':
+      return {
+        title: 'Could not reach the pack service',
+        body: 'Check your connection. Trying again asks for the same draw, so the result cannot change.',
+      };
+    case 'warming':
+      return {
+        title: 'The card pool is still being prepared',
+        body: 'It is taking longer than usual. Trying again asks for the same draw, so the result cannot change.',
+      };
+    case 'empty':
+      return {
+        title: 'This pack cannot be opened right now',
+        body: 'No card in the pool falls inside any of its price brackets, and a pull is never taken from outside them.',
+      };
+    default:
+      return {
+        title: 'The pack service had a problem',
+        body: 'Trying again asks for the same draw, so the result cannot change.',
+      };
+  }
 }
 
 export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
   pack,
+  catalog,
   isOpen,
   onClose,
   initialBoosted = false,
+  service = tieredPackService,
+  collection = simulatedCollection,
 }) => {
-  const { game, isOnePiece } = useGame();
-  const { showToast } = useToast();
-  const [isOpening, setIsOpening] = useState(false);
-  const [packPull, setPackPull] = useState<PackPull | null>(null);
-  const [revealedCards, setRevealedCards] = useState(0);
-  const [showResults, setShowResults] = useState(false);
-  const [use3D, setUse3D] = useState(false);
-  const [showFlash, setShowFlash] = useState(false);
-  const [screenShake, setScreenShake] = useState(false);
+  const { game } = useGame();
   const [boosted, setBoosted] = useState(initialBoosted);
-  const skipRef = useRef(false);
+  const [saved, setSaved] = useState(false);
+  const [saveRefused, setSaveRefused] = useState(false);
+
+  // Decided when the modal opens: WebGL gets the 3D scene, everything else
+  // (no WebGL, reduced motion) gets the 2D reveal.
+  const { reducedMotion, use3D } = useMemo(() => {
+    const reduced = isOpen ? prefersReducedMotion() : false;
+    return { reducedMotion: reduced, use3D: isOpen && !reduced && supportsWebGL() };
+  }, [isOpen]);
+
+  const opening = usePackOpening({
+    service,
+    // The odds on screen are the catalog's, so the draw is for the catalog's game.
+    game: catalog?.game ?? game,
+    animate: !reducedMotion,
+    autoRevealMs: use3D ? undefined : 1500,
+  });
+  const { phase, reset } = opening;
 
   useEffect(() => {
-    if (isOpen) {
-      setBoosted(initialBoosted);
-    }
+    if (isOpen) setBoosted(initialBoosted);
   }, [isOpen, initialBoosted]);
 
+  // Closing stops everything: the request, the timers and the scene.
   useEffect(() => {
-    if (!screenShake) return;
-    const timer = setTimeout(() => setScreenShake(false), 350);
-    return () => clearTimeout(timer);
-  }, [screenShake]);
+    if (!isOpen) reset();
+  }, [isOpen, reset]);
 
-  const wait = (ms: number) =>
-    new Promise<void>((resolve) => {
-      const started = Date.now();
-      const tick = () => {
-        if (skipRef.current || Date.now() - started >= ms) resolve();
-        else window.setTimeout(tick, 50);
-      };
-      tick();
-    });
+  const revealedPull = phase.name === 'reveal' || phase.name === 'results' ? phase.pull : null;
+  const revealedKey = revealedPull
+    ? simulatedPullKey({ drawId: revealedPull.draw.drawId, cardId: revealedPull.card.id })
+    : null;
 
-  const handleSkip = () => {
-    skipRef.current = true;
-  };
+  useEffect(() => {
+    setSaved(revealedKey ? collection.has(revealedKey) : false);
+    setSaveRefused(false);
+  }, [revealedKey, collection]);
 
-  const handleOpenPack = async () => {
-    if (!pack) return;
+  if (!pack || !catalog) return null;
 
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const use3DNow = supportsWebGL() && !reducedMotion;
-    setUse3D(use3DNow);
-    skipRef.current = reducedMotion;
-    setIsOpening(true);
-    setPackPull(null);
-    setRevealedCards(0);
-    setShowResults(false);
-    setShowFlash(false);
-    setScreenShake(false);
-
-    try {
-      const packPromise = tieredPackService.openPack(pack, boosted, game);
-
-      if (!use3DNow) {
-        await wait(2000);
-      }
-
-      const pull = await packPromise;
-      setPackPull(pull);
-
-      if (use3DNow && !skipRef.current) {
-        setTimeout(() => setShowFlash(true), 1100);
-        setTimeout(() => setScreenShake(true), 1150);
-        setTimeout(() => setShowFlash(false), 1300);
-      }
-
-      const cardCount = pull.cards.length;
-
-      if (use3DNow && !skipRef.current) {
-        setRevealedCards(cardCount);
-        return;
-      }
-
-      for (let i = 0; i < cardCount; i++) {
-        if (skipRef.current) {
-          setRevealedCards(cardCount);
-          break;
-        }
-        await wait(450);
-        setRevealedCards(i + 1);
-      }
-
-      await wait(600);
-      setShowResults(true);
-    } catch (error) {
-      console.error('Error opening pack:', error);
-      const errorMessage = (error as Error).message || 'Unknown error';
-
-      if (
-        errorMessage.includes('Unable to fetch cards') ||
-        errorMessage.includes('No suitable card') ||
-        errorMessage.includes('Failed to fetch card pool')
-      ) {
-        showToast(
-          'Unable to open pack. The card pool service may be unavailable — this feature requires backend services not available on the hosted demo.',
-          'error'
-        );
-      } else if (
-        errorMessage.includes('502') ||
-        errorMessage.includes('503') ||
-        errorMessage.includes('Failed to fetch')
-      ) {
-        showToast(
-          'Pack service temporarily unavailable. The backend may be down — please try again later.',
-          'error'
-        );
-      } else {
-        showToast(`Error opening pack: ${errorMessage}. Please try again.`, 'error');
-      }
-    } finally {
-      setIsOpening(false);
-    }
-  };
-
-  const handleAddAllToVault = () => {
-    if (!packPull) return;
-
-    packPull.cards.forEach((card) => {
-      // Simulated pull: there is no real acquisition cost, so record it as unknown.
-      const note =
-        packPull.pullKind === 'slab'
-          ? `Pulled from ${packPull.pack.name} (simulated ${packPull.grader || 'PSA'} ${packPull.grade || '10'})`
-          : `Pulled from ${packPull.pack.name}`;
-      vaultService.addToVault(card, null, 1, 'raw', note, game);
-    });
-    markOnboardingStep('vault');
-
-    showToast(`Added all ${packPull.cards.length} cards to your vault!`, 'success');
-  };
-
-  const handleReset = () => {
-    setPackPull(null);
-    setRevealedCards(0);
-    setShowResults(false);
-    setIsOpening(false);
-    skipRef.current = false;
-  };
+  const modeName: PackMode = boosted ? 'boosted' : 'normal';
+  const mode = pack.modes[modeName];
+  const summary = packModeSummary(mode);
+  const canOpen = mode.available !== false;
 
   const handleClose = () => {
-    handleReset();
+    reset();
     onClose();
   };
 
-  if (!pack) return null;
-
-  const tier = packTierTheme(pack.tier);
-  const resultTheme = packPull ? getPullTheme(packPull) : null;
-  const ranges = activePackRanges(pack, boosted);
-
-  const getRarityColor = (rarity?: string) => {
-    const r = (rarity || '').toLowerCase();
-    if (r.includes('secret') || r.includes('rainbow'))
-      return 'from-yellow-400 via-pink-400 to-purple-400';
-    if (r.includes('ultra')) return 'from-purple-400 to-pink-400';
-    if (r.includes('holo')) return 'from-blue-400 to-purple-400';
-    if (r.includes('rare')) return 'from-yellow-400 to-orange-400';
-    if (r.includes('uncommon')) return 'from-green-400 to-blue-400';
-    return 'from-gray-400 to-gray-500';
+  const handleSave = () => {
+    if (!revealedPull || !revealedKey) return;
+    // add() counts only new entries and returns 0 when the browser refuses the
+    // write, so the collection itself says whether the pull is now kept.
+    const kept =
+      collection.add([fromResolvedPull(revealedPull)]) > 0 || collection.has(revealedKey);
+    setSaved(kept);
+    setSaveRefused(!kept);
   };
 
-  const stage: 'prep' | 'opening' | 'reveal' | 'results' =
-    showResults && packPull ? 'results' : packPull ? 'reveal' : isOpening ? 'opening' : 'prep';
-
   const footer =
-    stage === 'prep' ? (
-      <button
-        type="button"
-        onClick={handleOpenPack}
-        className={cn(
-          'flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r px-4 py-4 text-lg font-black text-white shadow-lg transition-all sm:text-xl',
-          tier.gradient
-        )}
-      >
-        {boosted ? <Zap className="h-6 w-6 shrink-0" /> : <Sparkles className="h-6 w-6 shrink-0" />}
-        {boosted ? 'RIP IT BOOSTED!' : 'RIP IT OPEN!'}
-      </button>
-    ) : stage === 'results' ? (
-      <div className="mx-auto flex w-full max-w-lg items-stretch gap-3 sm:gap-4">
+    phase.name === 'prep' ? (
+      <div className="flex w-full flex-col gap-1.5">
         <button
           type="button"
-          onClick={handleAddAllToVault}
-          className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-primary-foreground shadow-glow-accent transition-colors hover:bg-accent-hover active:scale-[0.98]"
+          onClick={() => opening.open(pack, modeName)}
+          disabled={!canOpen}
+          className="btn-primary h-12 w-full justify-center text-[15px]"
         >
-          <Vault className="h-4 w-4 shrink-0" aria-hidden="true" />
-          Add to Vault
+          {boosted ? 'Rip it open, boosted' : 'Rip it open'}
+        </button>
+        {!canOpen ? (
+          <p className="text-center text-[12.5px] text-ink-muted">
+            No card in the pool fits this pack’s brackets right now.
+          </p>
+        ) : null}
+      </div>
+    ) : phase.name === 'results' ? (
+      <div className="mx-auto flex w-full max-w-lg flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-stretch">
+        {saveRefused ? (
+          <p role="alert" className="w-full text-[12.5px] text-loss sm:basis-full">
+            This browser refused the save, so the pull was not kept.
+          </p>
+        ) : null}
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={saved}
+          className="btn-secondary h-11 w-full shrink-0 justify-center sm:w-auto sm:flex-1"
+        >
+          {saved ? (
+            <Check className="h-4 w-4 shrink-0" aria-hidden />
+          ) : (
+            <BookmarkPlus className="h-4 w-4 shrink-0" aria-hidden />
+          )}
+          {saved ? 'In your simulated collection' : 'Save to simulated collection'}
         </button>
         <button
           type="button"
-          onClick={handleReset}
-          className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-default bg-surface-raised px-4 py-3 text-sm font-bold text-ink-primary transition-colors hover:border-border-strong hover:bg-surface-hover active:scale-[0.98]"
+          onClick={() => opening.open(pack, modeName)}
+          disabled={!canOpen}
+          className="btn-primary h-11 w-full shrink-0 justify-center sm:w-auto sm:flex-1"
         >
-          <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-          Rip Again
+          Open another
         </button>
       </div>
     ) : null;
@@ -249,221 +254,269 @@ export const PackOpeningModal: React.FC<PackOpeningModalProps> = ({
       size="pack"
       variant="stage"
       footer={footer}
-      className={cn(stage === 'results' && resultTheme?.modalRing)}
+      ariaLabel={`${pack.name}, simulated pack`}
     >
-      <AnimatePresence>
-        {showFlash && (
-          <motion.div
-            initial={{ opacity: 0.9 }}
-            animate={{ opacity: 0 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.25 }}
-            className="pointer-events-none absolute inset-0 z-50"
-            style={{
-              background:
-                'radial-gradient(circle at center, rgba(255,255,255,0.8) 0%, transparent 70%)',
-            }}
-          />
-        )}
-      </AnimatePresence>
-
-      <div className={cn('relative h-full', screenShake && 'animate-screen-shake')}>
-        {stage === 'prep' && (
-          <div className="flex h-full flex-col justify-start gap-5 pb-2 sm:gap-6">
+      <div className="relative h-full">
+        {phase.name === 'prep' && (
+          <div className="flex h-full flex-col justify-start gap-5 pb-2">
             <div>
-              <p className={cn('text-[12.5px] font-semibold', tier.text)}>{pack.tier}</p>
-              <h2 className="mt-1 text-3xl font-semibold text-ink-primary sm:text-4xl">
+              <p className="text-[12.5px] text-ink-muted">Simulated · play money</p>
+              <h2 className="mt-1 font-display text-[28px] font-medium leading-tight">
                 {pack.name}
               </h2>
-              <p className="mt-1 text-lg font-semibold tabular-nums text-ink-secondary">
-                {formatCurrency(pack.price)} per rip
-              </p>
-              <p className="mt-2 text-sm text-ink-muted">
-                {pack.cardsPerPack} pull
-                <span className="mx-2 text-ink-muted/50">·</span>
-                EV {formatCurrency(pack.averageValue)}
-                {pack.boostedValueRanges ? (
-                  <>
-                    <span className="mx-2 text-ink-muted/50">·</span>
-                    Boosted available
-                  </>
-                ) : null}
+              <p className="mt-1 font-mono text-[17px] tabular-nums text-ink-secondary">
+                {formatCurrency(pack.priceCents / 100)}
+                <span className="ml-1.5 font-sans text-[13px] text-ink-muted">
+                  per pack · {pack.cardsPerPack} card{pack.cardsPerPack === 1 ? '' : 's'}
+                </span>
               </p>
             </div>
 
-            <PackOddsTable
-              ranges={ranges}
-              tierTheme={tier}
-              boosted={boosted}
-              isOnePiece={isOnePiece}
-            />
-
-            {pack.boostedValueRanges && (
-              <label className="flex w-full cursor-pointer select-none items-center justify-between gap-3 rounded-xl border border-neon-amber/30 bg-accent-muted/60 px-4 py-3 transition-colors hover:bg-accent-muted">
-                <div className="flex items-center gap-2.5">
-                  <Zap className="h-5 w-5 shrink-0 text-neon-amber" />
-                  <div>
-                    <p className="text-sm font-semibold text-ink-primary">Boosted</p>
-                    <p className="text-[11px] text-ink-muted">
-                      Lower floor, higher grail chance — same price
-                    </p>
-                  </div>
-                </div>
-                <div className="relative shrink-0">
-                  <input
-                    type="checkbox"
-                    className="peer sr-only"
-                    checked={boosted}
-                    onChange={(e) => setBoosted(e.target.checked)}
-                  />
-                  <div className="h-6 w-11 rounded-full bg-surface-hover transition-colors peer-checked:bg-neon-amber" />
-                  <div className="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-5" />
-                </div>
-              </label>
-            )}
-          </div>
-        )}
-
-        {stage === 'opening' && (
-          <div className="flex h-full flex-col items-center justify-center gap-6 pb-2">
-            <div className="relative">
-              <div className="absolute inset-0 rounded-xl bg-gradient-accent opacity-40 blur-2xl motion-safe:animate-pulse" />
-              <div
-                className={cn(
-                  'relative rounded-xl bg-gradient-to-br p-10 shadow-2xl sm:p-12 motion-safe:animate-bounce',
-                  tier.gradient
-                )}
-              >
-                <Sparkles
-                  className="h-20 w-20 text-white motion-safe:animate-spin sm:h-24 sm:w-24"
-                  aria-hidden="true"
-                />
+            <dl className="grid grid-cols-3 gap-3 border-y border-rule py-3 text-[12.5px]">
+              <div>
+                <dt className="text-ink-muted">Average pull</dt>
+                <dd className="font-mono text-[15px] tabular-nums">
+                  {mode.expectedValueCents != null
+                    ? formatCurrency(mode.expectedValueCents / 100)
+                    : '—'}
+                </dd>
               </div>
+              <div>
+                <dt className="text-ink-muted">
+                  <BeatsSwatch />
+                  Beats the price
+                </dt>
+                <dd className="font-mono text-[15px] tabular-nums">
+                  {mode.beatCostPercent != null ? formatChance(mode.beatCostPercent) : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-ink-muted">Typical result</dt>
+                <dd
+                  className={cn(
+                    'font-mono text-[15px] tabular-nums',
+                    mode.net && (mode.net.p50Cents >= 0 ? 'text-gain' : 'text-loss')
+                  )}
+                >
+                  {mode.net ? formatCurrency(mode.net.p50Cents / 100, { signed: true }) : '—'}
+                </dd>
+              </div>
+            </dl>
+            <PackRateStrip brackets={mode.brackets} priceCents={pack.priceCents} />
+            <p className="-mt-2 text-[12px] text-ink-muted">
+              {mode.expectedValueCents != null && mode.net
+                ? `Worked out exactly from the odds below and today’s pool. One pull in ten nets ${formatCurrency(mode.net.p10Cents / 100, { signed: true })} or worse, one in ten ${formatCurrency(mode.net.p90Cents / 100, { signed: true })} or better.`
+                : summary.poolKnown
+                  ? 'No card in the pool fits this pack right now, so there is nothing to average.'
+                  : 'These figures appear once the card pool has loaded. Until then they are unknown, not zero.'}
+            </p>
+
+            <div>
+              <h3 className="text-h3 mb-1.5">
+                Pull rates{boosted ? ', boosted' : ''}
+                <span className="ml-2 font-normal text-ink-muted">
+                  {formatBracketRange(summary.floorCents, summary.topCents)}
+                </span>
+              </h3>
+              <PackOddsTable
+                mode={mode}
+                pool={catalog.pool}
+                slabs={catalog.slabs}
+                boosted={boosted}
+                packName={pack.name}
+              />
             </div>
-            <div className="text-center">
-              <p className="text-shimmer animate-text-shimmer text-2xl font-black sm:text-3xl">
-                OPENING PACK...
-              </p>
-              <p className="mt-2 text-ink-muted">Rolling the odds...</p>
-            </div>
-            <button type="button" onClick={handleSkip} className="btn-secondary">
-              <FastForward className="h-4 w-4" aria-hidden="true" />
-              Skip animation
-            </button>
+
+            <label
+              htmlFor="pack-modal-boost"
+              className="flex cursor-pointer items-center justify-between gap-3 border-t border-rule pt-3 text-[13px]"
+            >
+              <span className="font-medium">
+                Boosted odds
+                <span
+                  id="pack-modal-boost-hint"
+                  className="block text-[12px] font-normal text-ink-muted"
+                >
+                  Same price, lower floor, higher ceiling
+                </span>
+              </span>
+              <input
+                id="pack-modal-boost"
+                type="checkbox"
+                role="switch"
+                aria-describedby="pack-modal-boost-hint"
+                className="h-5 w-9 cursor-pointer accent-[var(--accent)]"
+                checked={boosted}
+                onChange={(event) => setBoosted(event.target.checked)}
+              />
+            </label>
           </div>
         )}
 
-        {stage === 'reveal' && packPull && (
+        {phase.name === 'rolling' && (
+          <div className="flex h-full flex-col items-center justify-center gap-6 pb-2">
+            <SealedPack
+              opening
+              name={pack.name}
+              priceCents={pack.priceCents}
+              cardsPerPack={pack.cardsPerPack}
+              boosted={boosted}
+              className="w-[min(46vw,10.5rem)]"
+            />
+            <div className="max-w-[44ch] text-center" role="status" aria-live="polite">
+              <p className="text-h1">Opening pack…</p>
+              <p className="mt-2 text-[13.5px] text-ink-secondary">
+                {phase.warming
+                  ? warmingMessage(phase.warming)
+                  : phase.slow
+                    ? 'This is taking longer than usual. You can keep waiting or cancel.'
+                    : 'Drawing your card.'}
+              </p>
+              {opening.skipRequested ? (
+                <p className="mt-1 text-[12.5px] text-ink-muted">
+                  Animation skipped. The result shows the moment it arrives.
+                </p>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={opening.skip}
+                disabled={opening.skipRequested}
+                className="btn-secondary h-11 sm:h-9"
+              >
+                <FastForward className="h-4 w-4" aria-hidden />
+                {opening.skipRequested ? 'Animation skipped' : 'Skip animation'}
+              </button>
+              <button type="button" onClick={opening.cancel} className="btn-ghost h-11 sm:h-9">
+                <X className="h-4 w-4" aria-hidden />
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {phase.name === 'failed' && (
+          <div className="flex h-full flex-col items-center justify-center gap-5 pb-2">
+            <div role="alert" className="max-w-[48ch] border-l-2 border-loss py-1 pl-3">
+              <p className="text-[15px] font-medium text-ink-primary">
+                {failureCopy(phase.error).title}
+              </p>
+              <p className="mt-1 text-[13px] text-ink-secondary">{failureCopy(phase.error).body}</p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {phase.error.retryable ? (
+                <button type="button" onClick={opening.retry} className="btn-primary h-11 sm:h-9">
+                  <RotateCcw className="h-4 w-4" aria-hidden />
+                  Try again
+                </button>
+              ) : null}
+              <button type="button" onClick={opening.cancel} className="btn-secondary h-11 sm:h-9">
+                Back to the pack
+              </button>
+            </div>
+          </div>
+        )}
+
+        {phase.name === 'reveal' && revealedPull && (
           <div className="relative flex h-full flex-col">
-            <button
-              type="button"
-              onClick={() => {
-                handleSkip();
-                if (use3D) setShowResults(true);
-              }}
-              className="absolute right-0 top-0 z-20 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-default bg-surface-overlay/90 px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink-primary"
-            >
-              <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
-              Skip
-            </button>
-            <h3 className="text-shimmer animate-text-shimmer mb-4 shrink-0 text-center text-2xl font-bold sm:text-3xl">
-              {packPull.pullKind === 'slab'
-                ? `${packPull.grader || 'PSA'} ${packPull.grade || '10'} SLAB PULLED`
-                : 'YOU PULLED'}
-            </h3>
+            <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
+              <h3 className="text-h1" role="status" aria-live="polite">
+                {revealedPull.kind === 'slab'
+                  ? `${revealedPull.grader || 'PSA'} ${revealedPull.grade || '10'} slab pulled`
+                  : 'You pulled'}
+                <span className="sr-only">: {pullAnnouncement(revealedPull)}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={opening.skip}
+                className="btn-secondary h-11 shrink-0 sm:h-9"
+              >
+                <FastForward className="h-4 w-4" aria-hidden />
+                Skip
+              </button>
+            </div>
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
               {use3D ? (
                 <Suspense
                   fallback={
-                    <div className="flex h-full min-h-[400px] w-full items-center justify-center">
-                      <div className="h-12 w-12 animate-spin rounded-full border-2 border-border-default border-t-accent" />
-                    </div>
+                    <SealedPack
+                      name={pack.name}
+                      priceCents={pack.priceCents}
+                      cardsPerPack={pack.cardsPerPack}
+                      boosted={boosted}
+                      className="w-[min(46vw,10.5rem)]"
+                    />
                   }
                 >
                   <PackOpeningScene
-                    tier={packPull.pack.tier}
-                    cardImages={packPull.cards.map((card) => card.images?.small ?? null)}
-                    cardRarities={packPull.cards.map((card) => card.rarity ?? '')}
-                    onComplete={() => setShowResults(true)}
-                    glamourLevel={(() => {
-                      const ratio = packPull.totalValue / packPull.pack.price;
-                      if (ratio >= 4) return 'god';
-                      if (ratio >= 2) return 'legendary';
-                      if (ratio >= 1.5) return 'amazing';
-                      if (ratio >= 1.1) return 'good';
-                      return 'normal';
-                    })()}
+                    tier={pack.tier}
+                    cardImages={[revealedPull.card.images?.small ?? null]}
+                    cardRarities={[revealedPull.card.rarity ?? '']}
+                    onComplete={opening.finishReveal}
+                    glamourLevel={glamourLevel(revealedPull)}
                   />
                 </Suspense>
               ) : (
-                <div className="flex items-end justify-center gap-2 overflow-x-auto px-2 pb-4">
-                  {packPull.cards.map((card, index) => {
-                    const price =
-                      packPull.totalValue || card.marketPrice || pokemonApi.extractCardPrice(card);
-                    const isSlab = packPull.pullKind === 'slab';
-                    const revealed = index < revealedCards;
-                    const fanRotate = (index - (packPull.cards.length - 1) / 2) * 12;
-                    const fanX = (index - (packPull.cards.length - 1) / 2) * 24;
-
-                    return (
-                      <motion.div
-                        key={index}
-                        initial={{ opacity: 0, y: 80, rotate: 0, scale: 0.6 }}
-                        animate={
-                          revealed
-                            ? { opacity: 1, y: 0, rotate: fanRotate, x: fanX, scale: 1 }
-                            : { opacity: 0, y: 80, scale: 0.5 }
-                        }
-                        transition={{ type: 'spring', stiffness: 260, damping: 22 }}
-                        className="origin-bottom"
-                        style={{ zIndex: index }}
+                <motion.figure
+                  initial={{ opacity: 0, y: 16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: MOTION.travel / 1000, ease: [0.23, 1, 0.32, 1] }}
+                  className="flex w-[min(60vw,15rem)] flex-col items-center gap-3"
+                  data-testid="pack-reveal-2d"
+                >
+                  <Artwork
+                    card={{
+                      id: revealedPull.card.id,
+                      name: revealedPull.card.name,
+                      images: revealedPull.card.images ?? null,
+                      number: revealedPull.card.number ?? null,
+                      set: revealedPull.card.set
+                        ? { id: revealedPull.card.set.id, name: revealedPull.card.set.name }
+                        : null,
+                    }}
+                    size="large"
+                    priority
+                  />
+                  <figcaption className="text-center">
+                    <span className="block font-display text-[20px] leading-tight">
+                      {revealedPull.card.name}
+                    </span>
+                    <span className="mt-1 block font-mono text-[17px] tabular-nums">
+                      {formatCurrency(revealedPull.valueCents / 100)}
+                      <span
+                        className={cn(
+                          'ml-2 text-[13px]',
+                          versusPrice(revealedPull).tone === 'gain' && 'text-gain',
+                          versusPrice(revealedPull).tone === 'loss' && 'text-loss'
+                        )}
                       >
-                        <div className="relative">
-                          <div
-                            className={cn(
-                              'absolute -inset-4 rounded-xl bg-gradient-to-r opacity-60 blur-2xl motion-safe:animate-pulse',
-                              isSlab
-                                ? 'from-amber-400 via-yellow-300 to-orange-500'
-                                : getRarityColor(card.rarity)
-                            )}
-                          />
-                          <PackPullCardDisplay
-                            card={card}
-                            isSlab={isSlab}
-                            rarityClassName={getRarityColor(card.rarity)}
-                            size="reveal"
-                            showSlabEffects={isSlab}
-                            grader={packPull.grader}
-                            grade={packPull.grade}
-                            imageClassName="h-auto max-h-[min(60vh,500px)] w-auto max-w-[min(75vw,22rem)]"
-                          />
-                          <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1">
-                            <div
-                              className={cn(
-                                'rounded-full px-4 py-2 text-lg font-black shadow-lg',
-                                price > packPull.pack.price
-                                  ? 'bg-gain text-primary-foreground'
-                                  : 'bg-loss text-primary-foreground'
-                              )}
-                            >
-                              ${price.toFixed(2)}
-                            </div>
-                          </div>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
-                </div>
+                        {versusPrice(revealedPull).label}
+                      </span>
+                    </span>
+                  </figcaption>
+                </motion.figure>
               )}
             </div>
           </div>
         )}
 
-        {stage === 'results' && packPull && (
-          <PackPullResults
-            packPull={packPull}
-            rarityClassName={getRarityColor(packPull.cards[0]?.rarity)}
-          />
+        {phase.name === 'results' && revealedPull && (
+          <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto">
+            <PackPullSheet pull={revealedPull} />
+            <p className="shrink-0 text-[12.5px] text-ink-muted" role="status" aria-live="polite">
+              <span className="sr-only">You pulled {pullAnnouncement(revealedPull)} </span>
+              Rolled the{' '}
+              <span className="font-mono tabular-nums">
+                {formatBracketRange(revealedPull.bracket.minCents, revealedPull.bracket.maxCents)}
+              </span>{' '}
+              bracket, a {formatChance(revealedPull.bracket.effectivePercent)} chance.
+              {revealedPull.repeatedBracket
+                ? ' You had already pulled every card in this bracket this session, so this one is a repeat.'
+                : ''}{' '}
+              Simulated pulls stay out of your vault.
+            </p>
+          </div>
         )}
       </div>
     </Modal>

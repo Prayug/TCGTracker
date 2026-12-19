@@ -109,7 +109,6 @@ export function PortfolioVisualization({
           </dl>
         </div>
         <BuildTimeline cards={cards} highlight={highlight} />
-        <ActualPerformance />
       </section>
 
       <CostReview
@@ -478,36 +477,6 @@ function BuildTimeline({ cards, highlight }: { cards: VaultCard[]; highlight: st
           Recorded cost
         </span>
       </p>
-    </div>
-  );
-}
-
-/**
- * Actual performance needs the collection's value recorded on past dates.
- * No such history is stored, so this says so instead of drawing a line from
- * today's prices that would look like one.
- */
-function ActualPerformance() {
-  return (
-    <div className="mt-5 flex flex-wrap items-start gap-3 rounded-xl border border-dashed border-border-strong px-4 py-3">
-      <svg viewBox="0 0 40 24" className="mt-0.5 h-6 w-10 shrink-0 text-ink-muted" aria-hidden>
-        <path d="M2 20h36" stroke="currentColor" strokeOpacity=".4" />
-        <path
-          d="M2 16l8-3 7 4 8-9 6 3 7-6"
-          fill="none"
-          stroke="currentColor"
-          strokeDasharray="2 3"
-          strokeLinecap="round"
-        />
-      </svg>
-      <div className="min-w-0 flex-1">
-        <p className="text-[13.5px] font-medium">Actual performance</p>
-        <p className="text-[12.5px] text-ink-muted">
-          Shown once your collection’s value has been recorded over time. No past valuations are
-          stored yet, so the chart above is growth by purchase date at today’s prices, not a record
-          of what the collection was worth.
-        </p>
-      </div>
     </div>
   );
 }

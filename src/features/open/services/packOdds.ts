@@ -96,15 +96,58 @@ export interface BoxBudget {
   SAA: number;
 }
 
-/** Soft expected count: floor + Bernoulli fraction, then ±1 noise (~15%). */
+/**
+ * Soft expected count: floor + Bernoulli fraction, then ±1 noise (~15%).
+ *
+ * The noise is only applied to a count of one or more. At zero the downward
+ * step would be clipped while the upward one was kept, which pushed fractional
+ * rates (a third of a Leader Alt Art per box) well above the disclosed figure.
+ */
 export function softCount(expected: number, rng: Rng): number {
   if (expected <= 0) return 0;
   const base = Math.floor(expected);
   let n = base + (rng() < expected - base ? 1 : 0);
-  if (rng() < 0.15) {
+  if (n >= 1 && rng() < 0.15) {
     n += rng() < 0.5 ? -1 : 1;
   }
-  return Math.max(0, n);
+  return n;
+}
+
+/** A repeatable generator: the same seed always yields the same sequence. */
+export function seededRng(seed: string): Rng {
+  // cyrb128 spreads the string over four words; sfc32 walks them.
+  let h1 = 1779033703;
+  let h2 = 3144134277;
+  let h3 = 1013904242;
+  let h4 = 2773480762;
+  for (let i = 0; i < seed.length; i++) {
+    const k = seed.charCodeAt(i);
+    h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
+    h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
+    h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
+    h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
+  }
+  h1 = Math.imul(h3 ^ (h1 >>> 18), 597399067);
+  h2 = Math.imul(h4 ^ (h2 >>> 22), 2869860233);
+  h3 = Math.imul(h1 ^ (h3 >>> 17), 951274213);
+  h4 = Math.imul(h2 ^ (h4 >>> 19), 2716044179);
+  let a = (h1 ^ h2 ^ h3 ^ h4) >>> 0;
+  let b = (h2 ^ h1) >>> 0;
+  let c = (h3 ^ h1) >>> 0;
+  let d = (h4 ^ h1) >>> 0;
+  return () => {
+    a |= 0;
+    b |= 0;
+    c |= 0;
+    d |= 0;
+    const t = (((a + b) | 0) + d) | 0;
+    d = (d + 1) | 0;
+    a = b ^ (b >>> 9);
+    b = (c + (c << 3)) | 0;
+    c = (c << 21) | (c >>> 11);
+    c = (c + t) | 0;
+    return (t >>> 0) / 4294967296;
+  };
 }
 
 /**
@@ -186,6 +229,34 @@ export function fanCardsForPack(pack: OpenedPack): PullCard[] {
 
 export function packMarketValue(pack: OpenedPack): number {
   return fanCardsForPack(pack).reduce((sum, c) => sum + (c.marketPrice ?? 0), 0);
+}
+
+export interface CardsValue {
+  /** Sum of the priced cards in whole cents; null when none of them has a price. */
+  cents: number | null;
+  priced: number;
+  /** Cards with no market price. They are counted here, never read as $0. */
+  unpriced: number;
+}
+
+/** What a group of pulled cards is worth, keeping unpriced cards apart from the sum. */
+export function valueOfCards(
+  cards: ReadonlyArray<Pick<PullCard, 'marketPrice'> | null | undefined>
+): CardsValue {
+  let cents = 0;
+  let priced = 0;
+  let unpriced = 0;
+  for (const card of cards) {
+    if (!card) continue;
+    const price = card.marketPrice;
+    if (price != null && Number.isFinite(price) && price > 0) {
+      cents += Math.round(price * 100);
+      priced += 1;
+    } else {
+      unpriced += 1;
+    }
+  }
+  return { cents: priced > 0 ? cents : null, priced, unpriced };
 }
 
 function poolForHit(pools: RarityPools, rarity: OpRarity): PullCard[] {

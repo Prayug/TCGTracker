@@ -48,14 +48,15 @@ def tcg_overall(
     category_points: dict[str, int | None],
     *,
     ceiling: int | None = None,
-) -> int:
+) -> int | None:
     """
     Bottleneck 0–1000 score. Missing/withheld categories do not pull the
-    number down — they widen uncertainty at a higher layer.
+    number down — they widen uncertainty at a higher layer. With nothing
+    measured there is no score: the result is None, not a middle value.
     """
     usable = [v for v in category_points.values() if v is not None]
     if not usable:
-        return 500
+        return None
     avg = sum(usable) / len(usable)
     worst = min(usable)
     overall = int(round(avg * 0.25 + worst * 0.75))

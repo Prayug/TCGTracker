@@ -5,7 +5,11 @@ import { logger } from '../utils/logger';
  * Safe retention policies.
  *
  * Price history is NEVER truncated below MIN_PRICE_HISTORY_DAYS — long-horizon
- * models and backtests depend on it. Prediction runs are pruned to the last N.
+ * models and backtests depend on it, and that floor is a floor, not permission
+ * to delete older research data. Prediction runs are the original forecast
+ * decisions that replays and forward tests are scored against, so the
+ * scheduled policy keeps all of them; pruning them, like pruning price
+ * history, only happens when a caller explicitly opts in.
  */
 
 export const MIN_PRICE_HISTORY_DAYS = 400;
@@ -30,6 +34,7 @@ export interface RetentionResult {
   deletedDataQualityRows: number;
   priceHistoryPruned: number;
   skippedPricePruneReason?: string;
+  skippedPredictionPruneReason?: string;
 }
 
 /**
@@ -114,14 +119,92 @@ export async function pruneDataQualityChecks(
   return result.changes;
 }
 
+export interface RetentionEstimate {
+  /** Prediction runs (with their predictions) an opted-in prune would delete. */
+  predictionRunsBeyondKeep: number;
+  /** Data-quality check rows the nightly policy will delete. */
+  dataQualityRowsBeyondKeep: number;
+  /** Price history rows an opted-in prune would delete; never below the 400-day floor. */
+  priceHistoryRowsBeyondFloor: number;
+  /** The first date an opted-in price prune would keep, or null when it would keep everything. */
+  priceHistoryCutoff: string | null;
+}
+
+/**
+ * Dry run: what each policy would delete, counted without deleting anything.
+ * Use it before opting in to either prune.
+ */
+export async function estimateRetention(options?: {
+  keepPredictionRuns?: number;
+  keepPriceHistoryDays?: number;
+  keepDataQualityDays?: number;
+}): Promise<RetentionEstimate> {
+  const keepRuns = options?.keepPredictionRuns ?? DEFAULT_PREDICTION_RUNS_TO_KEEP;
+  const cutoffRun = await get<{ id: number }>(
+    `SELECT id FROM prediction_runs ORDER BY id DESC LIMIT 1 OFFSET ?`,
+    [Math.max(0, keepRuns - 1)]
+  );
+  const runs = cutoffRun?.id
+    ? await get<{ n: number }>(`SELECT COUNT(*) AS n FROM prediction_runs WHERE id < ?`, [
+        cutoffRun.id,
+      ])
+    : undefined;
+
+  const dq = await get<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM data_quality_checks WHERE checked_at < datetime('now', ?)`,
+    [`-${options?.keepDataQualityDays ?? DEFAULT_DATA_QUALITY_DAYS_TO_KEEP} days`]
+  );
+
+  const effectiveKeep = Math.max(
+    options?.keepPriceHistoryDays ?? MIN_PRICE_HISTORY_DAYS,
+    MIN_PRICE_HISTORY_DAYS
+  );
+  const span = await get<{ days: number; maxDate: string | null }>(
+    `SELECT CAST(julianday(MAX(date)) - julianday(MIN(date)) AS INTEGER) AS days,
+            MAX(date) AS maxDate
+     FROM price_history`
+  );
+  let priceHistoryRowsBeyondFloor = 0;
+  let priceHistoryCutoff: string | null = null;
+  if (span?.maxDate && (span.days ?? 0) > effectiveKeep) {
+    const cutoff = await get<{ d: string }>(`SELECT date(?, ?) AS d`, [
+      span.maxDate,
+      `-${effectiveKeep} days`,
+    ]);
+    if (cutoff?.d) {
+      priceHistoryCutoff = cutoff.d;
+      const rows = await get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM price_history WHERE date < ?`,
+        [cutoff.d]
+      );
+      priceHistoryRowsBeyondFloor = rows?.n ?? 0;
+    }
+  }
+
+  return {
+    predictionRunsBeyondKeep: runs?.n ?? 0,
+    dataQualityRowsBeyondKeep: dq?.n ?? 0,
+    priceHistoryRowsBeyondFloor,
+    priceHistoryCutoff,
+  };
+}
+
 export async function runRetentionPolicies(options?: {
   keepPredictionRuns?: number;
+  /** Delete prediction runs older than the newest `keepPredictionRuns`. Off by default. */
+  prunePredictionRuns?: boolean;
   keepPriceHistoryDays?: number;
   prunePriceHistory?: boolean;
 }): Promise<RetentionResult> {
-  const deletedPredictionRuns = await pruneOldPredictionRuns(
-    options?.keepPredictionRuns ?? DEFAULT_PREDICTION_RUNS_TO_KEEP
-  );
+  let deletedPredictionRuns = 0;
+  let skippedPredictionPruneReason: string | undefined =
+    'forecast decisions are kept (prunePredictionRuns not set)';
+  if (options?.prunePredictionRuns) {
+    deletedPredictionRuns = await pruneOldPredictionRuns(
+      options.keepPredictionRuns ?? DEFAULT_PREDICTION_RUNS_TO_KEEP
+    );
+    skippedPredictionPruneReason = undefined;
+  }
   const deletedDataQualityRows = await pruneDataQualityChecks();
 
   let priceHistoryPruned = 0;
@@ -139,5 +222,6 @@ export async function runRetentionPolicies(options?: {
     deletedDataQualityRows,
     priceHistoryPruned,
     skippedPricePruneReason,
+    skippedPredictionPruneReason,
   };
 }

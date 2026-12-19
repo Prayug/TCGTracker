@@ -52,8 +52,9 @@ const all = <T>(sql: string, params: unknown[] = []): Promise<T[]> =>
     getDb().all(sql, params, (err, rows) => (err ? reject(err) : resolve((rows || []) as T[])));
   });
 
+/** 144 random bits: a link nobody can guess or enumerate. Older 72-bit links still resolve. */
 function newShareToken(): string {
-  return randomBytes(9).toString('base64url');
+  return randomBytes(18).toString('base64url');
 }
 
 function rowToRecord(row: TradeRow): TradeRecord {
@@ -119,7 +120,12 @@ export async function upsertTrade(input: {
     }
   }
 
-  const id = input.id || randomBytes(16).toString('hex');
+  // An id that already belongs to another account (a copied share link carries
+  // the owner's id) is never reused: the caller gets a trade of their own.
+  const taken = input.id
+    ? await get<{ id: string }>(`SELECT id FROM trades WHERE id = ?`, [input.id])
+    : undefined;
+  const id = input.id && !taken ? input.id : randomBytes(16).toString('hex');
   const shareToken = newShareToken();
   await run(
     `INSERT INTO trades (id, user_id, share_token, title, game, payload_json, give_total, get_total)

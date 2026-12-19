@@ -105,7 +105,7 @@ export function BacktestPanel({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
                 <MetricCard
                   label="Market Avg Return"
                   value={
@@ -136,19 +136,11 @@ export function BacktestPanel({
                   }
                   positive={latest.avoidAvgReturn != null && latest.avoidAvgReturn < 0}
                 />
-                <MetricCard
-                  label="Sharpe Ratio"
-                  value={latest.sharpeRatio != null ? latest.sharpeRatio.toFixed(2) : 'N/A'}
-                  positive={latest.sharpeRatio != null && latest.sharpeRatio > 1}
-                />
-                <MetricCard
-                  label="Max Drawdown"
-                  value={
-                    latest.maxDrawdown != null ? `${(latest.maxDrawdown * 100).toFixed(1)}%` : 'N/A'
-                  }
-                  positive={latest.maxDrawdown != null && latest.maxDrawdown < 0.2}
-                />
               </div>
+              <p className="text-meta text-ink-muted">
+                No Sharpe ratio or drawdown: one cutoff scores every card over the same window, so
+                there is no run of periods to measure them on.
+              </p>
 
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
                 <MetricCard

@@ -1,14 +1,21 @@
+import { cost } from '@tcgtracker/shared';
 import { getDb } from '../db/database';
 import { classifySetEra, ERA_GROUPS, getEraLabel } from '../utils/setEra';
 import { setsSharePrintFamily } from '../utils/setPrintFamily';
 import { blendSlabMarketMark } from './slabMarketMark';
 
 /**
- * Grade-worthiness = after-fee PSA 10 net ROI × gem ease.
+ * Grade-worthiness = net return on a PSA 10 outcome x gem ease.
  *
- * PSA Value Bulk / Value / Value Plus / Value Max are paused (as of Jun 2026),
- * so the live floor is Regular (~$79.99). Cheap raw cards with modest PSA 10
- * tags often fail the fee hurdle and are filtered out.
+ * Every dollar figure comes from the shared cost engine (`cost.quoteGradeDecision`)
+ * with its default assumptions: buy the raw card at market, pay the grading
+ * fee, shipping both ways and insurance, then sell the slab after marketplace
+ * fees and postage. The PSA fee schedule is an editable estimate with a date,
+ * not PSA's current price list. Cheap raw cards with modest PSA 10 prices fail
+ * the cost hurdle and are filtered out.
+ *
+ * "Gem ease" is the share of already-graded copies that are 10s. It ranks
+ * cards against each other; it is not the chance that any one raw copy gems.
  */
 
 export type GradeWorthinessSort = 'score' | 'netProfit' | 'netRoi' | 'gemEase' | 'scarce';
@@ -38,21 +45,33 @@ export interface GradeWorthinessRow {
   premium: number;
   premiumPct: number;
   multiple: number;
-  /** Estimated PSA grading fee for declared value ≈ PSA 10 price */
+  /** PSA 9 sold guide, when there is a verified one. */
+  psa9Price: number | null;
+  /** Estimated PSA service fee plus insurance, declared at the PSA 10 price. */
   gradingFee: number;
   gradingTier: string;
-  /** raw + grading fee */
+  /** Every grading cost for the card: fee, shipping both ways, insurance. */
+  gradingCost: number;
+  /** Cash out: the raw card, shipping on it, and the grading costs. */
   costBasis: number;
-  /** PSA 10 − raw − fee */
+  /** PSA 10 sale after selling fees and postage, less `costBasis`. */
   netProfit: number;
-  /** netProfit / costBasis × 100 */
+  /** netProfit / costBasis × 100. The denominator is all cash paid out. */
   netRoiPct: number;
+  /** What a PSA 10 nets over selling the raw card now, after costs on both sides. */
+  gradingAdvantage: number;
   psa10Pop: number;
   psa9Pop: number | null;
   psaTotal: number;
   gemRatePct: number;
-  /** Fee / (PSA10 − raw) — gem rate needed to break even vs selling raw */
+  /**
+   * Chance of a 10 at which submitting matches selling raw, in a two-outcome
+   * case: a 10, or else the result named by `breakEvenMiss`. A bar to clear,
+   * not a forecast for any copy.
+   */
   breakEvenGemRatePct: number;
+  /** What a miss is assumed to sell for: the PSA 9 price, or a slab at the raw price. */
+  breakEvenMiss: 'psa9' | 'raw-price';
   soldListings: number;
   /** Composite score (not hard-capped at 100 for typical cards) */
   score: number;
@@ -85,6 +104,10 @@ export interface GradeWorthinessFeeContext {
   floorFee: number;
   floorTier: string;
   note: string;
+  /** `editable-estimate` until someone checks the schedule against PSA's dated terms. */
+  status: cost.AssumptionStatus;
+  asOf: string;
+  source: string;
 }
 
 export interface GradeWorthinessResult {
@@ -107,21 +130,26 @@ export interface GradeWorthinessResult {
 const MIN_RAW_PRICE = 5;
 const MIN_PSA_TOTAL = 25;
 const MIN_PREMIUM_PCT = 15;
-/** After fee, require meaningful headroom — e.g. $5 → $80 fails vs ~$80 Regular. */
+/** After every cost, require meaningful headroom: a $5 card with an $80 PSA 10 fails. */
 const MIN_NET_PROFIT = 40;
 const MIN_NET_ROI_PCT = 15;
 
+const PSA_SCHEDULE = cost.PSA_FEE_SCHEDULE_ESTIMATE;
+
 export const PSA_FEE_CONTEXT: GradeWorthinessFeeContext = {
   grader: 'PSA',
-  floorFee: 79.99,
-  floorTier: 'Regular',
-  note: 'PSA Value Bulk / Value tiers paused — Regular ($79.99) is the current floor. Net profit is PSA 10 − raw − fee.',
+  floorFee: cost.fromCents(PSA_SCHEDULE.tiers[0].feeCents),
+  floorTier: PSA_SCHEDULE.tiers[0].name,
+  note: `PSA fees are our estimate as of ${cost.formatAsOf(PSA_SCHEDULE.provenance.asOf)}, not PSA's current price list. Net profit is the PSA 10 sale after selling fees and postage, less the raw card, shipping and every grading cost.`,
+  status: PSA_SCHEDULE.provenance.status,
+  asOf: PSA_SCHEDULE.provenance.asOf,
+  source: PSA_SCHEDULE.provenance.source,
 };
 
 /**
- * Approximate PSA direct trading-card fee for a declared value.
- * Value tiers are treated as unavailable; Regular is the floor.
- * Insurance ≈ 2% of declared value above $499 (common published surcharge).
+ * PSA fee estimate in dollars for a declared value: service fee plus the
+ * insurance estimate. Reads the shared cost engine's schedule; kept for
+ * callers that only need the fee line.
  */
 export function estimatePsaGradingFee(declaredValue: number): {
   fee: number;
@@ -129,28 +157,87 @@ export function estimatePsaGradingFee(declaredValue: number): {
   insurance: number;
   tier: string;
 } {
-  const v = Math.max(0, Number(declaredValue) || 0);
-  let baseFee: number;
-  let tier: string;
-  if (v <= 1499) {
-    baseFee = 79.99;
-    tier = 'Regular';
-  } else if (v <= 2999) {
-    baseFee = 149;
-    tier = 'Express';
-  } else if (v <= 4999) {
-    baseFee = 299;
-    tier = 'Super Express';
-  } else {
-    baseFee = 599;
-    tier = 'Walk-Through';
+  const estimate = cost.gradingFeeEstimateUsd('psa', declaredValue);
+  if (!estimate) throw new Error('The PSA fee schedule has no tier for this declared value.');
+  const { fee, baseFee, insurance, tier } = estimate;
+  return { fee, baseFee, insurance, tier };
+}
+
+export interface WorthinessEconomics {
+  gradingFee: number;
+  gradingTier: string;
+  gradingCost: number;
+  costBasis: number;
+  netProfit: number;
+  netRoiPct: number;
+  gradingAdvantage: number;
+  breakEvenGemRatePct: number;
+  breakEvenMiss: 'psa9' | 'raw-price';
+}
+
+/**
+ * Economics of buying one raw copy at market and submitting it to PSA, for
+ * the outcome where it comes back a 10. Pure: the leaderboard, its tests and
+ * the cross-screen parity tests all call this.
+ *
+ * Returns null when the engine cannot price the submission (no fee tier).
+ */
+export function worthinessEconomics(input: {
+  rawPrice: number;
+  psa10Price: number;
+  psa9Price?: number | null;
+}): WorthinessEconomics | null {
+  // A figure outside the engine's exact range is a bad row, not a price.
+  if (!cost.isWorkableDollars(input.rawPrice) || !cost.isWorkableDollars(input.psa10Price)) {
+    return null;
   }
-  const insurance = v > 499 ? (v - 499) * 0.02 : 0;
+  if (input.psa9Price != null && !cost.isWorkableDollars(input.psa9Price)) return null;
+  const rawCents = cost.toCents(input.rawPrice);
+  const psa9Cents =
+    input.psa9Price != null && input.psa9Price > 0 ? cost.toCents(input.psa9Price) : null;
+  const breakEvenMiss: 'psa9' | 'raw-price' = psa9Cents != null ? 'psa9' : 'raw-price';
+  const { result, input: built } = cost.quoteGradeDecision({
+    position: 'prospective',
+    grader: 'psa',
+    paidPriceCents: rawCents,
+    rawPriceCents: rawCents,
+    outcomes: [
+      { key: '10', label: 'PSA 10', salePriceCents: cost.toCents(input.psa10Price) },
+      // With no PSA 9 price, the stated what-if is a slab that sells for the raw price.
+      { key: 'miss', label: 'Not a 10', salePriceCents: psa9Cents ?? rawCents },
+    ],
+    // Declared at the PSA 10 price whatever the miss is worth.
+    declaredValueCents: cost.toCents(input.psa10Price),
+  });
+  const ten = result.outcomes[0];
+  const flat = cost.gradingCostFor(built.grading, null);
+  if (
+    ten.gradeProfitCents == null ||
+    ten.gradingAdvantageCents == null ||
+    ten.returnOnCash == null ||
+    ten.grading.totalCents == null ||
+    flat.serviceFeeCents == null
+  ) {
+    return null;
+  }
+  const hurdle = cost.minGemProbabilityForDecision(result, '10', 'miss', 'sell-raw');
+  const breakEvenGemRatePct =
+    hurdle == null || hurdle.status === 'impossible' || hurdle.status === 'inverted'
+      ? 100
+      : hurdle.status === 'always'
+        ? 0
+        : hurdle.probabilityPpm / 10_000;
   return {
-    fee: Math.round((baseFee + insurance) * 100) / 100,
-    baseFee,
-    insurance: Math.round(insurance * 100) / 100,
-    tier,
+    gradingFee: cost.fromCents(flat.serviceFeeCents + (flat.insuranceCents ?? 0)),
+    gradingTier:
+      ten.grading.upchargedToTierName ?? ten.grading.tierName ?? PSA_SCHEDULE.tiers[0].name,
+    gradingCost: cost.fromCents(ten.grading.totalCents),
+    costBasis: cost.fromCents(ten.returnOnCash.denominatorCents),
+    netProfit: cost.fromCents(ten.gradeProfitCents),
+    netRoiPct: (ten.returnOnCash.ratioPpm ?? 0) / 10_000,
+    gradingAdvantage: cost.fromCents(ten.gradingAdvantageCents),
+    breakEvenGemRatePct,
+    breakEvenMiss,
   };
 }
 
@@ -195,9 +282,13 @@ function whyLine(row: {
   staleSold?: boolean;
 }): string {
   const bits: string[] = [];
-  bits.push(`+$${row.netProfit.toFixed(0)} after $${row.gradingFee.toFixed(0)} ${row.gradingTier}`);
-  bits.push(`${row.netRoiPct.toFixed(0)}% net ROI`);
-  bits.push(`${row.gemRatePct.toFixed(1)}% gem rate (${row.psa10Pop.toLocaleString()} PSA 10s)`);
+  bits.push(
+    `+$${row.netProfit.toFixed(0)} if it 10s, after an estimated $${row.gradingFee.toFixed(0)} ${row.gradingTier} fee, shipping and selling costs`
+  );
+  bits.push(`${row.netRoiPct.toFixed(0)}% return on cash paid out`);
+  bits.push(
+    `${row.gemRatePct.toFixed(1)}% of graded copies are 10s (${row.psa10Pop.toLocaleString()})`
+  );
   if (row.staleSold) {
     bits.push('last sale is stale');
   }
@@ -213,6 +304,7 @@ interface RawCandidate {
   cardNumber: string | null;
   productId: string | null;
   psa10Price: number;
+  psa9Price: number | null;
   soldListings: number | null;
   lastSoldDate: string | null;
   lastSoldPrice: number | null;
@@ -228,7 +320,7 @@ interface RawCandidate {
 }
 
 /**
- * Rank cards worth submitting for a PSA 10 (after current PSA fees).
+ * Rank cards worth submitting for a PSA 10, after estimated fees and every other cost.
  * Pass `cardIds` to scope to a vault (or any subset).
  * Optional `eras` / `setIds` narrow the leaderboard.
  */
@@ -317,6 +409,16 @@ export async function getGradeWorthinessLeaderboard(options?: {
        COALESCE(NULLIF(cc.cardNumber, ''), NULLIF(cmap.cardNumber, '')) AS cardNumber,
        gp.productId,
        gp.price AS psa10Price,
+       (
+         SELECT g9.price FROM graded_prices g9
+         WHERE g9.cardId = gp.cardId
+           AND g9.variantKey = gp.variantKey
+           AND g9.grader = 'psa'
+           AND g9.grade = '9'
+           AND g9.price > 0
+           AND COALESCE(g9.verified, 0) = 1
+         LIMIT 1
+       ) AS psa9Price,
        COALESCE(gp.soldListings, 0) AS soldListings,
        gp.lastSoldDate,
        gp.lastSoldPrice,
@@ -392,17 +494,26 @@ export async function getGradeWorthinessLeaderboard(options?: {
     const premiumPct = (premium / rawPrice) * 100;
     if (premiumPct < MIN_PREMIUM_PCT) continue;
 
-    const { fee: gradingFee, tier: gradingTier } = estimatePsaGradingFee(psa10Price);
-    const costBasis = rawPrice + gradingFee;
-    const netProfit = psa10Price - costBasis;
-    const netRoiPct = costBasis > 0 ? (netProfit / costBasis) * 100 : 0;
+    const psa9Price = r.psa9Price != null && Number(r.psa9Price) > 0 ? Number(r.psa9Price) : null;
+    const economics = worthinessEconomics({ rawPrice, psa10Price, psa9Price });
+    if (!economics) continue;
+    const {
+      gradingFee,
+      gradingTier,
+      gradingCost,
+      costBasis,
+      netProfit,
+      netRoiPct,
+      gradingAdvantage,
+      breakEvenGemRatePct,
+      breakEvenMiss,
+    } = economics;
 
-    // Fee hurdle: skip cards that don't clear PSA's current Regular floor with margin.
+    // Cost hurdle: skip cards that do not clear every cost with margin.
     if (netProfit < MIN_NET_PROFIT || netRoiPct < MIN_NET_ROI_PCT) continue;
 
     const gemRatePct = (psa10Pop / psaTotal) * 100;
     const multiple = psa10Price / rawPrice;
-    const breakEvenGemRatePct = premium > 0 ? Math.min(100, (gradingFee / premium) * 100) : 100;
     const { score, upliftScore, gemEaseScore } = scoreCard({
       netRoiPct,
       gemRatePct,
@@ -439,16 +550,20 @@ export async function getGradeWorthinessLeaderboard(options?: {
       premium,
       premiumPct,
       multiple,
+      psa9Price,
       gradingFee,
       gradingTier,
+      gradingCost,
       costBasis,
       netProfit,
       netRoiPct,
+      gradingAdvantage,
       psa10Pop,
       psa9Pop,
       psaTotal,
       gemRatePct,
       breakEvenGemRatePct,
+      breakEvenMiss,
       soldListings: Number(r.soldListings) || 0,
       score,
       upliftScore,

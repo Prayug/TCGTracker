@@ -1,41 +1,31 @@
-import { useState, useCallback } from 'react';
-import type { Binder, BinderPlan, ConstraintOptions } from '../types';
-import { binderService, type PlanRequest } from '../services/binderService';
+import { useCallback, useState } from 'react';
+import type { Binder } from '../types';
+import { binderService } from '../services/binderService';
+import { plannerActions, usePlannerSession } from '../planner/session';
+import type { PlannerOptions, PlannerPlan } from '../planner/types';
 
+/**
+ * The binder library calls plus the planner session. The planner itself lives
+ * in planner/session.ts so the prompt panel and the page review share one
+ * plan; this hook keeps the shape the binder page has always used.
+ */
 export function useBinderPlanner() {
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [plan, setPlan] = useState<BinderPlan | null>(null);
-  const [constraintOptions, setConstraintOptions] = useState<ConstraintOptions | null>(null);
+  const session = usePlannerSession();
   const [binders, setBinders] = useState<Binder[]>([]);
-  const [saving, setSaving] = useState(false);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
   const [committing, setCommitting] = useState(false);
 
-  const fetchConstraints = useCallback(async () => {
-    try {
-      const options = await binderService.getConstraints();
-      setConstraintOptions(options);
-      return options;
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to load constraints');
-      return null;
-    }
-  }, []);
+  // The planner actions are module-level and stable, so these callbacks never change.
+  const fetchConstraints = useCallback(
+    (): Promise<PlannerOptions | null> => plannerActions.fetchOptions(),
+    []
+  );
 
-  const generatePlan = useCallback(async (data: PlanRequest) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await binderService.generatePlan(data);
-      setPlan(result);
-      return result;
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to generate plan');
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  /** Plans from the prompt typed in the planner (the argument is the prompt text, if any). */
+  const generatePlan = useCallback(
+    (prompt?: string): Promise<PlannerPlan | null> => plannerActions.planFromPrompt(prompt),
+    []
+  );
 
   const listBinders = useCallback(async () => {
     try {
@@ -43,56 +33,22 @@ export function useBinderPlanner() {
       setBinders(result);
       return result;
     } catch (err: unknown) {
-      // Guests get 401 — keep empty list without blocking the planner.
+      // Guests get 401: keep an empty list without blocking the planner.
       const msg = err instanceof Error ? err.message : String(err ?? '');
-      if (!msg.includes('401') && !msg.includes('No token')) {
-        setError(msg);
-      }
+      if (!msg.includes('401') && !msg.includes('No token')) setLibraryError(msg);
       return [];
     }
   }, []);
 
+  /** Saves the plan (the server re-checks every subtotal and price) and makes it an album. */
   const createBinderWithPlan = useCallback(
-    async (name: string, planToSave?: BinderPlan) => {
-      const p = planToSave || plan;
-      if (!p) return null;
-      setSaving(true);
-      setError(null);
-      try {
-        const slots = p.slots.map((card, i) => ({
-          pageNumber: 1,
-          slotPosition: i,
-          cardId: card.cardId,
-          cardSnapshot: JSON.stringify(card),
-          marketPriceCents: card.marketPrice ? Math.round(card.marketPrice * 100) : undefined,
-        }));
-
-        const binder = await binderService.createBinder({
-          name,
-          game: 'pokemon',
-          themeDescription: p.originalPrompt,
-          budgetCents: p.totalCost > 0 ? p.totalCost : undefined,
-          constraintsJson: JSON.stringify(p.constraints),
-          slots,
-        });
-
-        await listBinders();
-        return binder;
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err ?? '');
-        if (msg.includes('401') || msg.includes('No token')) {
-          setError(
-            'Sign in to save binders to your account. You can still generate plans as a guest.'
-          );
-        } else {
-          setError(msg);
-        }
-        return null;
-      } finally {
-        setSaving(false);
-      }
+    async (name: string): Promise<{ id: number } | null> => {
+      const saved = await plannerActions.save(name);
+      if (!saved) return null;
+      await listBinders();
+      return saved.binder ?? (saved.plan.binderId ? { id: saved.plan.binderId } : null);
     },
-    [plan, listBinders]
+    [listBinders]
   );
 
   const deleteBinder = useCallback(async (id: number) => {
@@ -101,7 +57,7 @@ export function useBinderPlanner() {
       setBinders((prev) => prev.filter((b) => b.id !== id));
       return true;
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to delete binder');
+      setLibraryError(err instanceof Error ? err.message : 'Failed to delete binder');
       return false;
     }
   }, []);
@@ -109,10 +65,9 @@ export function useBinderPlanner() {
   const commitToVault = useCallback(async (id: number) => {
     setCommitting(true);
     try {
-      const count = await binderService.commitToVault(id);
-      return count;
+      return await binderService.commitToVault(id);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to commit to vault');
+      setLibraryError(err instanceof Error ? err.message : 'Failed to commit to vault');
       return 0;
     } finally {
       setCommitting(false);
@@ -122,26 +77,27 @@ export function useBinderPlanner() {
   const commitToWishlist = useCallback(async (id: number) => {
     setCommitting(true);
     try {
-      const cards = await binderService.commitToWishlist(id);
-      return cards;
+      return await binderService.commitToWishlist(id);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to commit to wishlist');
+      setLibraryError(err instanceof Error ? err.message : 'Failed to commit to wishlist');
       return [];
     } finally {
       setCommitting(false);
     }
   }, []);
 
-  const clearError = useCallback(() => setError(null), []);
+  const clearError = useCallback(() => {
+    setLibraryError(null);
+    plannerActions.clearError();
+  }, []);
 
   return {
-    loading,
-    saving,
+    loading: session.loading,
+    saving: session.saving,
     committing,
-    error,
-    plan,
-    setPlan,
-    constraintOptions,
+    error: session.error ?? libraryError,
+    plan: session.plan,
+    constraintOptions: session.options,
     binders,
     fetchConstraints,
     generatePlan,
@@ -150,7 +106,7 @@ export function useBinderPlanner() {
     deleteBinder,
     commitToVault,
     commitToWishlist,
-    setError,
+    setError: setLibraryError,
     clearError,
   };
 }

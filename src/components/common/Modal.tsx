@@ -6,6 +6,7 @@ import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useIsMobileViewport, usePrefersReducedMotion } from '../../hooks/useMotionPreferences';
 import { ModalCardScene } from '../three/ModalCardScene';
+import { returnFocusTarget } from './focusReturn';
 
 export type ModalVariant = 'inspect' | 'stage' | 'slab' | 'dive' | 'reveal' | 'confirm' | 'default';
 
@@ -104,6 +105,7 @@ export const Modal: React.FC<ModalProps> = ({
   ariaLabel,
 }) => {
   const previousActiveElement = useRef<Element | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const isPack = size === 'pack' || variant === 'stage';
   const reducedMotion = usePrefersReducedMotion();
   const isMobile = useIsMobileViewport();
@@ -127,17 +129,27 @@ export const Modal: React.FC<ModalProps> = ({
   }, [reducedMotion, variant, expressive, sheetOnMobile]);
 
   useEffect(() => {
-    if (isOpen) {
-      previousActiveElement.current = document.activeElement;
-      document.body.style.overflow = 'hidden';
-    }
-
+    if (!isOpen) return;
+    previousActiveElement.current = document.activeElement;
+    document.body.style.overflow = 'hidden';
+    // Only the open dialog hands focus back; a closed one has nothing to return.
     return () => {
       document.body.style.overflow = '';
-      if (previousActiveElement.current instanceof HTMLElement) {
-        previousActiveElement.current.focus();
-      }
+      const target = returnFocusTarget(previousActiveElement.current);
+      if (target) target.focus();
     };
+  }, [isOpen]);
+
+  // Enter the dialog when it opens, so keyboard and screen-reader users are in
+  // it rather than on the page behind. A control inside that already took
+  // focus (autoFocus) keeps it.
+  useEffect(() => {
+    if (!isOpen) return;
+    const frame = requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [isOpen]);
 
   useEffect(() => {
@@ -167,7 +179,14 @@ export const Modal: React.FC<ModalProps> = ({
   const modal = (
     <AnimatePresence>
       {isOpen && (
-        <FocusTrap focusTrapOptions={{ initialFocus: false, allowOutsideClick: true }}>
+        <FocusTrap
+          focusTrapOptions={{
+            initialFocus: false,
+            allowOutsideClick: true,
+            setReturnFocus: (opener: HTMLElement | SVGElement) =>
+              returnFocusTarget(opener) ?? false,
+          }}
+        >
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -213,7 +232,7 @@ export const Modal: React.FC<ModalProps> = ({
               }
               style={{ transformStyle: 'preserve-3d' }}
               className={cn(
-                'relative flex flex-col overflow-hidden border bg-surface-overlay shadow-popover',
+                'relative flex flex-col overflow-hidden border bg-surface-overlay shadow-popover focus:outline-none',
                 sheetOnMobile ? 'w-full max-w-none rounded-b-none rounded-t-xl' : 'rounded-xl',
                 borderAccent,
                 !sheetOnMobile && sizeClasses[size],
@@ -223,14 +242,17 @@ export const Modal: React.FC<ModalProps> = ({
               role="dialog"
               aria-modal="true"
               aria-label={ariaLabel}
+              ref={panelRef}
+              tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
             >
               {!hideClose && (
                 <button
                   type="button"
                   onClick={onClose}
-                  className={`absolute right-3 top-3 z-30 cursor-pointer rounded-md bg-surface-overlay text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary ${
-                    isPack ? 'p-1.5' : 'p-2'
+                  // 44 px to tap on a phone; the compact size from sm up.
+                  className={`absolute right-3 top-3 z-30 inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-md bg-surface-overlay text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary sm:h-auto sm:w-auto ${
+                    isPack ? 'sm:p-1.5' : 'sm:p-2'
                   }`}
                   aria-label="Close dialog"
                 >

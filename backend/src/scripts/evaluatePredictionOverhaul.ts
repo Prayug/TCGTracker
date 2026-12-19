@@ -398,6 +398,8 @@ async function main() {
         cutoff: cutoffStr,
         windowDays: 30,
         cardsTested: result.cardsTested,
+        labelPolicyVersion: result.labelPolicyVersion,
+        labelCoverage: result.labelCoverage,
         directionalAccuracy: result.directionalAccuracy,
         mape: result.mape,
         modelMae: result.modelMae,

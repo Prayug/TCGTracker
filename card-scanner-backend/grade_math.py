@@ -14,6 +14,11 @@ from typing import Any
 from defect_grouping import Detection, SEVERITY_RANK, grade_weight
 
 
+# An overall estimate needs at least this many measured axes, and at least one
+# of centering, corners or edges among them.
+MIN_AXES_FOR_OVERALL = 2
+
+
 def confidence_band(conf: float) -> str:
     if conf >= 0.8:
         return "high"
@@ -29,12 +34,16 @@ def bottleneck_overall(
     surface_ok: bool = True,
 ) -> dict[str, Any]:
     usable = [(k, v) for k, v in scores.items() if v is not None]
-    if not usable:
+    structural_axes = [k for k, _ in usable if k in ("centering", "corners", "edges")]
+    if len(usable) < MIN_AXES_FOR_OVERALL or not structural_axes:
+        # Not enough was measured to state an overall estimate. Returning a
+        # middle grade here would be an invented number.
         return {
-            "grade": 5.0,
-            "low": 3,
-            "high": 7,
-            "mass": ordinal_psa_mass(5.0, spread=2.2),
+            "grade": None,
+            "low": None,
+            "high": None,
+            "mass": [],
+            "axesUsed": [k for k, _ in usable],
         }
 
     values = [v for _, v in usable]
@@ -84,6 +93,7 @@ def bottleneck_overall(
         "low": low,
         "high": high,
         "mass": ordinal_psa_mass(overall, spread=spread),
+        "axesUsed": [k for k, _ in usable],
     }
 
 
@@ -116,8 +126,8 @@ def category_range(score: float | None, conf: float, withheld: bool) -> dict[str
     if withheld or score is None:
         return {
             "score": None,
-            "low": 5,
-            "high": 8,
+            "low": None,
+            "high": None,
             "band": "low",
             "withheld": True,
         }

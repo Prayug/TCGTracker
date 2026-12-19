@@ -4,28 +4,56 @@ import { ArrowLeft, Check, Download, Heart, Plus } from 'lucide-react';
 import { AddToVaultModal } from '../../vault/components/AddToVaultModal';
 import {
   setTrackerService,
-  type SetSummary,
+  type SetSlotQuote,
   type SetTrackerCard,
-  type ValueHistoryRange,
-  VALUE_HISTORY_RANGES,
 } from '../../../services/setTrackerService';
 import { setWishlistService } from '../../../services/setWishlistService';
+import { vaultService } from '../../../services/vaultService';
 import { onePieceApi } from '../../../services/onepieceApi';
 import type { OnePieceCard } from '../../../types/onepiece';
-import type { PokemonCard, PokemonSet } from '../../../types/pokemon';
+import type { PokemonSet, VaultCard } from '../../../types/pokemon';
 import { useGame } from '../../../contexts/GameContext';
 import { useCardModal } from '../../../contexts/CardModalContext';
-import { sortSetTrackerCards, type SetCardSort } from '../../../utils/setCardSort';
+import { sortSetRows, type SetCardSort } from '../../../utils/setCardSort';
 import { formatReleaseYear } from '../../../utils/setEra';
 import { CardArt } from '../../../components/exchange/CardArt';
 import { Basis, Price, Unavailable } from '../../../components/exchange/Price';
-import { StepPriceChart } from '../../../components/exchange/StepPriceChart';
+import { CardRow, CardRowList, type CardRowItem } from '../../../components/exchange/CardRow';
+import { cardPath } from '../../../components/exchange/paths';
 import { SetLogo } from './SetLogo';
+import { ScopeControl } from './ScopeControl';
+import { ScopeHistory } from './ScopeHistory';
+import { MissingPanel } from './MissingPanel';
 import { cn } from '@/lib/utils';
 import { motion, useReducedMotion } from 'motion/react';
 import { HolographicCard } from '../../../components/collectible/HolographicCard';
 import { finishOf } from '../../../components/collectible/finish';
 import { tone } from '../eraTone';
+import {
+  MASTER_SCOPE,
+  availableRarities,
+  centsToDollars,
+  parseScope,
+  scopeLabel,
+  scopeToParams,
+  summarizeScope,
+  totalsOf,
+  type ScopeSummary,
+  type SetScope,
+  type SlotRole,
+  type SlotStatus,
+} from '../scope/setScope';
+import { foldLotFinishes, lotsFromVault } from '../scope/holdings';
+import {
+  buildOnePieceSlotViews,
+  buildPokemonSlotViews,
+  scopePriceSource,
+  slotDisplayName,
+  wishKey,
+  type SetSlotView,
+} from '../scope/setView';
+import { moneyText, slotCard, wantedLine } from '../scope/handoff';
+import { scopeCsv, scopeExportFilename, scopeExportRows } from '../scope/scopeExport';
 
 interface SetDetailProps {
   setId: string;
@@ -43,15 +71,21 @@ const SORT_LABEL: Record<SetCardSort, string> = {
   rarity: 'Rarity',
 };
 
+const SCOPE_PARAMS = ['scope', 'parts', 'rarity'];
+
 function priceOf(c: SetTrackerCard): number | null {
   return c.marketPrice != null && c.marketPrice > 0 ? c.marketPrice : null;
 }
 
+function slotPrice(status: SlotStatus): number | null {
+  return status.slot.priceCents != null ? centsToDollars(status.slot.priceCents) : null;
+}
+
 function downloadCsv(name: string, rows: string[][]) {
-  const csv = rows
-    .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
-    .join('\n');
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  // The byte-order mark lets spreadsheets read Japanese and accented names as UTF-8.
+  const url = URL.createObjectURL(
+    new Blob(['\uFEFF', scopeCsv(rows)], { type: 'text/csv;charset=utf-8' })
+  );
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
@@ -60,8 +94,9 @@ function downloadCsv(name: string, rows: string[][]) {
 }
 
 /**
- * Set detail: a checklist first. Completion and cost to complete are
- * computed from the checklist and say what they leave out (unpriced cards).
+ * Set detail: a checklist first. One scope decides which slots count, and
+ * progress, value, your part, cost to complete, history, the checklist and
+ * the export are all computed over those same slots.
  */
 export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
   const { isOnePiece, game } = useGame();
@@ -72,20 +107,27 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
   const sort = (Object.keys(SORT_LABEL).find((s) => s === params.get('sort')) ??
     'number') as SetCardSort;
   const layout: Layout = params.get('view') === 'list' ? 'list' : 'grid';
+  // A hand-off (rarest gaps, a budget plan) opens the checklist on exact slots.
+  const pickJoined = params.getAll('pick').join('\n');
+  const picked = useMemo(() => new Set(pickJoined ? pickJoined.split('\n') : []), [pickJoined]);
+  const pickedWhat = params.get('picked');
+  const scopeKey = SCOPE_PARAMS.map((k) => params.get(k) ?? '').join('|');
+  const scope = useMemo(() => {
+    const [kind, parts, rarity] = scopeKey.split('|');
+    const values: Record<string, string> = { scope: kind, parts, rarity };
+    return parseScope((k) => values[k] || null);
+  }, [scopeKey]);
 
   const [meta, setMeta] = useState<PokemonSet | null>(null);
   const [cards, setCards] = useState<SetTrackerCard[]>([]);
-  const [summary, setSummary] = useState<SetSummary | null>(null);
-  const [wish, setWish] = useState<Set<string>>(() =>
-    isOnePiece ? new Set() : setWishlistService.getWishlistForSet(setId)
-  );
+  const [wish, setWish] = useState<Set<string>>(() => setWishlistService.getWishlistForSet(setId));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [range, setRange] = useState<ValueHistoryRange>('90d');
-  const [history, setHistory] = useState<{ date: string; price: number }[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [adding, setAdding] = useState<SetTrackerCard | null>(null);
-  const historyReq = useRef(0);
+  const [adding, setAdding] = useState<SetSlotView | null>(null);
+  // The vault lives in localStorage with no change signal; it is read again on every reload.
+  const [vaultEntries, setVaultEntries] = useState<VaultCard[]>(() =>
+    vaultService.getVaultCards(game)
+  );
 
   const setParam = (k: string, v: string, fallback: string) =>
     setParams(
@@ -98,111 +140,212 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
       { replace: true, preventScrollReset: true }
     );
 
+  const setScope = (nextScope: SetScope) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const k of SCOPE_PARAMS) next.delete(k);
+        for (const [k, v] of Object.entries(scopeToParams(nextScope))) next.set(k, v);
+        return next;
+      },
+      { replace: true, preventScrollReset: true }
+    );
+
+  const requestRef = useRef(0);
+  const shownKeyRef = useRef<string | null>(null);
   const reload = useCallback(async () => {
+    const request = ++requestRef.current;
+    const key = `${game}|${setId}`;
+    if (shownKeyRef.current !== key) {
+      // Another set or game: never show the previous one's cards while this one loads.
+      shownKeyRef.current = key;
+      setCards([]);
+      setMeta(null);
+    }
+    const stale = () => request !== requestRef.current;
     setLoading(true);
     setError(null);
     try {
+      setWish(setWishlistService.getWishlistForSet(setId));
       if (isOnePiece) {
         const op = await onePieceApi.getSetCards(setId);
+        if (stale()) return;
         setCards(op as unknown as SetTrackerCard[]);
-        setSummary(null);
         setMeta(null);
       } else {
-        const w = setWishlistService.getWishlistForSet(setId);
-        setWish(w);
         const res = await setTrackerService.getSetCards(setId);
-        const sum = await setTrackerService.getSetSummary(setId, w);
+        if (stale()) return;
         setMeta(res.set);
         setCards(res.cards);
-        setSummary(sum.summary);
       }
+      setVaultEntries(vaultService.getVaultCards(game));
     } catch (e) {
+      if (stale()) return;
       setError((e as Error).message || 'This set did not load.');
     } finally {
-      setLoading(false);
+      if (!stale()) setLoading(false);
     }
-  }, [setId, isOnePiece]);
+  }, [setId, isOnePiece, game]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
 
-  useEffect(() => {
-    if (isOnePiece || loading) return;
-    const req = ++historyReq.current;
-    setHistoryLoading(true);
-    setTrackerService
-      .getSetValueHistory(setId, range)
-      .then(
-        (h) =>
-          req === historyReq.current &&
-          setHistory(setTrackerService.toPricePoints(h, summary?.totalCards))
-      )
-      .catch(() => req === historyReq.current && setHistory([]))
-      .finally(() => req === historyReq.current && setHistoryLoading(false));
-  }, [setId, range, isOnePiece, loading, summary?.totalCards]);
+  const { views, basis } = useMemo(
+    () =>
+      isOnePiece
+        ? buildOnePieceSlotViews(cards as unknown as OnePieceCard[])
+        : buildPokemonSlotViews(cards),
+    [cards, isOnePiece]
+  );
+  const slots = useMemo(() => views.map((v) => v.slot), [views]);
+  const viewBySlot = useMemo(() => new Map(views.map((v) => [v.slot.slotId, v])), [views]);
 
+  const setName = meta?.name || cards[0]?.set?.name || (isOnePiece ? setId.toUpperCase() : setId);
+  const catalogSetId = meta?.id || cards[0]?.set?.id || setId;
+  const lots = useMemo(() => {
+    const primaryIds = new Set(slots.filter((s) => s.role === 'primary').map((s) => s.cardId));
+    return foldLotFinishes(
+      lotsFromVault(vaultEntries, cards, { id: catalogSetId, name: setName }, primaryIds),
+      slots
+    );
+  }, [slots, cards, vaultEntries, catalogSetId, setName]);
+
+  const summary = useMemo(() => summarizeScope(slots, lots, scope), [slots, lots, scope]);
+  // Named only when every priced slot of the scope was quoted from the same feed.
+  const priceSource = useMemo(
+    () => scopePriceSource(summary.statuses, viewBySlot),
+    [summary.statuses, viewBySlot]
+  );
+  const everything = useMemo(() => summarizeScope(slots, lots, MASTER_SCOPE), [slots, lots]);
+  const roleCounts = useMemo(() => {
+    const counts: Partial<Record<SlotRole, number>> = {};
+    for (const s of slots) counts[s.role] = (counts[s.role] ?? 0) + 1;
+    return counts;
+  }, [slots]);
+  const rarities = useMemo(() => availableRarities(slots), [slots]);
+  // Cards with a copy in any finish, for the album cover's chase cards.
+  const heldCardIds = useMemo(
+    () => new Set(everything.statuses.filter((s) => s.owned).map((s) => s.slot.cardId)),
+    [everything]
+  );
+
+  const label = scopeLabel(scope);
+  const wanted = useMemo(
+    () => totalsOf(summary.statuses.filter((s) => wish.has(wishKey(s.slot)))),
+    [summary.statuses, wish]
+  );
   const counts = useMemo(
     () => ({
-      all: cards.length,
-      owned: cards.filter((c) => c.owned).length,
-      missing: cards.filter((c) => !c.owned).length,
-      wishlist: cards.filter((c) => wish.has(c.id)).length,
+      all: summary.required,
+      owned: summary.owned,
+      missing: summary.missing,
+      wishlist: wanted.required,
     }),
-    [cards, wish]
+    [summary, wanted]
   );
-  const missingUnpriced = useMemo(
-    () => cards.filter((c) => !c.owned && priceOf(c) == null).length,
-    [cards]
-  );
-  const unpriced = useMemo(() => cards.filter((c) => priceOf(c) == null).length, [cards]);
-  const opValue = useMemo(() => cards.reduce((s, c) => s + (priceOf(c) ?? 0), 0), [cards]);
 
+  const cardOf = useCallback((s: SlotStatus) => viewBySlot.get(s.slot.slotId)!.card, [viewBySlot]);
+  const ordered = useMemo(
+    () => sortSetRows(summary.statuses, 'number', cardOf, slotPrice),
+    [summary.statuses, cardOf]
+  );
   const visible = useMemo(() => {
-    const list = cards.filter((c) =>
+    if (picked.size > 0) {
+      return sortSetRows(
+        summary.statuses.filter((s) => picked.has(s.slot.slotId)),
+        sort,
+        cardOf,
+        slotPrice
+      );
+    }
+    const list = summary.statuses.filter((s) =>
       show === 'owned'
-        ? c.owned
+        ? s.owned
         : show === 'missing'
-          ? !c.owned
+          ? !s.owned
           : show === 'wishlist'
-            ? wish.has(c.id)
+            ? wish.has(wishKey(s.slot))
             : true
     );
-    return sortSetTrackerCards(list, sort);
-  }, [cards, show, sort, wish]);
+    return sortSetRows(list, sort, cardOf, slotPrice);
+  }, [summary.statuses, show, sort, wish, cardOf, picked]);
 
-  const toggleWish = (id: string) => {
-    setWishlistService.toggleWishlist(setId, id);
+  const toggleWish = (key: string) => {
+    setWishlistService.toggleWishlist(setId, key);
     setWish(setWishlistService.getWishlistForSet(setId));
   };
 
-  const open = (c: SetTrackerCard) => openCard({ ...(c as PokemonCard), types: c.types ?? [] });
-  const name = meta?.name || (isOnePiece ? setId.toUpperCase() : setId);
+  const open = (view: SetSlotView) => openCard(slotCard(view));
   const year = meta ? formatReleaseYear(meta.releaseDate) : undefined;
 
   const exportCsv = (onlyMissing: boolean) => {
-    const rows = (
-      onlyMissing
-        ? sortSetTrackerCards(
-            cards.filter((c) => !c.owned),
-            'price-low'
-          )
-        : sortSetTrackerCards(cards, 'number')
-    ).map((c) => [
-      c.number ?? '',
-      c.name,
-      c.rarity ?? '',
-      c.owned ? 'yes' : 'no',
-      wish.has(c.id) ? 'yes' : 'no',
-      priceOf(c) != null ? (priceOf(c) as number).toFixed(2) : '',
-    ]);
+    const statuses = onlyMissing
+      ? sortSetRows(
+          ordered.filter((s) => !s.owned),
+          'price-low',
+          cardOf,
+          slotPrice
+        )
+      : ordered;
     downloadCsv(
-      `${name.replace(/\s+/g, '-').toLowerCase()}-${onlyMissing ? 'missing' : 'checklist'}.csv`,
-      [
-        ['Number', 'Name', 'Rarity', 'Owned', 'Wishlist', 'Market price (blank = no price)'],
-        ...rows,
-      ]
+      scopeExportFilename(setName, scope, onlyMissing),
+      scopeExportRows({ summary, statuses, viewBySlot, wished: wish })
     );
+  };
+
+  const clearPicked = (next: URLSearchParams) => {
+    next.delete('pick');
+    next.delete('picked');
+  };
+
+  /** Bring the checklist into view and put keyboard focus on its heading. */
+  const toChecklist = () => {
+    const heading = document.getElementById('list-h');
+    if (!heading) return;
+    if (typeof heading.scrollIntoView === 'function') heading.scrollIntoView({ block: 'start' });
+    heading.focus({ preventScroll: true });
+  };
+
+  const showMissing = () => {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        clearPicked(next);
+        next.set('show', 'missing');
+        return next;
+      },
+      { replace: true, preventScrollReset: true }
+    );
+    toChecklist();
+  };
+
+  const showSlots = (slotIds: string[], what: string) => {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        clearPicked(next);
+        next.delete('show');
+        for (const id of slotIds) next.append('pick', id);
+        next.set('picked', what);
+        return next;
+      },
+      { replace: false, preventScrollReset: true }
+    );
+    toChecklist();
+  };
+
+  const showAllAgain = () => {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        clearPicked(next);
+        return next;
+      },
+      { replace: true, preventScrollReset: true }
+    );
+    // The control that was pressed goes away; focus stays on the checklist it led back to.
+    document.getElementById('list-h')?.focus({ preventScroll: true });
   };
 
   if (loading && cards.length === 0) {
@@ -237,158 +380,103 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
     );
   }
 
+  if (!loading && cards.length === 0) {
+    // A set code this game's catalog does not hold (often a set page left open across a
+    // game switch): say so, rather than drawing an empty set as complete.
+    const gameName = isOnePiece ? 'One Piece' : 'Pokémon';
+    return (
+      <div className="space-y-4">
+        <BackLink onBack={onBack} />
+        <Unavailable
+          title={`The ${gameName} catalog has no cards for ${setId.toUpperCase()}`}
+          action={
+            <button
+              type="button"
+              onClick={onBack}
+              className="btn-secondary h-11 sm:h-9"
+            >{`See all ${gameName} sets`}</button>
+          }
+        >
+          {`If ${setId.toUpperCase()} belongs to the other game, switch the game at the top of the page.`}
+        </Unavailable>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-8">
       <div>
         <BackLink onBack={onBack} />
         <SetAlbumCover
-          name={name}
+          name={setName}
           meta={meta}
           year={year}
           cards={cards}
-          owned={summary?.ownedCount ?? counts.owned}
-          total={summary?.totalCards ?? cards.length}
+          heldCardIds={heldCardIds}
+          owned={summary.owned}
+          total={summary.required}
+          scopeText={label}
+          catalogCards={cards.length}
           wished={counts.wishlist}
           isOnePiece={isOnePiece}
-          onOpen={open}
+          onOpen={(c) => {
+            const view = views.find((v) => v.slot.cardId === c.id);
+            if (view) open(view);
+          }}
         />
       </div>
 
-      {/* Ruled summary */}
-      {summary ? (
-        <section
-          aria-label="Set summary"
-          className="grid grid-cols-2 gap-x-6 gap-y-6 sm:gap-x-10 lg:grid-cols-4"
-        >
-          <div>
-            <p className="text-meta text-ink-muted">Completion</p>
-            <p className="mt-1 font-mono text-[28px] font-medium leading-none tabular-nums">
-              {summary.ownedCount}
-              <span className="text-[16px] text-ink-muted"> / {summary.totalCards}</span>
-            </p>
-            <span
-              className="mt-2.5 block h-2 overflow-hidden rounded-sm bg-surface-hover"
-              role="meter"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(summary.completionPct)}
-              aria-label="Share of the set owned"
-            >
-              <span
-                className={cn(
-                  'block h-full',
-                  summary.completionPct >= 100 ? 'bg-gold' : 'bg-ink-primary'
-                )}
-                style={{ width: `${Math.min(100, summary.completionPct)}%` }}
-              />
-            </span>
-            <p className="mt-1.5 text-[12px] text-ink-muted">Distinct cards in your vault</p>
-          </div>
-          <div>
-            <p className="text-meta text-ink-muted">Set value</p>
-            <Price value={summary.masterSetValue} size="lg" className="mt-1 block" />
-            <Basis
-              kind="Market estimate"
-              source="TCGplayer"
-              detail={`${summary.pricedCardCount} of ${summary.totalCards} priced${(summary.reverseHoloCount ?? 0) > 0 ? ` · incl. ${summary.reverseHoloCount} reverse holos` : ''}`}
-              className="mt-1.5"
-            />
-          </div>
-          <div>
-            <p className="text-meta text-ink-muted">Your part of it</p>
-            <Price
-              value={summary.ownedValue}
-              size="lg"
-              className="mt-1 block"
-              unavailableLabel="Nothing owned yet"
-            />
-            <p className="mt-1.5 text-[12px] text-ink-muted">Owned cards at market</p>
-          </div>
-          <div>
-            <p className="text-meta text-ink-muted">Cost to complete</p>
-            <Price
-              value={summary.costToComplete}
-              size="lg"
-              className="mt-1 block"
-              unavailableLabel={counts.missing ? 'Unknown' : 'Complete'}
-            />
-            <p className="mt-1.5 text-[12px] text-ink-muted">
-              {missingUnpriced > 0
-                ? `${missingUnpriced} missing card${missingUnpriced === 1 ? ' has' : 's have'} no price and ${missingUnpriced === 1 ? 'is' : 'are'} not included`
-                : 'Missing cards at market'}
-            </p>
-          </div>
-        </section>
-      ) : isOnePiece ? (
-        <section aria-label="Set summary" className="grid gap-x-10 gap-y-6 sm:grid-cols-2">
-          <div>
-            <p className="text-meta text-ink-muted">Set value</p>
-            <Price value={opValue} size="lg" className="mt-1 block" />
-            <Basis
-              kind="Market estimate"
-              source="TCGplayer"
-              detail={`${cards.length - unpriced} of ${cards.length} priced`}
-              className="mt-1.5"
-            />
-          </div>
-        </section>
-      ) : null}
+      <div>
+        <ScopeControl
+          scope={scope}
+          summary={summary}
+          roleCounts={roleCounts}
+          rarities={rarities}
+          onChange={setScope}
+          unit={isOnePiece ? 'print' : 'finish'}
+        />
+        {basis === 'prices' && (roleCounts.reverse ?? 0) > 0 ? (
+          <p className="mt-2 text-meta text-ink-muted">
+            This server did not send a finish list for the set, so a reverse holo is counted only
+            where it has a price.
+          </p>
+        ) : null}
+      </div>
 
-      {!isOnePiece ? (
-        <section aria-labelledby="hist-h">
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule-strong pb-2">
-            <div>
-              <h2 id="hist-h" className="text-h2">
-                Set value over time
-              </h2>
-              <p className="text-meta text-ink-muted">
-                Daily total of the checklist at market. Days with too few prices are left out.
-              </p>
-            </div>
-            <div className="segmented" role="radiogroup" aria-label="Range">
-              {VALUE_HISTORY_RANGES.map((r) => (
-                <button
-                  key={r.key}
-                  type="button"
-                  role="radio"
-                  aria-checked={range === r.key}
-                  onClick={() => setRange(r.key)}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          {historyLoading && history.length === 0 ? (
-            <div className="skeleton mt-4 h-60 rounded" />
-          ) : history.length > 1 ? (
-            <div className={cn('mt-4', historyLoading && 'opacity-60')}>
-              <StepPriceChart
-                title={`${name} set value`}
-                series={[
-                  {
-                    key: 'set',
-                    label: 'Set value',
-                    color: 'var(--chart-series-1)',
-                    points: history,
-                  },
-                ]}
-                height={220}
-              />
-            </div>
-          ) : (
-            <p className="mt-3 text-meta text-ink-muted">
-              Not enough price history for this set yet.
-            </p>
-          )}
-        </section>
-      ) : null}
+      <ScopeFigures summary={summary} label={label} priceSource={priceSource} />
+
+      <ScopeHistory setId={catalogSetId} setName={setName} game={game} summary={summary} />
+
+      <MissingPanel
+        setId={catalogSetId}
+        setName={setName}
+        game={game}
+        summary={summary}
+        slots={slots}
+        lots={lots}
+        orderedStatuses={ordered}
+        viewBySlot={viewBySlot}
+        wished={wish}
+        onShowMissing={showMissing}
+        onWantAll={(keys) => {
+          setWishlistService.addMany(setId, keys);
+          setWish(setWishlistService.getWishlistForSet(setId));
+        }}
+        onExportMissing={() => exportCsv(true)}
+        onOpen={open}
+        onShowSlots={showSlots}
+      />
 
       <section aria-labelledby="list-h">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule-strong pb-2">
-          <h2 id="list-h" className="text-h2">
-            Checklist
-          </h2>
+          <div>
+            <h2 id="list-h" tabIndex={-1} className="scroll-mt-24 text-h2">
+              Checklist
+            </h2>
+            <p className="mt-0.5 text-meta text-ink-muted">
+              {label}: {summary.owned} of {summary.required} owned
+            </p>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor="set-sort" className="sr-only">
               Sort
@@ -397,7 +485,7 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
               id="set-sort"
               value={sort}
               onChange={(e) => setParam('sort', e.target.value, 'number')}
-              className="input h-9 w-auto text-[13px]"
+              className="input h-11 w-auto text-[13px] sm:h-9"
             >
               {(Object.keys(SORT_LABEL) as SetCardSort[]).map((s) => (
                 <option key={s} value={s}>
@@ -418,148 +506,157 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
                 </button>
               ))}
             </div>
-            {!isOnePiece ? (
-              <button
-                type="button"
-                onClick={() => exportCsv(show === 'missing')}
-                className="btn-ghost h-9"
-              >
-                <Download className="h-4 w-4" aria-hidden />
-                {show === 'missing' ? 'Export missing' : 'Export CSV'}
-              </button>
-            ) : null}
+            <button
+              type="button"
+              onClick={() => exportCsv(show === 'missing')}
+              className="btn-ghost h-11 sm:h-9"
+              title={`${label}, with its totals`}
+            >
+              <Download className="h-4 w-4" aria-hidden />
+              {show === 'missing' ? 'Export missing' : 'Export CSV'}
+            </button>
           </div>
         </div>
 
-        {!isOnePiece ? (
-          <div className="mt-3 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Show">
-            {(['all', 'owned', 'missing', 'wishlist'] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                role="radio"
-                aria-checked={show === s}
-                onClick={() => setParam('show', s, 'all')}
-                className={cn(
-                  'h-8 rounded-full border px-3 text-[13px] font-medium',
-                  show === s
-                    ? 'border-ink-primary bg-ink-primary text-surface-base'
-                    : 'border-border-strong text-ink-secondary hover:text-ink-primary'
-                )}
-              >
-                {s === 'all'
-                  ? 'All'
-                  : s === 'owned'
-                    ? 'Owned'
-                    : s === 'missing'
-                      ? 'Missing'
-                      : 'Wishlist'}
-                <span className="ml-1.5 font-mono text-[12px] opacity-80">{counts[s]}</span>
-              </button>
-            ))}
-          </div>
+        <div className="mt-3 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Show">
+          {(['all', 'owned', 'missing', 'wishlist'] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              role="radio"
+              aria-checked={picked.size === 0 && show === s}
+              onClick={() =>
+                setParams(
+                  (prev) => {
+                    const next = new URLSearchParams(prev);
+                    clearPicked(next);
+                    if (s === 'all') next.delete('show');
+                    else next.set('show', s);
+                    return next;
+                  },
+                  { replace: true, preventScrollReset: true }
+                )
+              }
+              className={cn(
+                // filter-chip: 44 px tall on a phone or touch screen, compact with a mouse.
+                'filter-chip h-8 rounded-full border px-3 text-[13px] font-medium',
+                picked.size === 0 && show === s
+                  ? 'border-ink-primary bg-ink-primary text-surface-base'
+                  : 'border-border-strong text-ink-secondary hover:text-ink-primary'
+              )}
+            >
+              {s === 'all'
+                ? 'All'
+                : s === 'owned'
+                  ? 'Owned'
+                  : s === 'missing'
+                    ? 'Missing'
+                    : 'Wanted'}
+              <span className="ml-1.5 font-mono text-[12px]">{counts[s]}</span>
+            </button>
+          ))}
+        </div>
+
+        {picked.size > 0 ? (
+          <p className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-ink-secondary">
+            <span>
+              Showing {visible.length} chosen {visible.length === 1 ? 'print' : 'prints'}
+              {pickedWhat ? `: ${pickedWhat}` : ''}.
+            </span>
+            <button type="button" onClick={showAllAgain} className="text-accent hover:underline">
+              Back to the whole checklist
+            </button>
+          </p>
+        ) : null}
+
+        {picked.size === 0 && show === 'wishlist' && wanted.required > 0 ? (
+          <p className="mt-3 text-meta text-ink-secondary" data-testid="wanted-line">
+            {wantedLine(label, wanted)}
+          </p>
         ) : null}
 
         {visible.length === 0 ? (
           <p className="mt-6 text-meta text-ink-muted">
-            {show === 'owned'
-              ? 'You don’t own a card from this set yet.'
-              : show === 'wishlist'
-                ? 'No cards from this set are on your wishlist.'
-                : show === 'missing'
-                  ? 'Nothing missing. The set is complete.'
-                  : 'This set has no cards in the catalog.'}
+            {summary.required === 0
+              ? 'This scope asks for nothing in this set. Pick another scope above.'
+              : show === 'owned'
+                ? `You don’t own a slot of the ${label.toLowerCase()} yet.`
+                : show === 'wishlist'
+                  ? 'Nothing in this scope is marked as wanted.'
+                  : show === 'missing'
+                    ? `Nothing missing. The ${label.toLowerCase()} is complete.`
+                    : 'This set has no cards in the catalog.'}
           </p>
         ) : layout === 'grid' ? (
           <ul className="mt-5 grid grid-cols-3 gap-x-3 gap-y-6 sm:grid-cols-4 md:gap-x-5 lg:grid-cols-6 xl:grid-cols-8">
-            {visible.map((c) => (
-              <ChecklistTile
-                key={c.id}
-                card={c}
-                wished={wish.has(c.id)}
-                showActions={!isOnePiece}
-                onOpen={() => open(c)}
-                onWish={() => toggleWish(c.id)}
-                onAdd={() => setAdding(c)}
-              />
-            ))}
+            {visible.map((status) => {
+              const view = viewBySlot.get(status.slot.slotId)!;
+              const key = wishKey(status.slot);
+              return (
+                <ChecklistTile
+                  key={status.slot.slotId}
+                  view={view}
+                  status={status}
+                  wished={wish.has(key)}
+                  onOpen={() => open(view)}
+                  onWish={() => toggleWish(key)}
+                  onAdd={() => setAdding(view)}
+                />
+              );
+            })}
           </ul>
         ) : (
-          <div className="mt-3 overflow-x-auto">
-            <table className="ledger ledger-tight">
-              <caption className="sr-only">{name} checklist</caption>
-              <thead>
-                <tr>
-                  <th scope="col" className="num w-14">
-                    No.
-                  </th>
-                  <th scope="col">Card</th>
-                  <th scope="col" className="hidden md:table-cell">
-                    Rarity
-                  </th>
-                  <th scope="col" className="num">
-                    Market
-                  </th>
-                  {!isOnePiece ? (
-                    <>
-                      <th scope="col" className="hidden sm:table-cell">
-                        Status
-                      </th>
-                      <th scope="col">
-                        <span className="sr-only">Actions</span>
-                      </th>
-                    </>
-                  ) : null}
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map((c) => (
-                  <tr key={c.id}>
-                    <td className="num text-ink-muted">{c.number}</td>
-                    <th scope="row" className="text-left font-normal">
+          <CardRowList label={`${setName} checklist, ${label}`} className="mt-3">
+            {visible.map((status) => {
+              const view = viewBySlot.get(status.slot.slotId)!;
+              const key = wishKey(status.slot);
+              const wished = wish.has(key);
+              const quote = slotQuote(view);
+              return (
+                <CardRow
+                  key={status.slot.slotId}
+                  item={checklistRowItem(view, status, quote)}
+                  href={rowHref(view)}
+                  action={{
+                    label: status.owned ? 'Add a copy' : 'Add to vault',
+                    onClick: () => setAdding(view),
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-[13px]">
+                    <p className="min-w-0 text-ink-secondary">
+                      {quote?.line ??
+                        (status.slot.priceCents == null
+                          ? 'No price on file for this print.'
+                          : `${moneyText(status.slot.priceCents)} · ${rowFinish(view) ?? 'Market price'}`)}
+                      {wished && !status.owned ? (
+                        <span className="text-ink-muted"> · Wanted</span>
+                      ) : null}
+                    </p>
+                    {!status.owned ? (
                       <button
                         type="button"
-                        onClick={() => open(c)}
-                        className="block max-w-[40vw] truncate text-left font-medium hover:underline sm:max-w-none"
+                        onClick={() => toggleWish(key)}
+                        aria-pressed={wished}
+                        className="btn-ghost h-11 sm:h-9"
                       >
-                        {c.name}
+                        <Heart
+                          className="h-4 w-4"
+                          fill={wished ? 'currentColor' : 'none'}
+                          aria-hidden
+                        />
+                        {wished ? 'Wanted' : 'Want this print'}
                       </button>
-                    </th>
-                    <td className="hidden text-ink-secondary md:table-cell">{c.rarity || '—'}</td>
-                    <td className="num">
-                      <Price value={priceOf(c)} size="sm" />
-                    </td>
-                    {!isOnePiece ? (
-                      <>
-                        <td className="hidden sm:table-cell">
-                          {c.owned ? (
-                            <span className="text-[12.5px] font-medium text-gold">Owned</span>
-                          ) : wish.has(c.id) ? (
-                            <span className="text-[12.5px] text-ink-secondary">Wanted</span>
-                          ) : (
-                            <span className="text-[12.5px] text-ink-muted">Missing</span>
-                          )}
-                        </td>
-                        <td className="w-[4.5rem] text-right">
-                          <RowActions
-                            card={c}
-                            wished={wish.has(c.id)}
-                            onWish={() => toggleWish(c.id)}
-                            onAdd={() => setAdding(c)}
-                          />
-                        </td>
-                      </>
                     ) : null}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                  </div>
+                </CardRow>
+              );
+            })}
+          </CardRowList>
         )}
       </section>
 
       <AddToVaultModal
-        card={adding}
+        card={adding ? slotCard(adding) : null}
         isOpen={adding != null}
         onClose={() => setAdding(null)}
         onSuccess={() => {
@@ -567,17 +664,224 @@ export const SetDetail: React.FC<SetDetailProps> = ({ setId, onBack }) => {
           void reload();
         }}
         game={game}
+        finish={adding?.variantKey ?? null}
+        marketReferenceCents={adding?.slot.priceCents ?? null}
       />
     </div>
   );
 };
+
+function slotName(view: SetSlotView): string {
+  return slotDisplayName(view);
+}
+
+/** The shared quote the API sent for this slot's finish, when it sent one. */
+function slotQuote(view: SetSlotView): SetSlotQuote | null {
+  return view.card.finishes?.find((f) => f.slotId === view.slot.slotId)?.quote ?? null;
+}
+
+/** Card research on this row's own finish, so the page opens on the price the row shows. */
+function rowHref(view: SetSlotView): string {
+  return view.variantKey
+    ? `${cardPath(view.card.id)}?finish=${encodeURIComponent(view.variantKey)}`
+    : cardPath(view.card.id);
+}
+
+/** The finish a row is: its tag for a reverse, parallel or other finish, else the primary finish. */
+function rowFinish(view: SetSlotView): string | null {
+  if (view.tag) return view.tag;
+  const finish = view.card.finishes?.find((f) => f.slotId === view.slot.slotId);
+  // A card the catalog lists no finish for is quoted in its default finish; name that one.
+  return finish?.label ?? finish?.quote?.finishLabel ?? null;
+}
+
+function shortDay(day: string | null | undefined): string | null {
+  if (!day) return null;
+  const date = new Date(`${day}T12:00:00Z`);
+  return Number.isNaN(date.getTime())
+    ? null
+    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+/** One checklist slot as a kit card row: the slot's own finish, price and copies. */
+function checklistRowItem(
+  view: SetSlotView,
+  status: SlotStatus,
+  quote: SetSlotQuote | null
+): CardRowItem {
+  const c = view.card;
+  const observed = shortDay(quote?.observedDay ?? c.priceDate ?? null);
+  return {
+    id: status.slot.slotId,
+    art: { id: c.id, name: c.name, images: c.images, number: c.number, set: c.set },
+    name: c.name,
+    number: c.number || null,
+    finish: rowFinish(view),
+    // The page is already one game's set; the row does not repeat it.
+    game: null,
+    price: slotPrice(status),
+    basis: observed ? `NM · ${observed}` : null,
+    owned: status.copies,
+  };
+}
+
+/**
+ * The four figures of a scope, each labelled with it, and the line that
+ * shows they add up: your part + cost to complete = set value.
+ */
+function ScopeFigures({
+  summary,
+  label,
+  priceSource,
+}: {
+  summary: ScopeSummary;
+  label: string;
+  /** Named only where every price on the page comes from it. */
+  priceSource: string | null;
+}) {
+  const pct = summary.completionPct;
+  const n = summary.unpricedCount;
+  const unpricedNote =
+    n > 0
+      ? `${n} of ${summary.required} slot${summary.required === 1 ? '' : 's'} ${n === 1 ? 'has' : 'have'} no price and ${n === 1 ? 'is' : 'are'} in none of these sums.`
+      : `All ${summary.required} slots are priced.`;
+  // With no price at all there is nothing to add up: say so instead of printing three zeros.
+  const nothingPriced = summary.required > 0 && n >= summary.required;
+  return (
+    <section aria-label={`${label} summary`}>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-6 sm:gap-x-10 lg:grid-cols-4">
+        <div>
+          <FigureLabel title="Progress" scope={label} />
+          <p className="mt-1 font-mono text-[28px] font-medium leading-none tabular-nums">
+            {summary.owned}
+            <span className="text-[16px] text-ink-muted"> / {summary.required}</span>
+          </p>
+          <span
+            className="mt-2.5 block h-2 overflow-hidden rounded-sm bg-surface-hover"
+            role="meter"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.floor(pct)}
+            aria-label={`Share of the ${label.toLowerCase()} owned`}
+          >
+            <span
+              className={cn('block h-full', pct >= 100 ? 'bg-gold' : 'bg-ink-primary')}
+              style={{ width: `${Math.min(100, pct)}%` }}
+            />
+          </span>
+          <p className="mt-1.5 text-[12px] text-ink-muted">
+            {summary.missing === 0 && summary.required > 0
+              ? 'Complete'
+              : `${summary.missing} missing`}
+            {summary.duplicateCopies > 0
+              ? ` · ${summary.duplicateCopies} extra ${summary.duplicateCopies === 1 ? 'copy' : 'copies'}`
+              : ''}
+          </p>
+        </div>
+        <div>
+          <FigureLabel title="Set value" scope={label} />
+          <Price
+            value={summary.pricedCount > 0 ? centsToDollars(summary.valueCents) : null}
+            size="lg"
+            className="mt-1 block"
+          />
+          <Basis
+            kind="Market estimate"
+            source={priceSource}
+            detail={`${summary.pricedCount} of ${summary.required} slots priced`}
+            className="mt-1.5"
+          />
+        </div>
+        <div>
+          <FigureLabel title="Your part" scope={label} />
+          <Price
+            value={
+              summary.owned - summary.ownedUnpricedCount > 0
+                ? centsToDollars(summary.ownedValueCents)
+                : null
+            }
+            size="lg"
+            className="mt-1 block"
+            unavailableLabel={summary.owned === 0 ? 'Nothing owned yet' : 'No price'}
+          />
+          <p className="mt-1.5 text-[12px] text-ink-muted">
+            {summary.ownedUnpricedCount > 0
+              ? `${summary.owned} owned at market; ${summary.ownedUnpricedCount} with no price not included`
+              : 'Owned slots at market'}
+          </p>
+        </div>
+        <div>
+          <FigureLabel title="Cost to complete" scope={label} />
+          {/* "at least" stays beside the figure when there is room and sits above it on a phone. */}
+          <p className="mt-1 flex flex-wrap items-baseline gap-x-1.5">
+            {!summary.costIsComplete && summary.missingPricedCount > 0 ? (
+              <span className="whitespace-nowrap text-[13px] text-ink-muted">at least</span>
+            ) : null}
+            <Price
+              value={
+                summary.missingPricedCount > 0 ? centsToDollars(summary.missingCostCents) : null
+              }
+              size="lg"
+              unavailableLabel={
+                summary.required === 0
+                  ? 'Nothing asked'
+                  : summary.missing > 0
+                    ? 'Unknown'
+                    : 'Complete'
+              }
+            />
+          </p>
+          <p className="mt-1.5 text-[12px] text-ink-muted">
+            {summary.required === 0
+              ? 'This scope asks for nothing in this set'
+              : summary.missing === 0
+                ? 'Nothing left to buy'
+                : summary.missingUnpricedCount > 0
+                  ? `${summary.missingUnpricedCount} missing ${summary.missingUnpricedCount === 1 ? 'slot has' : 'slots have'} no price and ${summary.missingUnpricedCount === 1 ? 'is' : 'are'} not included`
+                  : `${summary.missing} missing slots at market, before fees`}
+          </p>
+        </div>
+      </div>
+      {summary.required > 0 ? (
+        <p
+          className="mt-4 border-t border-rule pt-2 font-mono text-[12.5px] tabular-nums text-ink-secondary"
+          data-testid="scope-reconcile"
+        >
+          {nothingPriced ? (
+            <span className="font-sans">
+              {label}:{' '}
+              {summary.required === 1
+                ? 'The 1 slot has no price yet'
+                : `None of the ${summary.required} slots has a price yet`}
+              , so there is nothing to add up.
+            </span>
+          ) : (
+            <>
+              {label}: your part {moneyText(summary.ownedValueCents)} + cost to complete{' '}
+              {moneyText(summary.missingCostCents)} = set value {moneyText(summary.valueCents)}.{' '}
+              <span className="font-sans text-ink-muted">{unpricedNote}</span>
+            </>
+          )}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function FigureLabel({ title, scope }: { title: string; scope: string }) {
+  return (
+    <p className="text-meta text-ink-muted">
+      {title} <span className="whitespace-nowrap">· {scope}</span>
+    </p>
+  );
+}
 
 function BackLink({ onBack }: { onBack: () => void }) {
   return (
     <button
       type="button"
       onClick={onBack}
-      className="inline-flex items-center gap-1.5 text-[13px] text-ink-muted hover:text-ink-primary"
+      className="inline-flex min-h-11 items-center gap-1.5 text-[13px] text-ink-muted hover:text-ink-primary sm:min-h-0"
     >
       <ArrowLeft className="h-4 w-4" aria-hidden />
       All sets
@@ -586,24 +890,26 @@ function BackLink({ onBack }: { onBack: () => void }) {
 }
 
 function RowActions({
-  card,
+  name,
+  owned,
   wished,
   onWish,
   onAdd,
 }: {
-  card: SetTrackerCard;
+  name: string;
+  owned: boolean;
   wished: boolean;
   onWish: () => void;
   onAdd: () => void;
 }) {
   return (
     <span className="inline-flex">
-      {!card.owned ? (
+      {!owned ? (
         <button
           type="button"
           onClick={onWish}
           aria-pressed={wished}
-          aria-label={wished ? `Remove ${card.name} from set wishlist` : `Want ${card.name}`}
+          aria-label={wished ? `Remove ${name} from wanted` : `Want ${name}`}
           className={cn(
             'grid h-8 w-8 place-items-center rounded-md hover:bg-surface-hover',
             wished ? 'text-loss' : 'text-ink-muted'
@@ -615,7 +921,7 @@ function RowActions({
       <button
         type="button"
         onClick={onAdd}
-        aria-label={`Add ${card.name} to collection`}
+        aria-label={`Add ${name} to collection`}
         className="grid h-8 w-8 place-items-center rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
       >
         <Plus className="h-4 w-4" aria-hidden />
@@ -625,39 +931,34 @@ function RowActions({
 }
 
 function ChecklistTile({
-  card,
+  view,
+  status,
   wished,
-  showActions,
   onOpen,
   onWish,
   onAdd,
 }: {
-  card: SetTrackerCard | OnePieceCard;
+  view: SetSlotView;
+  status: SlotStatus;
   wished: boolean;
-  showActions: boolean;
   onOpen: () => void;
   onWish: () => void;
   onAdd: () => void;
 }) {
-  const c = card as SetTrackerCard;
-  const owned = Boolean(c.owned);
-  const missing = showActions && !owned;
-  const state = !showActions
-    ? ''
-    : owned
-      ? ', owned'
-      : wished
-        ? ', wishlisted, missing'
-        : ', missing';
+  const c = view.card;
+  const owned = status.owned;
+  const name = slotName(view);
+  const state = owned ? ', owned' : wished ? ', wanted, missing' : ', missing';
+  const label = `${c.number ? `No. ${c.number} ` : ''}${name}${state}`;
   return (
     <li className="group min-w-0">
       <div className="relative">
-        {missing ? (
-          // A missing card sits in an empty sleeve: the art is a faint ghost until you look at it.
+        {!owned ? (
+          // A missing slot is an empty sleeve: the art is a faint ghost until you look at it.
           <button
             type="button"
             onClick={onOpen}
-            aria-label={`${c.number ? `No. ${c.number} ` : ''}${c.name}${state}`}
+            aria-label={label}
             className={cn(
               'relative block w-full overflow-hidden rounded-[6%/4.3%] border-2 border-dashed p-[5%] text-left transition-colors',
               wished
@@ -668,28 +969,33 @@ function ChecklistTile({
             <CardArt
               card={c}
               flat
-              className="opacity-30 grayscale transition-[filter,opacity] duration-300 group-hover:opacity-90 group-hover:grayscale-0"
+              className="peer opacity-30 grayscale transition-[filter,opacity] duration-300 group-hover:opacity-90 group-hover:grayscale-0"
             />
-            <span className="pointer-events-none absolute inset-x-0 bottom-[8%] text-center font-mono text-[11px] font-medium text-ink-muted group-hover:opacity-0">
+            {/* The no-artwork slip prints the number itself; a second one would sit on its label. */}
+            <span className="pointer-events-none absolute inset-x-0 bottom-[8%] text-center font-mono text-[11px] font-medium text-ink-muted group-hover:opacity-0 peer-has-[.art-slip]:hidden">
               {c.number ? `#${c.number}` : 'Missing'}
             </span>
           </button>
         ) : (
           <HolographicCard
             card={c}
-            level={owned && finishOf(c) !== 'none' ? 'featured' : 'standard'}
+            level={finishOf(c) !== 'none' ? 'featured' : 'standard'}
             onSelect={onOpen}
-            label={`${c.number ? `No. ${c.number} ` : ''}${c.name}${state}`}
+            label={label}
           />
         )}
-        {owned && showActions ? (
+        {owned ? (
           <span
-            className="pointer-events-none absolute -right-1.5 -top-1.5 z-10 grid h-6 w-6 place-items-center rounded-full bg-gold text-surface-base shadow-md ring-2 ring-surface-base"
+            className="pointer-events-none absolute -right-1.5 -top-1.5 z-10 grid h-6 min-w-6 place-items-center rounded-full bg-gold px-1 font-mono text-[11px] font-medium text-surface-base shadow-md ring-2 ring-surface-base"
             aria-hidden
           >
-            <Check className="h-3.5 w-3.5" strokeWidth={3} />
+            {status.copies > 1 ? (
+              `×${status.copies}`
+            ) : (
+              <Check className="h-3.5 w-3.5" strokeWidth={3} />
+            )}
           </span>
-        ) : wished && showActions ? (
+        ) : wished ? (
           <span
             className="pointer-events-none absolute -right-1.5 -top-1.5 z-10 grid h-6 w-6 place-items-center rounded-full bg-[color:var(--ember)] text-white shadow-md ring-2 ring-surface-base"
             aria-hidden
@@ -701,19 +1007,20 @@ function ChecklistTile({
       <p
         className={cn(
           'mt-2 truncate text-[12.5px] font-medium leading-snug',
-          missing && 'text-ink-muted'
+          !owned && 'text-ink-muted'
         )}
-        title={c.name}
+        title={name}
       >
         <span className="font-mono text-[11.5px] text-ink-muted">{c.number}</span> {c.name}
       </p>
+      {view.tag ? (
+        <p className="truncate text-[11.5px] leading-snug text-ink-muted">{view.tag}</p>
+      ) : null}
       <div className="flex items-center justify-between gap-1">
-        <Price value={priceOf(c)} size="sm" />
-        {showActions ? (
-          <span className="hidden sm:inline [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
-            <RowActions card={c} wished={wished} onWish={onWish} onAdd={onAdd} />
-          </span>
-        ) : null}
+        <Price value={slotPrice(status)} size="sm" />
+        <span className="hidden sm:inline [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
+          <RowActions name={name} owned={owned} wished={wished} onWish={onWish} onAdd={onAdd} />
+        </span>
       </div>
     </li>
   );
@@ -721,15 +1028,18 @@ function ChecklistTile({
 
 /**
  * The set as an album cover: its era colour, the real logo, the three most
- * valuable cards fanned out (owned ones first), and a completion ring.
+ * valuable cards fanned out, and a completion ring for the current scope.
  */
 function SetAlbumCover({
   name,
   meta,
   year,
   cards,
+  heldCardIds,
   owned,
   total,
+  scopeText,
+  catalogCards,
   wished,
   isOnePiece,
   onOpen,
@@ -739,7 +1049,10 @@ function SetAlbumCover({
   meta: PokemonSet | null;
   year?: string;
   cards: SetTrackerCard[];
+  heldCardIds: ReadonlySet<string>;
   owned: number;
+  scopeText: string;
+  catalogCards: number;
   wished: number;
   isOnePiece: boolean;
   onOpen: (c: SetTrackerCard) => void;
@@ -782,19 +1095,19 @@ function SetAlbumCover({
             {[
               meta?.series,
               year ? `Released ${year}` : null,
-              `${total} cards`,
+              `${catalogCards} cards`,
               meta?.id?.toUpperCase(),
             ]
               .filter(Boolean)
               .join(' · ')}
           </p>
-          {!isOnePiece && total ? (
+          {total ? (
             <div className="mt-6 flex items-center gap-5">
               <svg
                 viewBox="0 0 110 110"
                 className="h-24 w-24 shrink-0 -rotate-90"
                 role="img"
-                aria-label={`${owned} of ${total} owned, ${Math.round(pct)} percent`}
+                aria-label={`${scopeText}: ${owned} of ${total} owned, ${Math.floor(pct)} percent`}
               >
                 <circle
                   cx="55"
@@ -824,8 +1137,9 @@ function SetAlbumCover({
                   <span className="text-[16px] text-white/55"> / {total}</span>
                 </p>
                 <p className="mt-1.5 text-[13px] text-white/70">
-                  {owned === 0 ? 'Not started' : pct >= 100 ? 'Complete' : `${total - owned} to go`}
-                  {wished ? ` · ${wished} on your wishlist` : ''}
+                  {scopeText} ·{' '}
+                  {owned === 0 ? 'not started' : pct >= 100 ? 'complete' : `${total - owned} to go`}
+                  {wished ? ` · ${wished} wanted` : ''}
                 </p>
               </div>
             </div>
@@ -862,7 +1176,7 @@ function SetAlbumCover({
                     card={c}
                     level={i === 0 ? 'showcase' : 'featured'}
                     onSelect={() => onOpen(c)}
-                    label={`${c.name}, ${priceOf(c) != null ? `$${(priceOf(c) as number).toFixed(2)}` : 'no price'}${c.owned ? ', owned' : ', not owned'}`}
+                    label={`${c.name}, ${priceOf(c) != null ? `$${(priceOf(c) as number).toFixed(2)}` : 'no price'}${heldCardIds.has(c.id) ? ', owned' : ', not owned'}`}
                     priority
                   />
                 </motion.div>
@@ -872,7 +1186,7 @@ function SetAlbumCover({
               {chase.length === 1
                 ? 'The most valuable card'
                 : `The ${chase.length} most valuable cards`}{' '}
-              · {chase.filter((c) => c.owned).length} owned
+              · {chase.filter((c) => heldCardIds.has(c.id)).length} owned
             </p>
           </div>
         ) : null}

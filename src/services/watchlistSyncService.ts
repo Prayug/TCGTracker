@@ -17,6 +17,27 @@ export interface WatchlistSyncItem {
   card?: unknown;
   addedAt?: string;
   initialPrice?: number;
+  /** Want-model fields (wishlist only); stored with the item and returned as sent. */
+  finish?: string | null;
+  condition?: string | null;
+  targetCents?: number | null;
+  targetCurrency?: string;
+  priceWhenAdded?: unknown;
+  origin?: unknown;
+  alert?: unknown;
+  acquired?: unknown;
+}
+
+/**
+ * Server rows for wants of a stated finish are keyed `<cardId>::<finish>`
+ * (acquired ones add `@<want id>`); this reads every form back.
+ */
+export function splitWantKey(key: string): { cardId: string; finish: string | null } {
+  const plain = key.includes('@') ? key.slice(0, key.indexOf('@')) : key;
+  const at = plain.indexOf('::');
+  return at === -1
+    ? { cardId: plain, finish: null }
+    : { cardId: plain.slice(0, at), finish: plain.slice(at + 2) };
 }
 
 export async function pushWatchlistsToRemote(items: WatchlistSyncItem[]): Promise<number> {
@@ -58,9 +79,11 @@ export async function fetchRemoteWatchlists(
         /* fall through */
       }
     }
+    const key = splitWantKey(row.card_id);
     return {
       id: row.client_id || row.card_id,
-      cardId: row.card_id,
+      cardId: key.cardId,
+      ...(key.finish ? { finish: key.finish } : {}),
       cardName: row.card_name,
       game: row.game,
       listType: row.list_type,

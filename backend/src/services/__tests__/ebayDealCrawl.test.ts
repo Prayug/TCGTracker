@@ -14,11 +14,13 @@ jest.mock('../ebayBrowseClient', () => ({
   EBAY_BROWSE_MAX_OFFSET: 10_000,
   EBAY_BROWSE_PAGE_SIZE: 200,
   getEbayCooldownRemainingMs: jest.fn(async () => 0),
+  getEbayCooldownInfo: jest.fn(async () => ({ remainingMs: 0, until: null, reason: null })),
   isEbayBrowseConfigured: jest.fn(() => true),
   searchEbayListings: (...args: unknown[]) => searchEbayListings(...args),
 }));
 
-import { getDeals } from '../ebayDealService';
+import { getDeals, __resetDealCrawlsForTests } from '../ebayDealService';
+import { setDealCrawlTimingsForTests } from '../deals/crawlPolicy';
 
 type SearchOptions = { query: string; offset: number; sort: string };
 
@@ -63,7 +65,20 @@ async function waitForScan(query: Parameters<typeof getDeals>[0]) {
   throw new Error('scan did not finish');
 }
 
+// Four crawls of 14,000 synthetic listings each; slow on a busy machine.
+jest.setTimeout(60_000);
+
 describe('eBay deal crawl', () => {
+  beforeEach(() => {
+    __resetDealCrawlsForTests();
+    // These tests press Refresh back to back; production makes a reader wait between crawls.
+    setDealCrawlTimingsForTests({ minRefreshIntervalMs: 0, minFullRescanIntervalMs: 0 });
+  });
+
+  afterAll(() => {
+    __resetDealCrawlsForTests();
+  });
+
   it('runs a full scan first, then quick refreshes that stop at listings already covered', async () => {
     // Full scan: every search has two pages, so each one asks eBay twice.
     searchEbayListings.mockImplementation(async (options: SearchOptions) => ({

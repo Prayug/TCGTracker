@@ -14,6 +14,7 @@ import { resolveListingPrice } from '../utils/resolveListingPrice';
 import { resolveProduct } from './priceChartingResolver';
 import { materializeCanonicalPrices } from './canonicalPriceService';
 import { isIsolatedEndpointSpike } from './topMoversQuality';
+import { notifyMarketDataChanged } from './moverSummaryService';
 import {
   ProductIdOwner,
   cardLooksLikeSubsetPrint,
@@ -179,6 +180,7 @@ export const carryForwardPricesToDate = async (
   });
 
   logger.info('Carried forward raw prices', { runDate, sourceDate, rowsCopied });
+  if (rowsCopied > 0) notifyMarketDataChanged();
   return { sourceDate, rowsCopied };
 };
 
@@ -633,6 +635,7 @@ const snapshotFromPokemonCatalog = async (date: string) => {
     throw err;
   }
 
+  if (inserted > 0) notifyMarketDataChanged();
   return inserted;
 };
 
@@ -991,6 +994,7 @@ const snapshotFromMarketProvider = async (
     throw err;
   }
 
+  if (collected.length > 0) notifyMarketDataChanged();
   return {
     pricesWritten: collected.length,
     cardsProcessed,
@@ -1119,6 +1123,8 @@ const snapshotJapaneseFromPriceCharting = async (
     }
   }
 
+  // Rows are written one at a time; the summaries hear about the run once.
+  if (pricesWritten > 0) notifyMarketDataChanged();
   return { pricesWritten, cardsProcessed };
 };
 
@@ -1249,6 +1255,7 @@ export const revertIsolatedDailySpikes = async (
       checked: candidates.length,
       reverted,
     });
+    notifyMarketDataChanged();
   }
   return { checked: candidates.length, reverted };
 };
@@ -1390,6 +1397,10 @@ const RECOVER_DEBOUNCE_MS = 60 * 1000;
 
 /** Fire-and-forget catch-up so opening the app heals a stalled ingest. */
 export const maybeRecoverStalePrices = (): void => {
+  // A serving-only process (TCG_JOBS_ROLE=serve) leaves ingestion to the worker,
+  // which runs the catch-up under its lease and ledger; a page view or a health
+  // probe must not start one beside it. Read inline: no import from ops here.
+  if ((process.env.TCG_JOBS_ROLE || 'all').trim().toLowerCase() === 'serve') return;
   if (recoverInFlight) return;
   if (Date.now() - lastRecoverAttemptAt < RECOVER_DEBOUNCE_MS) return;
   lastRecoverAttemptAt = Date.now();

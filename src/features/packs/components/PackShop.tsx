@@ -1,178 +1,275 @@
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { Pack } from '../../../types/pokemon';
-import { tieredPackService } from '../../../services/tieredPackService';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ChevronDown, Trash2 } from 'lucide-react';
+import {
+  PACK_HISTORY_LIMIT,
+  tieredPackService,
+  TieredPackService,
+} from '../../../services/tieredPackService';
 import { useGame } from '../../../contexts/GameContext';
 import { PackOpeningModal } from './PackOpeningModal';
+import { PackOddsTable } from './PackOddsTable';
+import { PackModeNav } from './PackModeNav';
 import { PageHeader } from '../../../components/layout/PageShell';
-import { CardArt } from '../../../components/exchange/CardArt';
-import { Package, Sparkles, ChevronDown, ArrowRight } from 'lucide-react';
-import { PageEmptyState } from '../../../components/common/PageEmptyState';
+import { Artwork } from '../../../components/exchange/Artwork';
+import { Price } from '../../../components/exchange/Price';
+import { BeatsSwatch, PackRateStrip } from './PackRateStrip';
+import { EmptyState, ErrorState, LoadingRows } from '../../../components/exchange/States';
 import { formatCurrency } from '../../../utils/cardDisplay';
-import { activePackRanges, getPullTheme, packIdentityStats } from '../packPresentation';
+import { formatChance, getPullTheme, packModeSummary } from '../packPresentation';
+import { playMoneyPacksLabel } from '../packNav';
+import {
+  simulatedCollection,
+  SimulatedCollection,
+  SimulatedPull,
+  simulatedTotals,
+} from '../simulatedCollection';
+import type { CatalogPack, PackCatalog, PackGame, PackRequestError } from '../types';
 
-export const PackShop: React.FC = () => {
+/** How often to ask again while the server is still preparing its pool. */
+const WARMING_POLL_MS = 2000;
+const WARMING_POLL_LIMIT = 90;
+
+function shortDay(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime())
+    ? iso
+    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+type CatalogState =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'ready'; catalog: PackCatalog };
+
+interface PackShopProps {
+  /** Test seams; the app uses the shared instances. */
+  service?: TieredPackService;
+  collection?: SimulatedCollection;
+}
+
+function useSimulatedPulls(collection: SimulatedCollection, game: 'pokemon' | 'onepiece') {
+  const cache = useRef<{ raw: string; pulls: SimulatedPull[] }>({ raw: '', pulls: [] });
+  const subscribe = useCallback(
+    (listener: () => void) => collection.subscribe(listener),
+    [collection]
+  );
+  const snapshot = useCallback(() => {
+    const pulls = collection.list(game);
+    const raw = JSON.stringify(pulls.map((pull) => pull.key));
+    if (raw !== cache.current.raw) cache.current = { raw, pulls };
+    return cache.current.pulls;
+  }, [collection, game]);
+  return useSyncExternalStore(subscribe, snapshot);
+}
+
+export const PackShop: React.FC<PackShopProps> = ({
+  service = tieredPackService,
+  collection = simulatedCollection,
+}) => {
   const { game, isOnePiece } = useGame();
-  const [packs, setPacks] = useState<Pack[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [selectedPack, setSelectedPack] = useState<Pack | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [state, setState] = useState<CatalogState>(() => {
+    const cached = service.cachedCatalog(game);
+    return cached ? { status: 'ready', catalog: cached } : { status: 'loading' };
+  });
+  const [reloadKey, setReloadKey] = useState(0);
+  // The pack is chosen for one game. Pack ids repeat across games, so a choice
+  // made under the other game never opens (or keeps open) this game's pack.
+  const [selected, setSelected] = useState<{ game: PackGame; packId: string } | null>(null);
   const [boostedPacks, setBoostedPacks] = useState<Record<string, boolean>>({});
+  const savedPulls = useSimulatedPulls(collection, game);
+
+  // Load the catalog, and keep asking while the server warms its pool. The
+  // request is bounded and is cancelled when the game changes or the page goes.
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let polls = 0;
+    const cached = service.cachedCatalog(game);
+    setState(cached ? { status: 'ready', catalog: cached } : { status: 'loading' });
+
+    const load = async () => {
+      try {
+        const catalog = await service.getCatalog(game, {
+          signal: controller.signal,
+          force: polls > 0,
+        });
+        if (controller.signal.aborted) return;
+        setState({ status: 'ready', catalog });
+        if (catalog.pool.status !== 'ready' && polls < WARMING_POLL_LIMIT) {
+          polls += 1;
+          timer = setTimeout(() => void load(), WARMING_POLL_MS);
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const failure = error as PackRequestError;
+        if (failure.kind === 'cancelled') return;
+        setState((current) =>
+          current.status === 'ready'
+            ? current
+            : { status: 'error', message: failure.message || 'The pack service did not answer.' }
+        );
+      }
+    };
+    void load();
+
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [game, service, reloadKey]);
 
   useEffect(() => {
-    loadPacks();
-  }, []);
+    void collection.refreshFromAccount(game);
+  }, [collection, game]);
 
-  const loadPacks = async () => {
-    setIsLoading(true);
-    try {
-      setPacks(tieredPackService.getAvailablePacks());
-    } catch (error) {
-      console.error('Error loading packs:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  // A game switch closes the pack dialog (and so drops any rip in flight); it
+  // does not come back when the game is switched back.
+  useEffect(() => setSelected(null), [game]);
 
-  const handleOpenPack = (pack: Pack, boosted: boolean) => {
-    setSelectedPack(pack);
-    setBoostedPacks((prev) => ({ ...prev, [pack.id]: boosted }));
-    setIsModalOpen(true);
-  };
+  // The history lives in this browser's storage and is cheap to read.
+  const history = service.getHistory(game);
 
-  const history = tieredPackService.getHistory(game);
-
-  /** A flat colour band per tier, so packs read as distinct objects without glows. */
-  const tierBand: Record<string, string> = {
-    starter: 'bg-tier-starter',
-    bronze: 'bg-tier-bronze',
-    silver: 'bg-tier-silver',
-    gold: 'bg-tier-gold',
-    platinum: 'bg-tier-platinum',
-  };
-
-  if (isLoading) {
-    return (
-      <div className="flex min-h-[400px] items-center justify-center">
-        <div className="h-9 w-9 animate-spin rounded-full border-2 border-border-default border-t-accent motion-reduce:animate-none" />
-      </div>
-    );
-  }
-
-  const pct = (n: number) => (n % 1 === 0 ? `${n}%` : `${n.toFixed(1)}%`);
+  // Until the effect above catches up with a game switch, the state can still
+  // hold the other game's catalog; it is never shown under this game's header.
+  const catalog = state.status === 'ready' && state.catalog.game === game ? state.catalog : null;
+  const selectedPack: CatalogPack | null =
+    selected && selected.game === game
+      ? (catalog?.packs.find((pack) => pack.id === selected.packId) ?? null)
+      : null;
+  const pool = catalog?.pool ?? null;
+  const totals = simulatedTotals(savedPulls);
 
   return (
     <div className="space-y-8">
       <PageHeader
-        title={isOnePiece ? 'One Piece pack shop' : 'Pack shop'}
+        title={playMoneyPacksLabel(isOnePiece)}
         meta="Simulated · play money"
-        description={`Open simulated packs with every pull rate shown up front. Nothing is bought or sold, and results are not a forecast.${
+        description={`Every pull rate is shown before you open. Play money only: nothing is bought or sold, and a result is not a forecast. ${
           isOnePiece
-            ? ' Cards come from One Piece set pools.'
-            : ' Each bracket can land a raw card or a PSA 10 from the pool.'
+            ? 'Each bracket lands a One Piece card at its market price.'
+            : 'Each bracket can land a raw card or a PSA 10 from the pool.'
         }`}
       />
 
-      {isOnePiece ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-l-2 border-accent pl-3">
-          <p className="text-[13px] text-ink-secondary">
-            For set-accurate booster, box and case rates, use the One Piece simulator.
-          </p>
-          <Link to="/open" className="btn-secondary h-9">
-            Open the simulator
-            <ArrowRight className="h-4 w-4" aria-hidden />
-          </Link>
-        </div>
-      ) : null}
+      <PackModeNav />
 
       {history.packsOpened > 0 ? (
         <p className="text-[14px] text-ink-secondary">
-          You’ve opened{' '}
+          {/* The history keeps only the latest openings, so a full one says so. */}
+          {history.packsOpened >= PACK_HISTORY_LIMIT ? 'Your last ' : 'You’ve opened '}
           <span className="font-medium text-ink-primary">
             {history.packsOpened} simulated pack{history.packsOpened === 1 ? '' : 's'}
           </span>
           : <span className="font-mono tabular-nums">{formatCurrency(history.totalSpent)}</span> in
           play money for{' '}
           <span className="font-mono tabular-nums">{formatCurrency(history.totalValue)}</span> of
-          pulls, a{' '}
+          pulls, net{' '}
           <span
             className={`font-mono tabular-nums ${history.totalProfit >= 0 ? 'text-gain' : 'text-loss'}`}
           >
             {formatCurrency(history.totalProfit, { signed: true })}
-          </span>{' '}
-          session.
+          </span>
+          .
         </p>
       ) : null}
 
       <section aria-labelledby="packs-title">
-        <h2 id="packs-title" className="text-h2 mb-4">
+        <h2 id="packs-title" className="text-h2 mb-1">
           Packs
         </h2>
 
-        {packs.length === 0 ? (
-          <PageEmptyState
-            icon={Package}
-            title="No packs available"
-            message="Check back later for new simulated pack tiers."
-          />
-        ) : (
-          <ul className="grid grid-cols-1 gap-x-6 gap-y-8 md:grid-cols-2 xl:grid-cols-3">
-            {packs.map((pack) => {
-              const boosted = !!boostedPacks[pack.id];
-              const ranges = activePackRanges(pack, boosted);
-              const stats = packIdentityStats(ranges, pack.price);
-              return (
-                <li
-                  key={pack.id}
-                  className="flex flex-col rounded-lg border border-border-default bg-surface-raised"
-                >
-                  {/* The pack itself: a foil wrapper with a crimp and a tier band. */}
-                  <div className="relative overflow-hidden rounded-t-lg border-b border-border-default bg-surface-inset px-5 pb-4 pt-6">
-                    <span
-                      className={`absolute inset-x-0 top-0 h-1.5 ${tierBand[pack.tier] ?? 'bg-ink-muted'}`}
-                      aria-hidden
-                    />
-                    <span
-                      className="absolute inset-x-0 top-1.5 h-2 bg-[repeating-linear-gradient(90deg,transparent_0_6px,var(--border-default)_6px_7px)] opacity-70"
-                      aria-hidden
-                    />
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <h3 className="text-[22px] leading-tight">{pack.name}</h3>
-                        <p className="text-[13px] text-ink-muted">{pack.description}</p>
+        {state.status === 'loading' ? <LoadingRows rows={5} label="Loading packs" /> : null}
+
+        {state.status === 'error' ? (
+          <ErrorState title="The pack shop didn’t load" onRetry={() => setReloadKey((n) => n + 1)}>
+            {state.message} Packs are drawn on the server, so the shop needs it to answer.
+          </ErrorState>
+        ) : null}
+
+        {catalog && pool ? (
+          <>
+            <p className="mb-4 max-w-[72ch] text-[12.5px] text-ink-muted" role="status">
+              {pool.status === 'ready'
+                ? `Odds and averages below are exact for today’s pool of ${(pool.cards ?? 0).toLocaleString('en-US')} cards, each at its latest market price${
+                    pool.pricesTo ? ` up to ${shortDay(pool.pricesTo)}` : ''
+                  }. The boldest segments, like the “Beats the price” swatch, are brackets priced above the pack.`
+                : pool.status === 'warming'
+                  ? `Getting the card pool ready${
+                      pool.progress && pool.progress.total > 0
+                        ? ` (${Math.min(99, Math.floor((pool.progress.done / pool.progress.total) * 100))}%)`
+                        : ''
+                    }. Listed chances are shown now; averages appear when it is done.`
+                  : 'The card pool could not be built, so averages are unavailable. Listed chances are shown.'}
+            </p>
+            <ul className="grid grid-cols-1 gap-x-6 gap-y-8 md:grid-cols-2 xl:grid-cols-3">
+              {catalog.packs.map((pack) => {
+                const boosted = !!boostedPacks[pack.id];
+                const mode = pack.modes[boosted ? 'boosted' : 'normal'];
+                const summary = packModeSummary(mode);
+                const canOpen = mode.available !== false;
+                return (
+                  <li
+                    key={pack.id}
+                    className="flex flex-col rounded-lg border border-border bg-surface-raised"
+                  >
+                    <div className="flex items-start justify-between gap-4 border-b border-rule px-5 pb-4 pt-5">
+                      <div className="min-w-0">
+                        <h3 className="font-display text-[26px] font-medium leading-tight">
+                          {pack.name}
+                        </h3>
+                        <p className="mt-0.5 text-[13px] text-ink-muted">{pack.description}</p>
                       </div>
-                      <span className="shrink-0 rounded-full border border-border-strong px-2 py-0.5 text-[11.5px] text-ink-muted">
-                        Simulated
-                      </span>
+                      <p className="shrink-0 text-right">
+                        <Price value={pack.priceCents / 100} size="lg" />
+                        <span className="mt-1 block text-[12px] text-ink-muted">
+                          Simulated · {pack.cardsPerPack} card{pack.cardsPerPack === 1 ? '' : 's'}
+                        </span>
+                      </p>
                     </div>
-                    <p className="mt-3 font-mono text-[28px] leading-none tabular-nums">
-                      {formatCurrency(pack.price)}
-                      <span className="ml-1.5 font-sans text-[12.5px] text-ink-muted">
-                        play money · {pack.cardsPerPack} card{pack.cardsPerPack === 1 ? '' : 's'}
-                      </span>
-                    </p>
-                  </div>
 
-                  <div className="flex flex-1 flex-col gap-4 p-5">
-                    <dl className="grid grid-cols-3 gap-3 text-[12.5px]">
-                      <div>
-                        <dt className="text-ink-muted">Lowest pull</dt>
-                        <dd className="font-mono tabular-nums">{formatCurrency(stats.floor)}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-ink-muted">Top pull</dt>
-                        <dd className="font-mono tabular-nums">{formatCurrency(stats.top)}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-ink-muted">Beat the price</dt>
-                        <dd className="font-mono tabular-nums">{pct(stats.beatCostChance)}</dd>
-                      </div>
-                    </dl>
+                    <div className="flex flex-1 flex-col gap-4 p-5">
+                      <PackRateStrip brackets={mode.brackets} priceCents={pack.priceCents} />
+                      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[12.5px]">
+                        <div>
+                          <dt className="text-ink-muted">Average pull</dt>
+                          <dd className="font-mono tabular-nums">
+                            {mode.expectedValueCents != null
+                              ? formatCurrency(mode.expectedValueCents / 100)
+                              : '—'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-ink-muted">
+                            <BeatsSwatch />
+                            Beats the price
+                          </dt>
+                          <dd className="font-mono tabular-nums">
+                            {mode.beatCostPercent != null
+                              ? formatChance(mode.beatCostPercent)
+                              : '—'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-ink-muted">Lowest pull</dt>
+                          <dd className="font-mono tabular-nums">
+                            {mode.lowestCents != null
+                              ? formatCurrency(mode.lowestCents / 100)
+                              : '—'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-ink-muted">Top pull</dt>
+                          <dd className="font-mono tabular-nums">
+                            {mode.highestCents != null
+                              ? formatCurrency(mode.highestCents / 100)
+                              : '—'}
+                          </dd>
+                        </div>
+                      </dl>
 
-                    {pack.boostedValueRanges ? (
                       <label
                         htmlFor={`boost-${pack.id}`}
-                        className="flex cursor-pointer items-center justify-between gap-3 text-[13px]"
+                        className="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-[13px]"
                       >
                         <span className="font-medium">
                           Boosted odds
@@ -195,69 +292,50 @@ export const PackShop: React.FC = () => {
                           }
                         />
                       </label>
-                    ) : null}
 
-                    <details className="group/odds border-t border-rule pt-3">
-                      <summary className="flex cursor-pointer list-none items-center justify-between text-[13px] font-medium text-ink-secondary hover:text-ink-primary [&::-webkit-details-marker]:hidden">
-                        All pull rates{boosted ? ' (boosted)' : ''}
-                        <ChevronDown
-                          className="h-4 w-4 text-ink-muted transition-transform group-open/odds:rotate-180 motion-reduce:transition-none"
-                          aria-hidden
+                      <details className="group/odds border-t border-rule pt-3">
+                        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-[13px] font-medium text-ink-secondary hover:text-ink-primary sm:min-h-0 [&::-webkit-details-marker]:hidden">
+                          All pull rates{boosted ? ' (boosted)' : ''}
+                          {summary.emptyBrackets > 0 ? (
+                            <span className="ml-2 mr-auto text-[12px] font-normal text-warn">
+                              {summary.emptyBrackets} switched off
+                            </span>
+                          ) : null}
+                          <ChevronDown
+                            className="h-4 w-4 text-ink-muted transition-transform group-open/odds:rotate-180 motion-reduce:transition-none"
+                            aria-hidden
+                          />
+                        </summary>
+                        <PackOddsTable
+                          className="mt-2"
+                          mode={mode}
+                          pool={pool}
+                          slabs={catalog.slabs}
+                          boosted={boosted}
+                          packName={pack.name}
                         />
-                      </summary>
-                      <table className="mt-2 w-full text-[12.5px]">
-                        <caption className="sr-only">{pack.name} pull rates</caption>
-                        <thead className="sr-only">
-                          <tr>
-                            <th scope="col">Pull value</th>
-                            <th scope="col">Chance</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {ranges.map((range, idx) => (
-                            <tr key={idx}>
-                              <th
-                                scope="row"
-                                className="w-24 py-1 text-left font-normal text-ink-muted"
-                              >
-                                {range.label}
-                              </th>
-                              <td className="py-1">
-                                <span className="flex items-center gap-2">
-                                  <span
-                                    className="h-1.5 flex-1 overflow-hidden rounded-sm bg-surface-hover"
-                                    aria-hidden
-                                  >
-                                    <span
-                                      className="block h-full bg-ink-secondary"
-                                      style={{ width: `${Math.min(range.probability, 100)}%` }}
-                                    />
-                                  </span>
-                                  <span className="w-12 text-right font-mono tabular-nums">
-                                    {range.probability.toFixed(1)}%
-                                  </span>
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </details>
+                      </details>
 
-                    <button
-                      type="button"
-                      className="btn-primary mt-auto w-full justify-center"
-                      onClick={() => handleOpenPack(pack, boosted)}
-                    >
-                      <Sparkles className="h-4 w-4" aria-hidden />
-                      {boosted ? 'Open boosted pack' : 'Open pack'}
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+                      <button
+                        type="button"
+                        className="btn-primary mt-auto h-11 w-full justify-center"
+                        disabled={!canOpen}
+                        onClick={() => setSelected({ game, packId: pack.id })}
+                      >
+                        {boosted ? 'Open boosted pack' : 'Open pack'}
+                      </button>
+                      {!canOpen ? (
+                        <p className="-mt-2 text-[12px] text-ink-muted">
+                          No card in the pool fits this pack’s brackets right now.
+                        </p>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        ) : null}
       </section>
 
       {history.pulls.length > 0 ? (
@@ -290,7 +368,20 @@ export const PackShop: React.FC = () => {
                     <th scope="row" className="text-left font-normal">
                       <span className="flex items-center gap-3">
                         <span className="w-8 shrink-0">
-                          <CardArt card={card ?? { name: 'Pack pull' }} flat />
+                          <Artwork
+                            card={
+                              card
+                                ? {
+                                    id: card.id,
+                                    name: card.name,
+                                    images: card.images ?? null,
+                                    number: card.number ?? null,
+                                    set: card.set ? { id: card.set.id, name: card.set.name } : null,
+                                  }
+                                : { name: 'Pack pull' }
+                            }
+                            flat
+                          />
                         </span>
                         <span className="min-w-0">
                           <span className="block max-w-[40vw] truncate font-medium sm:max-w-none">
@@ -316,15 +407,132 @@ export const PackShop: React.FC = () => {
         </section>
       ) : null}
 
+      <section aria-labelledby="simulated-collection" className="space-y-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 id="simulated-collection" className="text-h2">
+            Simulated collection
+          </h2>
+          {savedPulls.length > 0 ? (
+            <button
+              type="button"
+              className="btn-ghost h-11 sm:h-8"
+              onClick={() => collection.clear(game)}
+            >
+              Clear
+            </button>
+          ) : null}
+        </div>
+        <p className="max-w-[72ch] text-[12.5px] text-ink-muted">
+          Pulls you keep from simulated packs. They are stored apart from your vault and never count
+          as owned cards, vault value or profit and loss.
+        </p>
+        {savedPulls.length === 0 ? (
+          <EmptyState title="Nothing saved yet">
+            Open a pack and choose “Save to simulated collection” on the result.
+          </EmptyState>
+        ) : (
+          <>
+            <p className="text-[13.5px] text-ink-secondary">
+              <span className="font-mono tabular-nums">{totals.cards}</span> simulated{' '}
+              {totals.cards === 1 ? 'pull' : 'pulls'}
+              {totals.unpriced < totals.cards ? (
+                <>
+                  {' '}
+                  worth{' '}
+                  <span className="font-mono tabular-nums">
+                    {formatCurrency(totals.valueCents / 100)}
+                  </span>{' '}
+                  when pulled
+                  {totals.unpriced > 0 ? `, ${totals.unpriced} with no price` : ''}.
+                </>
+              ) : (
+                // Nothing priced: the total is unknown, not $0.00.
+                ', none with a price yet.'
+              )}
+            </p>
+            <table className="ledger ledger-tight">
+              <caption className="sr-only">Simulated collection</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Card</th>
+                  <th scope="col" className="hidden sm:table-cell">
+                    From
+                  </th>
+                  <th scope="col" className="num">
+                    Value when pulled
+                  </th>
+                  <th scope="col">
+                    <span className="sr-only">Remove</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {savedPulls.slice(0, 60).map((pull) => (
+                  <tr key={pull.key}>
+                    <th scope="row" className="text-left font-normal">
+                      <span className="flex items-center gap-3">
+                        <span className="w-8 shrink-0">
+                          <Artwork
+                            card={{
+                              id: pull.cardId,
+                              name: pull.cardName,
+                              images: pull.imageUrl ? { small: pull.imageUrl } : null,
+                            }}
+                            flat
+                          />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block max-w-[44vw] truncate font-medium sm:max-w-none">
+                            {pull.cardName}
+                          </span>
+                          <span className="block text-[12px] text-ink-muted">
+                            {pull.pullKind === 'slab'
+                              ? `${pull.grader ?? 'PSA'} ${pull.grade ?? '10'} · simulated`
+                              : 'Simulated'}
+                            {pull.setName ? ` · ${pull.setName}` : ''}
+                          </span>
+                        </span>
+                      </span>
+                    </th>
+                    <td className="hidden text-ink-secondary sm:table-cell">{pull.packName}</td>
+                    <td className="num">
+                      {pull.valueCents != null ? (
+                        formatCurrency(pull.valueCents / 100)
+                      ) : (
+                        <span className="text-ink-muted">No price</span>
+                      )}
+                    </td>
+                    <td className="w-10 text-right">
+                      <button
+                        type="button"
+                        className="btn-icon h-11 w-11 sm:h-9 sm:w-9"
+                        aria-label={`Remove ${pull.cardName} from the simulated collection`}
+                        onClick={() => collection.remove(pull.key)}
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {savedPulls.length > 60 ? (
+              <p className="text-[12px] text-ink-muted">
+                Showing the latest 60 of {savedPulls.length}.
+              </p>
+            ) : null}
+          </>
+        )}
+      </section>
+
       <PackOpeningModal
         pack={selectedPack}
-        isOpen={isModalOpen}
+        catalog={catalog}
+        isOpen={selectedPack != null}
         initialBoosted={selectedPack ? !!boostedPacks[selectedPack.id] : false}
-        onClose={() => {
-          setIsModalOpen(false);
-          setSelectedPack(null);
-          loadPacks();
-        }}
+        service={service}
+        collection={collection}
+        onClose={() => setSelected(null)}
       />
     </div>
   );

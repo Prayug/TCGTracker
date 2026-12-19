@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import { AuthService } from '../services/authService';
 import { authenticate, optionalAuth, AuthRequest } from '../middleware/auth';
+import { mayShowDevVerificationLink } from '../security/devLinks';
 import { validate } from '../middleware/validation';
 import { authLimiter, passwordChangeLimiter } from '../middleware/rateLimiter';
 import { setAuthCookie, clearAuthCookie } from '../utils/cookies';
@@ -62,7 +63,9 @@ export const createAuthRouter = (authService: AuthService) => {
         user: result.user,
         requiresVerification: true,
         emailSent: result.emailSent,
-        ...(result.verifyUrl ? { verifyUrl: result.verifyUrl } : {}),
+        ...(result.verifyUrl && mayShowDevVerificationLink(req)
+          ? { verifyUrl: result.verifyUrl }
+          : {}),
         message: result.emailSent
           ? 'Check your email for a verification link before signing in.'
           : 'Account created, but email could not be sent. Use the verification link shown, or configure SMTP.',
@@ -138,7 +141,9 @@ export const createAuthRouter = (authService: AuthService) => {
         res.json({
           success: true,
           emailSent: result.emailSent,
-          ...(result.verifyUrl ? { verifyUrl: result.verifyUrl } : {}),
+          ...(result.verifyUrl && mayShowDevVerificationLink(req)
+            ? { verifyUrl: result.verifyUrl }
+            : {}),
           message: 'If that email is registered and unverified, a new link was sent.',
         });
       } catch (error: any) {
@@ -201,7 +206,9 @@ export const createAuthRouter = (authService: AuthService) => {
     async (req: AuthRequest, res: Response) => {
       try {
         const { oldPassword, newPassword } = req.body;
-        await authService.changePassword(req.user!.id, oldPassword, newPassword);
+        // Other devices are signed out; this one gets a fresh session.
+        const fresh = await authService.changePassword(req.user!.id, oldPassword, newPassword);
+        if (fresh) setAuthCookie(res, fresh);
         res.json({ message: 'Password changed successfully' });
       } catch (error: any) {
         res.status(400).json({ error: error.message });

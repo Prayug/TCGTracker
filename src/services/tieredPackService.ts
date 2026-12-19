@@ -1,480 +1,394 @@
-import { Pack, PackPull, PokemonCard, PackOpeningHistory, ValueRange } from '../types/pokemon';
-import { pokemonApi, proxyImageUrl } from './pokemonApi';
-import { onePieceApi } from './onepieceApi';
+import type { Pack, PackOpeningHistory, PackPull, PokemonCard, ValueRange } from '../types/pokemon';
 import { env } from '../config/env';
-import { packCardIdentity } from '../utils/packCardIdentity';
-import { packEraBandFromSet, pickCandidateByEraBand } from '../utils/packEraBand';
+import { proxyImageUrl } from './pokemonApi';
+import {
+  CatalogMode,
+  CatalogPack,
+  DrawnCard,
+  DrawResponse,
+  PackCatalog,
+  PackDraw,
+  PackGame,
+  PackMode,
+  PackRequestError,
+  ResolvedPull,
+} from '../features/packs/types';
+
+/**
+ * Client for the play-money bracket packs.
+ *
+ * A rip is one small request: the server samples the pull from a pool it keeps
+ * warm, so the browser never downloads the catalog. Every request has a time
+ * limit and can be cancelled, and a draw carries its own id so that asking
+ * again returns the same pull instead of rolling a new one.
+ */
 
 const PACK_HISTORY_KEY = 'tcg_tiered_pack_history';
 const PACK_HISTORY_KEY_OP = 'tcg_tiered_pack_history_onepiece';
+/** Openings kept in this browser's history; older ones drop off. */
+export const PACK_HISTORY_LIMIT = 100;
+/** The server accepts this many already-pulled identities per draw. */
+const SESSION_PULL_LIMIT = 2000;
 
-type PullCandidate = {
-  card: PokemonCard;
-  pullKind: 'raw' | 'slab';
-  value: number;
+export const CATALOG_TIMEOUT_MS = 8000;
+export const DRAW_TIMEOUT_MS = 10000;
+const CATALOG_MAX_AGE_MS = 60 * 1000;
+
+export interface PackServiceDeps {
+  fetch: typeof fetch;
+  apiUrl: () => string;
+  now: () => Date;
+  /** A fresh draw id. Randomness enters here and nowhere else. */
+  randomId: () => string;
+  storage: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+}
+
+function randomDrawId(): string {
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const defaultDeps: PackServiceDeps = {
+  fetch: (...args) => globalThis.fetch(...args),
+  apiUrl: () => env.apiUrl,
+  now: () => new Date(),
+  randomId: randomDrawId,
+  storage: () => {
+    try {
+      return globalThis.localStorage ?? null;
+    } catch {
+      return null;
+    }
+  },
 };
 
-class TieredPackService {
-  // Track pulled card IDs across the session to prevent duplicates
-  private pulledCardIds: Set<string> = new Set();
+export interface RequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
 
-  // No caching - always fetch fresh from DB
+type StoredPull = PackPull & { drawId?: string };
 
-  // Define tiered packs with GameStop-style odds
-  private tieredPacks: Pack[] = [
-    {
-      id: 'starter-25',
-      name: 'Starter Pack',
-      tier: 'starter',
-      price: 25,
-      averageValue: 25,
-      cardsPerPack: 1,
-      description: 'Perfect for beginners',
-      imageUrl: '/images/pokemontcg/base1/logo.png',
-      valueRanges: [
-        { min: 12, max: 19, probability: 40.6, label: '$12-19' },
-        { min: 19, max: 25, probability: 30.6, label: '$19-25' },
-        { min: 25, max: 50, probability: 25.4, label: '$25-50' },
-        { min: 50, max: 100, probability: 3, label: '$50-100' },
-        { min: 100, max: 250, probability: 0.3, label: '$100-250' },
-        { min: 250, max: 500, probability: 0.1, label: '$250-500' },
-      ],
-      boostedValueRanges: [
-        { min: 0.5, max: 5, probability: 42, label: '$0.50-5' },
-        { min: 5, max: 25, probability: 18, label: '$5-25' },
-        { min: 25, max: 75, probability: 15, label: '$25-75' },
-        { min: 75, max: 150, probability: 10, label: '$75-150' },
-        { min: 150, max: 350, probability: 8, label: '$150-350' },
-        { min: 350, max: 500, probability: 5, label: '$350-500' },
-        { min: 500, max: 1250, probability: 2, label: '$500-1250 (5x+)' },
-      ],
-    },
-    {
-      id: 'bronze-50',
-      name: 'Bronze Pack',
-      tier: 'bronze',
-      price: 50,
-      averageValue: 50,
-      cardsPerPack: 1,
-      description: 'Step up your collection',
-      imageUrl: '/images/pokemontcg/base1/logo.png',
-      valueRanges: [
-        { min: 25, max: 38, probability: 40, label: '$25-38' },
-        { min: 38, max: 50, probability: 30, label: '$38-50' },
-        { min: 50, max: 100, probability: 25, label: '$50-100' },
-        { min: 100, max: 200, probability: 4, label: '$100-200' },
-        { min: 200, max: 500, probability: 0.8, label: '$200-500' },
-        { min: 500, max: 1000, probability: 0.2, label: '$500-1000' },
-      ],
-      boostedValueRanges: [
-        { min: 1, max: 10, probability: 40, label: '$1-10' },
-        { min: 10, max: 50, probability: 18, label: '$10-50' },
-        { min: 50, max: 125, probability: 15, label: '$50-125' },
-        { min: 125, max: 250, probability: 10, label: '$125-250' },
-        { min: 250, max: 500, probability: 8, label: '$250-500' },
-        { min: 500, max: 1000, probability: 5, label: '$500-1000' },
-        { min: 1000, max: 2500, probability: 3, label: '$1000-2500 (5x+)' },
-      ],
-    },
-    {
-      id: 'silver-100',
-      name: 'Silver Pack',
-      tier: 'silver',
-      price: 100,
-      averageValue: 100,
-      cardsPerPack: 1,
-      description: 'Premium cards await',
-      imageUrl: '/images/pokemontcg/base1/logo.png',
-      valueRanges: [
-        { min: 50, max: 75, probability: 38, label: '$50-75' },
-        { min: 75, max: 100, probability: 32, label: '$75-100' },
-        { min: 100, max: 200, probability: 25, label: '$100-200' },
-        { min: 200, max: 400, probability: 4, label: '$200-400' },
-        { min: 400, max: 1000, probability: 0.8, label: '$400-1000' },
-        { min: 1000, max: 2000, probability: 0.2, label: '$1000-2000' },
-      ],
-      boostedValueRanges: [
-        { min: 3, max: 20, probability: 38, label: '$3-20' },
-        { min: 20, max: 75, probability: 18, label: '$20-75' },
-        { min: 75, max: 200, probability: 15, label: '$75-200' },
-        { min: 200, max: 400, probability: 10, label: '$200-400' },
-        { min: 400, max: 800, probability: 8, label: '$400-800' },
-        { min: 800, max: 1500, probability: 6, label: '$800-1500' },
-        { min: 1500, max: 5000, probability: 5, label: '$1500-5000 (5x+)' },
-      ],
-    },
-    {
-      id: 'gold-500',
-      name: 'Gold Pack',
-      tier: 'gold',
-      price: 500,
-      averageValue: 500,
-      cardsPerPack: 1,
-      description: 'High-value pulls',
-      imageUrl: '/images/pokemontcg/base1/logo.png',
-      valueRanges: [
-        { min: 250, max: 375, probability: 35, label: '$250-375' },
-        { min: 375, max: 500, probability: 35, label: '$375-500' },
-        { min: 500, max: 1000, probability: 25, label: '$500-1000' },
-        { min: 1000, max: 2000, probability: 4, label: '$1000-2000' },
-        { min: 2000, max: 5000, probability: 0.8, label: '$2000-5000' },
-        { min: 5000, max: 10000, probability: 0.2, label: '$5000-10000' },
-      ],
-      boostedValueRanges: [
-        { min: 10, max: 100, probability: 35, label: '$10-100' },
-        { min: 100, max: 375, probability: 18, label: '$100-375' },
-        { min: 375, max: 750, probability: 15, label: '$375-750' },
-        { min: 750, max: 1500, probability: 10, label: '$750-1500' },
-        { min: 1500, max: 3500, probability: 9, label: '$1500-3500' },
-        { min: 3500, max: 7500, probability: 8, label: '$3500-7500' },
-        { min: 7500, max: 25000, probability: 5, label: '$7500-25000 (5x+)' },
-      ],
-    },
-    {
-      id: 'platinum-1000',
-      name: 'Platinum Pack',
-      tier: 'platinum',
-      price: 1000,
-      averageValue: 1000,
-      cardsPerPack: 1,
-      description: 'The widest range and the biggest top pulls',
-      imageUrl: '/images/pokemontcg/base1/logo.png',
-      valueRanges: [
-        { min: 400, max: 600, probability: 35, label: '$400-600' },
-        { min: 600, max: 800, probability: 35, label: '$600-800' },
-        { min: 800, max: 1000, probability: 20, label: '$800-1000' },
-        { min: 1000, max: 1500, probability: 8, label: '$1000-1500' },
-        { min: 1500, max: 2500, probability: 1.5, label: '$1500-2500' },
-        { min: 2500, max: 5000, probability: 0.5, label: '$2500-5000' },
-      ],
-      boostedValueRanges: [
-        { min: 25, max: 200, probability: 30, label: '$25-200' },
-        { min: 200, max: 600, probability: 18, label: '$200-600' },
-        { min: 600, max: 1200, probability: 14, label: '$600-1200' },
-        { min: 1200, max: 2500, probability: 12, label: '$1200-2500' },
-        { min: 2500, max: 5000, probability: 10, label: '$2500-5000' },
-        { min: 5000, max: 10000, probability: 8, label: '$5000-10000' },
-        { min: 10000, max: 50000, probability: 8, label: '$10000-50000 (5x+)' },
-      ],
-    },
-  ];
+function bracketLabel(minCents: number, maxCents: number): string {
+  const dollars = (cents: number) =>
+    cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2);
+  return `$${dollars(minCents)}-${dollars(maxCents)}`;
+}
 
-  // Get all available tiered packs
-  getAvailablePacks(): Pack[] {
-    return this.tieredPacks;
-  }
+/** The chance a bracket is really rolled: effective when known, else configured. */
+export function bracketPercent(bracket: CatalogMode['brackets'][number]): number {
+  return bracket.effectivePercent ?? bracket.configuredPercent;
+}
 
-  // Open a tiered pack
-  async openPack(
-    pack: Pack,
-    boosted = false,
-    game: 'pokemon' | 'onepiece' = 'pokemon'
-  ): Promise<PackPull> {
+function toValueRanges(mode: CatalogMode): ValueRange[] {
+  return mode.brackets.map((bracket) => ({
+    min: bracket.minCents / 100,
+    max: bracket.maxCents / 100,
+    probability: bracketPercent(bracket),
+    label: bracketLabel(bracket.minCents, bracket.maxCents),
+  }));
+}
+
+/** The pack in the shape the result and history views were built around. */
+export function toLegacyPack(pack: CatalogPack): Pack {
+  const price = pack.priceCents / 100;
+  return {
+    id: pack.id,
+    name: pack.name,
+    tier: pack.tier,
+    price,
+    // Kept for stored history entries, which always held the list price here.
+    averageValue: price,
+    cardsPerPack: pack.cardsPerPack,
+    description: pack.description,
+    valueRanges: toValueRanges(pack.modes.normal),
+    boostedValueRanges: toValueRanges(pack.modes.boosted),
+  };
+}
+
+const ERA_BANDS = ['modern', 'sm_xy', 'bw_dp', 'vintage'] as const;
+
+/** The server's card in the shape the shared card components expect. */
+export function toPokemonCard(wire: DrawnCard): PokemonCard {
+  const small = proxyImageUrl(wire.images?.small ?? wire.images?.large);
+  const large = proxyImageUrl(wire.images?.large ?? wire.images?.small);
+  const eraBand = ERA_BANDS.find((band) => band === wire.eraBand);
+  return {
+    id: wire.id,
+    name: wire.name,
+    number: wire.number,
+    ...(wire.rarity ? { rarity: wire.rarity } : {}),
+    // No art is an empty source: the card views show their labelled slip.
+    images: { small: small ?? '', large: large ?? '' },
+    set: { id: wire.set.id, name: wire.set.name, releaseDate: '', total: 0 },
+    marketPrice: wire.marketPrice,
+    ...(wire.psa10Price != null ? { psa10Price: wire.psa10Price } : {}),
+    ...(eraBand ? { eraBand } : {}),
+  };
+}
+
+export function toPackPull(pull: ResolvedPull): StoredPull {
+  const value = pull.valueCents / 100;
+  return {
+    drawId: pull.draw.drawId,
+    pack: toLegacyPack(pull.pack),
+    cards: [pull.card],
+    totalValue: value,
+    profit: (pull.valueCents - pull.pack.priceCents) / 100,
+    openedAt: pull.openedAt,
+    pullKind: pull.kind,
+    ...(pull.kind === 'slab'
+      ? {
+          grader: pull.grader ?? 'PSA',
+          grade: pull.grade ?? '10',
+          rawPrice: pull.rawPriceCents / 100,
+        }
+      : {}),
+  };
+}
+
+export class TieredPackService {
+  private catalogs = new Map<PackGame, { catalog: PackCatalog; at: number }>();
+  private catalogRequests = new Map<PackGame, Promise<PackCatalog>>();
+  private sessionPulls: Record<PackGame, string[]> = { pokemon: [], onepiece: [] };
+  private delivered = new Set<string>();
+
+  constructor(private readonly deps: PackServiceDeps = defaultDeps) {}
+
+  // ---- Requests ------------------------------------------------------------
+
+  private async request(
+    path: string,
+    init: RequestInit,
+    { signal, timeoutMs }: Required<Pick<RequestOptions, 'timeoutMs'>> & RequestOptions
+  ): Promise<{ status: number; body: unknown }> {
+    if (signal?.aborted) throw new PackRequestError('cancelled', 'Cancelled');
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener('abort', onAbort);
+
     try {
-      let cardPool =
-        game === 'onepiece' ? await this.fetchOnePieceCardPool() : await this.fetchCardPool();
-      if (cardPool.length === 0) {
-        throw new Error('Unable to fetch cards. Please check your connection.');
-      }
-
-      // Filter out cards already pulled this session (name + set + number, not raw cardId)
-      const previousCount = cardPool.length;
-      cardPool = cardPool.filter((card) => !this.pulledCardIds.has(this.getCardIdentifier(card)));
-      if (cardPool.length === 0) {
-        this.pulledCardIds.clear();
-        cardPool =
-          game === 'onepiece' ? await this.fetchOnePieceCardPool() : await this.fetchCardPool();
-      }
-      console.log(
-        `📊 Dedup: ${previousCount} -> ${cardPool.length} cards (${this.pulledCardIds.size} already pulled)`
-      );
-
-      const ranges =
-        boosted && pack.boostedValueRanges ? pack.boostedValueRanges : pack.valueRanges;
-      const rolledRange = this.selectValueRange(ranges);
-      const allowSlabs = game === 'pokemon';
-      const selected = this.selectPullInRange(cardPool, rolledRange, allowSlabs);
-
-      console.log(
-        'selectedCard:',
-        selected?.card,
-        'pullKind:',
-        selected?.pullKind,
-        'range:',
-        rolledRange.label
-      );
-      if (!selected) {
-        throw new Error('No suitable card found in the pool for this value range.');
-      }
-
-      const { card: selectedCard, pullKind, value: totalValue } = selected;
-      this.pulledCardIds.add(this.getCardIdentifier(selectedCard));
-
-      const rawPrice = selectedCard.marketPrice || pokemonApi.extractCardPrice(selectedCard);
-      const profit = totalValue - pack.price;
-
-      const packPull: PackPull = {
-        pack,
-        cards: [selectedCard],
-        totalValue,
-        profit,
-        openedAt: new Date().toISOString(),
-        pullKind,
-        ...(pullKind === 'slab' ? { grader: 'PSA', grade: '10', rawPrice } : {}),
-      };
-
-      this.addToHistory(packPull, game);
-      return packPull;
-    } catch (error) {
-      console.error('Error opening pack:', error);
-      throw error;
-    }
-  }
-
-  private async fetchOnePieceCardPool(): Promise<PokemonCard[]> {
-    const sets = await onePieceApi.getSets();
-    const sample = sets.slice(0, 8);
-    const batches = await Promise.all(
-      sample.map((s) =>
-        onePieceApi
-          .getSetCards(s.id)
-          .catch(() => [] as Awaited<ReturnType<typeof onePieceApi.getSetCards>>)
-      )
-    );
-    const all = batches.flat();
-    const withPrices = all.filter((c) => (c.marketPrice ?? 0) > 0 && (c.marketPrice ?? 0) < 100000);
-    return this.shuffleArray(
-      withPrices.map((c) => ({
-        id: c.id,
-        name: c.name,
-        images: c.images,
-        set: { id: c.set.id, name: c.set.name, releaseDate: '', total: 0 },
-        number: c.number,
-        rarity: c.rarity,
-        marketPrice: c.marketPrice,
-      }))
-    );
-  }
-
-  // Identity for session dedup: same physical card under pop3-1 vs tcgcsv-* must match
-  private getCardIdentifier(card: PokemonCard): string {
-    return packCardIdentity(card);
-  }
-
-  // Select which VALUE RANGE bracket based on probabilities
-  private selectValueRange(ranges: ValueRange[]): ValueRange {
-    const rand = Math.random() * 100;
-    let cumulative = 0;
-
-    for (const range of ranges) {
-      cumulative += range.probability;
-      if (rand <= cumulative) {
-        return range;
-      }
-    }
-
-    // Fallback to first range
-    return ranges[0];
-  }
-
-  // Fetch a large pool of cards from various sets (includes PSA 10 when available)
-  private async fetchCardPool(): Promise<PokemonCard[]> {
-    let resp: Response;
-    try {
-      resp = await fetch(`${env.apiUrl}/api/cards/pool?limit=10000&includeSlabs=1`, {
-        cache: 'no-store',
+      const response = await this.deps.fetch(`${this.deps.apiUrl()}${path}`, {
+        ...init,
+        signal: controller.signal,
       });
-    } catch {
-      throw new Error(
-        'Unable to reach the card pool service. Check your connection or try again later.'
-      );
-    }
-
-    if (!resp.ok) {
-      if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
-        throw new Error('Card pool service temporarily unavailable. Please try again later.');
-      }
-      throw new Error(`Failed to fetch card pool: ${resp.status}`);
-    }
-
-    const json = await resp.json();
-    const allCards = json.data || [];
-
-    if (allCards.length === 0) {
-      throw new Error('No cards returned from database');
-    }
-
-    // Filter out cards with no price
-    const cardsWithPrices = allCards.filter((card: PokemonCard) => {
-      const price = card.marketPrice || pokemonApi.extractCardPrice(card);
-      return price > 0 && price < 100000;
-    });
-
-    if (cardsWithPrices.length === 0) {
-      throw new Error('No cards with valid prices found');
-    }
-
-    // Debug: Log max price in pool
-    const prices = cardsWithPrices.map(
-      (card: PokemonCard) => card.marketPrice || pokemonApi.extractCardPrice(card)
-    );
-    const maxPrice = Math.max(...prices);
-    const minPrice = Math.min(...prices);
-    const withPsa10 = cardsWithPrices.filter((c: PokemonCard) => (c.psa10Price ?? 0) > 0).length;
-    console.log(
-      `📊 Card pool stats: ${cardsWithPrices.length} cards, price range: $${minPrice.toFixed(2)} - $${maxPrice.toFixed(2)}, PSA10: ${withPsa10}`
-    );
-
-    // Rewrite image URLs to use the Vite proxy
-    const rewritten = cardsWithPrices.map((card: PokemonCard) => ({
-      ...card,
-      eraBand: card.eraBand || packEraBandFromSet(card.set),
-      images: card.images
-        ? {
-            ...card.images,
-            small: proxyImageUrl(card.images.small),
-            large: proxyImageUrl(card.images.large),
-          }
-        : card.images,
-    }));
-
-    return this.shuffleArray([...rewritten]);
-  }
-
-  // Shuffle array for randomness
-  private shuffleArray<T>(array: T[]): T[] {
-    const shuffled = [...array];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-    return shuffled;
-  }
-
-  // Fit the rolled $ bracket, then pick an era band first so vintage PSA 10s
-  // cannot drown modern chase in the same dollar range.
-  private selectPullInRange(
-    cardPool: PokemonCard[],
-    rolledRange: ValueRange,
-    allowSlabs: boolean
-  ): PullCandidate | null {
-    let expand = 0;
-    const maxExpand = 5;
-
-    while (expand <= maxExpand) {
-      const candidates = this.collectCandidatesInRange(cardPool, rolledRange, allowSlabs, expand);
-      if (candidates.length > 0) {
-        return pickCandidateByEraBand(
-          candidates,
-          (c) => c.card.eraBand || packEraBandFromSet(c.card.set)
+      const body: unknown = await response.json().catch(() => null);
+      return { status: response.status, body };
+    } catch (error) {
+      if (signal?.aborted) throw new PackRequestError('cancelled', 'Cancelled');
+      if (timedOut) {
+        throw new PackRequestError(
+          'timeout',
+          `No answer after ${Math.round(timeoutMs / 1000)} seconds.`
         );
       }
-      expand++;
+      throw new PackRequestError(
+        'network',
+        error instanceof Error && error.message
+          ? `Could not reach the pack service (${error.message}).`
+          : 'Could not reach the pack service.'
+      );
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
     }
-
-    return null;
   }
 
-  private collectCandidatesInRange(
-    cardPool: PokemonCard[],
-    rolledRange: ValueRange,
-    allowSlabs: boolean,
-    expand: number
-  ): PullCandidate[] {
-    const min = rolledRange.min - expand * rolledRange.min * 0.3;
-    const max = rolledRange.max + expand * rolledRange.max * 0.5;
-    const candidates: PullCandidate[] = [];
-    const seenKeys = new Set<string>();
-
-    for (const card of cardPool) {
-      const cardId = this.getCardIdentifier(card);
-
-      const rawPrice = card.marketPrice || pokemonApi.extractCardPrice(card);
-      if (rawPrice > 0 && rawPrice >= min && rawPrice <= max) {
-        const key = `${cardId}:raw`;
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          candidates.push({ card, pullKind: 'raw', value: rawPrice });
-        }
-      }
-
-      const psa10 = card.psa10Price;
-      if (allowSlabs && typeof psa10 === 'number' && psa10 > 0 && psa10 >= min && psa10 <= max) {
-        const key = `${cardId}:slab`;
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          candidates.push({ card, pullKind: 'slab', value: psa10 });
-        }
-      }
-    }
-
-    return candidates;
+  /** The last catalog fetched for a game, however old, or null. */
+  cachedCatalog(game: PackGame): PackCatalog | null {
+    return this.catalogs.get(game)?.catalog ?? null;
   }
 
-  // Get pack opening history
-  getHistory(game: 'pokemon' | 'onepiece' = 'pokemon'): PackOpeningHistory {
+  /** Pack definitions with the odds the server's current pool produces. */
+  async getCatalog(
+    game: PackGame,
+    options: RequestOptions & { force?: boolean } = {}
+  ): Promise<PackCatalog> {
+    const cached = this.catalogs.get(game);
+    const fresh =
+      cached &&
+      cached.catalog.pool.status === 'ready' &&
+      this.deps.now().getTime() - cached.at < CATALOG_MAX_AGE_MS;
+    if (fresh && !options.force) return cached.catalog;
+
+    // Callers that pass a signal get their own request so one view's cancel
+    // cannot fail another's.
+    if (options.signal) return this.fetchCatalog(game, options);
+    let pending = this.catalogRequests.get(game);
+    if (!pending) {
+      pending = this.fetchCatalog(game, options).finally(() => this.catalogRequests.delete(game));
+      this.catalogRequests.set(game, pending);
+    }
+    return pending;
+  }
+
+  private async fetchCatalog(game: PackGame, options: RequestOptions): Promise<PackCatalog> {
+    const { status, body } = await this.request(
+      `/api/packs/tiered?game=${game}`,
+      { method: 'GET', headers: { Accept: 'application/json' } },
+      { signal: options.signal, timeoutMs: options.timeoutMs ?? CATALOG_TIMEOUT_MS }
+    );
+    const catalog = body as PackCatalog | null;
+    if (status !== 200 || !catalog || !Array.isArray(catalog.packs) || !catalog.pool) {
+      throw new PackRequestError('server', `The pack service answered ${status}.`, { status });
+    }
+    this.catalogs.set(game, { catalog, at: this.deps.now().getTime() });
+    return catalog;
+  }
+
+  // ---- Draws ---------------------------------------------------------------
+
+  /** Start a new draw. Call this once per rip; retries reuse the result. */
+  createDraw(packId: string, mode: PackMode, game: PackGame): PackDraw {
+    return {
+      drawId: this.deps.randomId(),
+      packId,
+      mode,
+      game,
+      createdAt: this.deps.now().toISOString(),
+    };
+  }
+
+  /**
+   * Ask the server to resolve a draw: one bounded attempt. Throws a
+   * PackRequestError that says whether trying the same draw again can work.
+   */
+  async resolveDraw(
+    draw: PackDraw,
+    pack: CatalogPack,
+    options: RequestOptions = {}
+  ): Promise<ResolvedPull> {
+    const { status, body } = await this.request(
+      '/api/packs/tiered/draw',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          drawId: draw.drawId,
+          packId: draw.packId,
+          mode: draw.mode,
+          game: draw.game,
+          excluded: this.sessionPulls[draw.game],
+        }),
+      },
+      { signal: options.signal, timeoutMs: options.timeoutMs ?? DRAW_TIMEOUT_MS }
+    );
+
+    const payload = (body ?? {}) as Record<string, unknown>;
+    if (status === 503 && payload.error === 'pool_warming') {
+      throw new PackRequestError('warming', 'The card pool is being prepared.', {
+        status,
+        retryAfterMs: typeof payload.retryAfterMs === 'number' ? payload.retryAfterMs : 1500,
+        pool: payload.pool as PackRequestError['details']['pool'],
+      });
+    }
+    if (status === 409 && payload.error === 'pack_empty') {
+      throw new PackRequestError(
+        'empty',
+        'No card in the pool falls in this pack’s price brackets right now.',
+        { status }
+      );
+    }
+    const response = body as DrawResponse | null;
+    if (status !== 200 || !response?.pull?.card || response.drawId !== draw.drawId) {
+      throw new PackRequestError('server', `The pack service answered ${status}.`, { status });
+    }
+
+    const card = toPokemonCard(response.pull.card);
+    const pull: ResolvedPull = {
+      draw,
+      pack,
+      card,
+      kind: response.pull.kind,
+      identity: response.pull.identity,
+      valueCents: response.pull.valueCents,
+      rawPriceCents: response.pull.rawPriceCents,
+      grader: response.pull.grader,
+      grade: response.pull.grade,
+      bracket: response.bracket,
+      poolVersion: response.poolVersion,
+      pricesTo: response.pricesTo,
+      repeatedBracket: response.repeatedBracket,
+      openedAt: draw.createdAt,
+    };
+    this.deliver(pull);
+    return pull;
+  }
+
+  /** Record a delivered pull exactly once, however many times it was fetched. */
+  private deliver(pull: ResolvedPull): void {
+    if (this.delivered.has(pull.draw.drawId)) return;
+    this.delivered.add(pull.draw.drawId);
+
+    const pulled = this.sessionPulls[pull.draw.game];
+    if (!pulled.includes(pull.identity)) pulled.push(pull.identity);
+    if (pulled.length > SESSION_PULL_LIMIT) pulled.splice(0, pulled.length - SESSION_PULL_LIMIT);
+
+    this.addToHistory(toPackPull(pull), pull.draw.game);
+  }
+
+  /** Forget which cards this session has pulled, so repeats are allowed again. */
+  resetSession(game?: PackGame): void {
+    if (game) this.sessionPulls[game] = [];
+    else this.sessionPulls = { pokemon: [], onepiece: [] };
+  }
+
+  // ---- History (this browser) ---------------------------------------------
+
+  private historyKey(game: PackGame): string {
+    return game === 'onepiece' ? PACK_HISTORY_KEY_OP : PACK_HISTORY_KEY;
+  }
+
+  private readPulls(game: PackGame): StoredPull[] {
     try {
-      const key = game === 'onepiece' ? PACK_HISTORY_KEY_OP : PACK_HISTORY_KEY;
-      const stored = localStorage.getItem(key);
-      if (!stored) {
-        return {
-          pulls: [],
-          totalSpent: 0,
-          totalValue: 0,
-          totalProfit: 0,
-          packsOpened: 0,
-        };
-      }
-
-      const pulls: PackPull[] = JSON.parse(stored);
-      const totalSpent = pulls.reduce((sum, pull) => sum + pull.pack.price, 0);
-      const totalValue = pulls.reduce((sum, pull) => sum + pull.totalValue, 0);
-      const totalProfit = totalValue - totalSpent;
-
-      return {
-        pulls,
-        totalSpent,
-        totalValue,
-        totalProfit,
-        packsOpened: pulls.length,
-      };
-    } catch (error) {
-      console.error('Error loading pack history:', error);
-      return {
-        pulls: [],
-        totalSpent: 0,
-        totalValue: 0,
-        totalProfit: 0,
-        packsOpened: 0,
-      };
+      const stored = this.deps.storage()?.getItem(this.historyKey(game));
+      if (!stored) return [];
+      const parsed: unknown = JSON.parse(stored);
+      return Array.isArray(parsed) ? (parsed as StoredPull[]) : [];
+    } catch {
+      return [];
     }
   }
 
-  // Add pack pull to history
-  private addToHistory(packPull: PackPull, game: 'pokemon' | 'onepiece' = 'pokemon'): void {
+  getHistory(game: PackGame = 'pokemon'): PackOpeningHistory {
+    const pulls = this.readPulls(game);
+    const totalSpent = pulls.reduce((sum, pull) => sum + pull.pack.price, 0);
+    const totalValue = pulls.reduce((sum, pull) => sum + pull.totalValue, 0);
+    return {
+      pulls,
+      totalSpent,
+      totalValue,
+      totalProfit: totalValue - totalSpent,
+      packsOpened: pulls.length,
+    };
+  }
+
+  private addToHistory(pull: StoredPull, game: PackGame): void {
     try {
-      const key = game === 'onepiece' ? PACK_HISTORY_KEY_OP : PACK_HISTORY_KEY;
-      const history = this.getHistory(game);
-      history.pulls.unshift(packPull);
-
-      if (history.pulls.length > 100) {
-        history.pulls = history.pulls.slice(0, 100);
-      }
-
-      localStorage.setItem(key, JSON.stringify(history.pulls));
-    } catch (error) {
-      console.error('Error saving pack history:', error);
+      const pulls = this.readPulls(game);
+      if (pull.drawId && pulls.some((existing) => existing.drawId === pull.drawId)) return;
+      pulls.unshift(pull);
+      this.deps
+        .storage()
+        ?.setItem(this.historyKey(game), JSON.stringify(pulls.slice(0, PACK_HISTORY_LIMIT)));
+    } catch {
+      // History is a convenience; a full or blocked store must not fail a rip.
     }
   }
 
-  // Clear history
-  clearHistory(game: 'pokemon' | 'onepiece' = 'pokemon'): void {
-    localStorage.removeItem(game === 'onepiece' ? PACK_HISTORY_KEY_OP : PACK_HISTORY_KEY);
-  }
-
-  // Clear card pool cache (no-op since we don't cache anymore)
-  clearCache(): void {
-    // No-op
+  clearHistory(game: PackGame = 'pokemon'): void {
+    try {
+      this.deps.storage()?.removeItem(this.historyKey(game));
+    } catch {
+      /* storage unavailable */
+    }
   }
 }
 

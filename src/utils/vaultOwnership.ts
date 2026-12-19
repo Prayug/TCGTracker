@@ -1,5 +1,6 @@
 import { PokemonCard, VaultCard } from '../types/pokemon';
 import { vaultService } from '../services/vaultService';
+import { getCardQuote } from './cardPrice';
 
 /** Normalize card numbers like "112/086", "TG08", "028" → comparable keys. */
 export function normalizeCardNumber(raw?: string | null): string {
@@ -121,7 +122,11 @@ export function relinkVaultCardsToSetCatalog(
           releaseDate: match.set?.releaseDate || card.set?.releaseDate || '',
           total: match.set?.total || card.set?.total || catalogCards.length,
         },
-        marketPrice: card.marketPrice ?? match.marketPrice,
+        // Prices come from the shared reader: the catalog listing travels with the
+        // card so a lot's own finish can be read, and the headline figure is the
+        // default finish's quote, or absent when unknown (never 0).
+        tcgplayer: card.tcgplayer ?? match.tcgplayer,
+        marketPrice: card.marketPrice ?? getCardQuote(match).value ?? undefined,
       },
     };
   });

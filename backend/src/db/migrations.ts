@@ -1,12 +1,9 @@
 import { Database } from 'sqlite3';
 import { logger } from '../utils/logger';
+import type { Migration } from './migrationTypes';
+import { moduleMigrations } from './migrationModules';
 
-export interface Migration {
-  id: number;
-  name: string;
-  up: (db: Database) => Promise<void>;
-  down: (db: Database) => Promise<void>;
-}
+export type { Migration } from './migrationTypes';
 
 // Migration tracking table
 const createMigrationsTable = (db: Database): Promise<void> => {
@@ -2519,6 +2516,8 @@ export const migrations: Migration[] = [
       });
     },
   },
+  // Migrations 100+ live in ./migrationModules, one file per area.
+  ...moduleMigrations,
 ];
 
 // Run pending migrations

@@ -1,4 +1,6 @@
+import { pricing } from '@tcgtracker/shared';
 import { getDb } from '../db/database';
+import { orderFinishes } from '../pricing/observationStore';
 import { expectedPcFinishFamily, type PcFinishFamily } from './priceChartingClient';
 
 /**
@@ -79,6 +81,23 @@ const daysApart = (a: string, b: string): number =>
 const finishOf = (variantKey?: string | null): PcFinishFamily =>
   expectedPcFinishFamily(variantKey || 'normal');
 
+const finishKeyOf = (variantKey?: string | null): string => {
+  const parsed = pricing.parseVariantKey(variantKey || 'normal');
+  return `${parsed.edition}|${parsed.finish}`;
+};
+
+export interface UsdRawPriceOptions {
+  /** Print family to compare within (a reverse holo slab against the reverse holo raw). */
+  family?: PcFinishFamily;
+  /**
+   * Exact finish to price, as a variant key. Without it the family's default
+   * finish is used (holofoil before non-holo), never the dearest one.
+   */
+  variantKey?: string | null;
+  /** Current instant, for the guide-age check. Defaults to the system clock. */
+  now?: Date;
+}
+
 /**
  * Pure picker, exported for tests. `family` limits the comparison to one
  * print family (a reverse holo slab is compared with the reverse holo raw).
@@ -86,9 +105,13 @@ const finishOf = (variantKey?: string | null): PcFinishFamily =>
 export function pickUsdRawPrice(
   candidates: RawCandidate[],
   pcUngraded: PcUngradedQuote[],
-  options?: { family?: PcFinishFamily; now?: Date }
+  options?: UsdRawPriceOptions
 ): UsdRawPrice | null {
-  const family = options?.family ?? 'standard';
+  const exact =
+    options?.variantKey && options.variantKey.trim() !== ''
+      ? finishKeyOf(options.variantKey)
+      : null;
+  const family = options?.family ?? (exact ? finishOf(options?.variantKey) : 'standard');
   const now = options?.now ?? new Date();
 
   const usable = candidates.filter(
@@ -96,6 +119,7 @@ export function pickUsdRawPrice(
       !isCardmarketVariant(c.variantKey, c.uniqueIdentifier) &&
       c.source !== 'cardmarket' &&
       finishOf(c.variantKey) === family &&
+      (exact == null || finishKeyOf(c.variantKey) === exact) &&
       isSelfConsistentQuote(c.price, c.lowPrice)
   );
   const newest = usable.reduce<string | null>(
@@ -103,16 +127,32 @@ export function pickUsdRawPrice(
     null
   );
   const fresh = newest ? usable.filter((c) => daysApart(c.date, newest) <= VARIANT_STALE_DAYS) : [];
-  // Latest row per UID, then the strongest finish (holo over a non-holo stub).
+  // Latest row per UID, then the family's default finish (holo over a non-holo
+  // stub) by name. Price never decides which finish a card is.
   const latestByUid = new Map<string, RawCandidate>();
   for (const c of fresh) {
     const prev = latestByUid.get(c.uniqueIdentifier);
     if (!prev || c.date > prev.date) latestByUid.set(c.uniqueIdentifier, c);
   }
-  const best = [...latestByUid.values()].sort((a, b) => b.price - a.price)[0] ?? null;
+  const latest = [...latestByUid.values()];
+  const finishOrder = orderFinishes(latest.map((c) => c.variantKey || 'normal')).map(
+    (finish) => `${finish.edition}|${finish.finish}`
+  );
+  const best =
+    latest.sort(
+      (a, b) =>
+        finishOrder.indexOf(finishKeyOf(a.variantKey)) -
+          finishOrder.indexOf(finishKeyOf(b.variantKey)) ||
+        b.date.localeCompare(a.date) ||
+        a.uniqueIdentifier.localeCompare(b.uniqueIdentifier)
+    )[0] ?? null;
 
-  const pc = pcUngraded
-    .filter((q) => finishOf(q.variantKey) === family && q.price >= MIN_PC_UNGRADED_FOR_OVERRIDE)
+  // A named finish is checked against its own guide when one is on file.
+  const familyGuides = pcUngraded.filter((q) => finishOf(q.variantKey) === family);
+  const exactGuides =
+    exact == null ? [] : familyGuides.filter((q) => finishKeyOf(q.variantKey) === exact);
+  const pc = (exactGuides.length > 0 ? exactGuides : familyGuides)
+    .filter((q) => q.price >= MIN_PC_UNGRADED_FOR_OVERRIDE)
     .filter((q) => {
       if (!q.fetchedAt) return false;
       const at = new Date(
@@ -147,7 +187,7 @@ export function pickUsdRawPrice(
  */
 export async function getUsdRawPricesForCards(
   cardIds: string[],
-  options?: { family?: PcFinishFamily }
+  options?: UsdRawPriceOptions
 ): Promise<Map<string, UsdRawPrice>> {
   const ids = [...new Set(cardIds.filter(Boolean))];
   const out = new Map<string, UsdRawPrice>();
@@ -188,9 +228,7 @@ export async function getUsdRawPricesForCards(
       else pcByCard.set(r.cardId, [r]);
     }
     for (const cardId of chunk) {
-      const picked = pickUsdRawPrice(byCard.get(cardId) || [], pcByCard.get(cardId) || [], {
-        family: options?.family,
-      });
+      const picked = pickUsdRawPrice(byCard.get(cardId) || [], pcByCard.get(cardId) || [], options);
       if (picked) out.set(cardId, picked);
     }
   }
@@ -199,7 +237,7 @@ export async function getUsdRawPricesForCards(
 
 export async function getUsdRawPriceForCard(
   cardId: string,
-  options?: { family?: PcFinishFamily }
+  options?: UsdRawPriceOptions
 ): Promise<UsdRawPrice | null> {
   const map = await getUsdRawPricesForCards([cardId], options);
   return map.get(cardId) ?? null;

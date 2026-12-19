@@ -1,0 +1,48 @@
+FAIL src/services/__tests__/costParity.before.test.ts (21.76 s)
+  BEFORE: worth-grading leaderboard vs buy-thesis grading signal, same copy
+    ✕ uses the same grading fee (6 ms)
+    ✕ reports the same net return (1 ms)
+
+  ● BEFORE: worth-grading leaderboard vs buy-thesis grading signal, same copy › uses the same grading fee
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 79.99
+    Received: 20
+
+      36 |
+      37 |   it('uses the same grading fee', () => {
+    > 38 |     expect(signal?.evidence.fee).toBe(worthFee);
+         |                                  ^
+      39 |   });
+      40 |
+      41 |   it('reports the same net return', () => {
+
+      at Object.<anonymous> (src/services/__tests__/costParity.before.test.ts:38:34)
+
+  ● BEFORE: worth-grading leaderboard vs buy-thesis grading signal, same copy › reports the same net return
+
+    expect(received).toBeCloseTo(expected, precision)
+
+    Expected: 233.36111342611883
+    Received: 566.67
+
+    Expected precision:    1
+    Expected difference: < 0.05
+    Received difference:   333.3088865738811
+
+      40 |
+      41 |   it('reports the same net return', () => {
+    > 42 |     expect(Number(signal?.evidence.netRoiPct)).toBeCloseTo(worthNetRoiPct, 1);
+         |                                                ^
+      43 |   });
+      44 | });
+      45 |
+
+      at Object.<anonymous> (src/services/__tests__/costParity.before.test.ts:42:48)
+
+Test Suites: 1 failed, 1 total
+Tests:       2 failed, 2 total
+Snapshots:   0 total
+Time:        22.897 s
+Ran all test suites matching /src\/services\/__tests__\/costParity.before.test.ts/i.

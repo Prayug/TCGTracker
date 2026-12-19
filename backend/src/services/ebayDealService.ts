@@ -12,23 +12,78 @@ import {
   CCG_INDIVIDUAL_CARDS_CATEGORY,
   EBAY_BROWSE_MAX_OFFSET,
   EBAY_BROWSE_PAGE_SIZE,
+  getEbayCooldownInfo,
   getEbayCooldownRemainingMs,
   isEbayBrowseConfigured,
   searchEbayListings,
+  type EbayCooldownReason,
   type EbayListingSummary,
   type EbaySearchError,
 } from './ebayBrowseClient';
 import { formatGradeLabel, listingIsNonEnglish, parseEbayListingTitle } from './ebayListingParser';
+import {
+  autoRevalidateDue,
+  beginCrawlRun,
+  crawlLimitsFor,
+  crawlRun,
+  markCrawlResumed,
+  markCrawlStopped,
+  markCrawlTruncated,
+  noteBrowseCall,
+  NO_REFRESH,
+  pageOpenCrawlAllowed,
+  rateLimitDecision,
+  refreshDecision,
+  resetCrawlPolicyForTests,
+  resumeAllowed,
+  setDealCrawlTimingsForTests,
+  unavailableDecision,
+  type CrawlStopReason,
+  type CrawlTrigger,
+  type RefreshOutcome,
+} from './deals/crawlPolicy';
+import {
+  addOutcome,
+  emptyTally,
+  resetTalliesForTests,
+  resetTally,
+  restoreTally,
+  tallyFor,
+  type ListingOutcome,
+} from './deals/crawlTally';
+import { computeDealMoney, shippingAllowanceCents, type DealMoney } from './deals/dealMoney';
+import {
+  activeServerFilters,
+  countsFromTally,
+  deriveEmptyReason,
+  deriveFeedState,
+  type DealEmptyReason,
+  type DealFeedState,
+  type FeedCounts,
+  type FeedStateDetail,
+} from './deals/feedState';
+import {
+  judgeListing,
+  lookupNumberFor,
+  type MatchCheck,
+  type ReviewReason,
+} from './deals/judgeListing';
+import { dedupeListings, type RelistEvidence } from './deals/listingIdentity';
+import { listVerdictsForUser, type MatchVerdict } from './deals/matchFeedback';
+import { recordSighting, resetSightingsForTests } from './deals/sightingStore';
+import {
+  loadFeedSnapshot,
+  resetFeedSnapshotsForTests,
+  saveFeedSnapshot,
+} from './deals/snapshotStore';
 import {
   applyConditionToNmMarket,
   formatRawGradeLabel,
   parseRawCardCondition,
 } from '../utils/cardCondition';
 import {
-  pickBestListingMatch,
   isEnglishCatalogCard,
   type CatalogCardRef,
-  type ListingMatchResult,
   type MatchEvidenceCode,
 } from './ebayDealMatcher';
 import { scoreLiquidity } from './liquidityScore';
@@ -42,7 +97,6 @@ import {
   isLiveAuction,
   isReliableMarketQuote,
   isUnusuallyLowPrice,
-  matchConfidenceTier,
   pickBestDealPerCard,
   DEAL_THRESHOLDS,
   DEFAULT_MIN_MATCH_CONFIDENCE,
@@ -72,8 +126,6 @@ const POOL_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_PRICE_AGE_DAYS = 45;
 const WARN_PRICE_AGE_DAYS = 14;
 const CANDIDATE_POOL_PER_BAND = 30;
-const RATE_LIMIT_WAIT_MS = 15_000;
-const RATE_LIMIT_CONSECUTIVE_STOP = 3;
 const SCAN_CACHE_PERSIST_MS = 30_000;
 const SCAN_CACHE_MAX_DEALS = 2500;
 /**
@@ -82,10 +134,12 @@ const SCAN_CACHE_MAX_DEALS = 2500;
  * TTL for the feed to stay complete. Older than this, Refresh does a full scan.
  */
 const QUICK_SCAN_MAX_FULL_AGE_MS = 5 * 60 * 60 * 1000;
-/** Opening Deals after this long since the last scan finished starts a quick scan. */
-const AUTO_QUICK_SCAN_AFTER_MS = 20 * 60 * 1000;
 /** Quick scans re-check auctions ending this soon, since their bids move. */
 const QUICK_SCAN_AUCTION_HOURS = 24;
+/** The last finished crawl is browsable for this long; past it the feed says it has nothing current. */
+const SNAPSHOT_SERVE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** A Browse cooldown longer than this is not waited out in-process. */
+const MAX_START_DELAY_MS = 30_000;
 
 export interface DealQuery {
   game: DealGame;
@@ -109,6 +163,8 @@ export interface DealQuery {
   refresh?: boolean;
   /** With refresh: walk every search instead of only listings new since the last scan. */
   fullRescan?: boolean;
+  /** The reader's sales tax rate in parts per million. Left out of every total when absent. */
+  taxRatePpm?: number | null;
 }
 
 export interface DealCardPayload {
@@ -165,6 +221,48 @@ export interface DealCardPayload {
   desiredAuctionMargin: number | null;
   feed: 'deal' | 'review';
   saved?: boolean;
+  /** False when eBay did not state shipping; `shipping` then holds the allowance assumed. */
+  shippingKnown?: boolean;
+  /** When eBay says the listing was created. */
+  listingCreatedAt?: string | null;
+  /** When a crawl last saw this listing. */
+  lastSeenAt?: string | null;
+  /** Copies the listing says it sells. Anything above one is excluded, so this is 1 or null. */
+  quantity?: number | null;
+  /** Why this match needs a person before it counts as a deal. Empty for the deal feed. */
+  reviewReasons?: ReviewReason[];
+  /** What the listing states about each thing that makes a card this exact card. */
+  matchChecks?: MatchCheck[];
+  /** This item was listed before under another listing id. */
+  relist?: RelistEvidence;
+  /** Delivered cost and exit proceeds in cents. Computed per request, never stored. */
+  money?: DealMoney | null;
+  /** Carried over from the last finished crawl; the crawl running now has not seen it yet. */
+  fromSnapshot?: boolean;
+  /** What this reader said about the match, if they reviewed it. */
+  yourVerdict?: MatchVerdict;
+  /** Where the item ships from, as eBay gave it. */
+  itemCountry?: string | null;
+}
+
+export interface DealCrawlMeta {
+  trigger: CrawlTrigger;
+  /** Every crawl has a call and a page budget. */
+  bounded: true;
+  /** The budget ran out before every page of every search was read. */
+  truncated: boolean;
+  browseCalls: number;
+  maxBrowseCalls: number;
+  maxPagesPerQuery: number;
+  stopped: CrawlStopReason | null;
+}
+
+export interface DealSnapshotMeta {
+  /** When the last crawl to finish cleanly finished. */
+  completedAt: string;
+  ageMs: number;
+  /** Listings in this response that come from that crawl and not the one running. */
+  servedDeals: number;
 }
 
 export interface DealSummary {
@@ -197,6 +295,21 @@ export interface DealsResult {
     queryReachable: number | null;
     /** 'quick' checks only listings new since the last scan; 'full' walks every search. */
     scanMode: ScanMode;
+    /** The one state the feed is in. Never inferred from `scanning` and `error` together. */
+    state: DealFeedState;
+    stateDetail: FeedStateDetail;
+    /** Why eBay asked us to wait, when it did. */
+    cooldownReason: EbayCooldownReason | null;
+    /** Why `deals` is empty. Null when it is not. */
+    emptyReason: DealEmptyReason | null;
+    counts: FeedCounts;
+    /** Query fields that carry a filter on this request. Empty: no active filters. */
+    activeFilters: string[];
+    /** What happened to the refresh this request asked for. */
+    refresh: RefreshOutcome;
+    crawl: DealCrawlMeta | null;
+    snapshot: DealSnapshotMeta | null;
+    serverTime: string;
   };
 }
 
@@ -333,8 +446,12 @@ async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise
   return results;
 }
 
-function cacheKey(game: DealGame, cardId?: string, listingType?: DealListingTypeFilter): string {
-  return `${game}|${cardId || '*'}|${listingType || 'all'}`;
+/**
+ * One crawl per game (or per watched card). The listing-type filter is applied
+ * when the feed is read, so Buy It Now and auction readers share the same crawl.
+ */
+function cacheKey(game: DealGame, cardId?: string): string {
+  return `${game}|${cardId || '*'}|all`;
 }
 
 function marketPoolKey(game: DealGame, listingId: string): string {
@@ -487,7 +604,7 @@ async function hydrateScanCache(key: string): Promise<CrawlState | null> {
     newListings: 0,
     game: row.game,
     cardId,
-    listingType: row.listing_type,
+    listingType: 'all',
     generation: 0,
     running: false,
     done: true,
@@ -720,12 +837,51 @@ async function lookupPokemonByNumberUncached(
        OR LOWER(COALESCE(cardNumber, '')) = ?
      )
        AND (? IS NULL OR COALESCE(language, 'en') = ?)
-     LIMIT 80`,
+     LIMIT 400`,
     [normalized, `${normalized}/%`, collectorNumber.toLowerCase(), lang, lang]
   );
   return rows
     .filter((row) => normalizeCardNumber(row.cardNumber || '') === normalized)
     .map(mappingRowToCard);
+}
+
+let setSizeMemo: { at: number; sizes: Promise<Map<string, number>> } | null = null;
+
+/**
+ * Highest collector number per set, for sets the catalog holds nearly whole.
+ * Promo and subset "sets" are sparse, so their highest number says nothing
+ * about a printed total and they are left out.
+ */
+async function pokemonSetSizes(): Promise<Map<string, number>> {
+  const now = Date.now();
+  if (!setSizeMemo || now - setSizeMemo.at > CANDIDATE_CACHE_MS) {
+    const sizes = dbAll<{ setId: string; maxNumber: number | null; numbers: number }>(
+      `SELECT setId,
+              MAX(CAST(cardNumber AS INTEGER)) AS maxNumber,
+              COUNT(DISTINCT CAST(cardNumber AS INTEGER)) AS numbers
+       FROM card_mappings
+       GROUP BY setId`
+    )
+      .then((rows) => {
+        const map = new Map<string, number>();
+        for (const row of rows) {
+          const max = Number(row.maxNumber);
+          if (!Number.isFinite(max) || max < 20 || max > 1_000) continue;
+          if (row.numbers / max < 0.8) continue;
+          map.set(row.setId, max);
+        }
+        return map;
+      })
+      .catch(() => new Map<string, number>());
+    setSizeMemo = { at: now, sizes };
+  }
+  return setSizeMemo.sizes;
+}
+
+async function withSetSizes<T extends CatalogCardRef>(cards: T[]): Promise<T[]> {
+  if (cards.length === 0) return cards;
+  const sizes = await pokemonSetSizes();
+  return cards.map((card) => ({ ...card, setMaxNumber: sizes.get(card.setId) ?? null }));
 }
 
 async function loadOnePieceCandidates(limit: number): Promise<CandidateCard[]> {
@@ -821,7 +977,7 @@ async function lookupOnePieceByNumberUncached(cardSetId: string): Promise<Catalo
     `SELECT catalogId, cardName, setId, setName, cardSetId, rarity, imageUrl
      FROM onepiece_catalog
      WHERE UPPER(cardSetId) = ?
-     LIMIT 12`,
+     LIMIT 60`,
     [cardSetId.toUpperCase()]
   );
   return rows.map((row) => ({
@@ -932,6 +1088,8 @@ interface CrawlState {
   scannedAtPageStart: number;
   startedAt: number;
   updatedAt: number;
+  /** Searches whose eBay total is already in `ebayTotal`, so a resume does not add it twice. */
+  totalsCounted?: number;
 }
 
 const PRICE_BANDS: Array<{ min: number; max?: number }> = [
@@ -1171,8 +1329,23 @@ async function evaluatePage(
   await mapPool(fresh, 6, async (listing) => {
     if (!state.running) return null;
     try {
-      const deal = await evaluateListing(listing, state.game, targets, undefined);
+      const tally = tallyFor(state.key);
+      const deal = await evaluateListing(listing, state.game, targets, undefined, (outcome) =>
+        addOutcome(tally, outcome)
+      );
       if (deal) {
+        const sighting = await recordSighting({
+          game: state.game,
+          listingId: deal.listingId,
+          sellerUsername: deal.sellerUsername,
+          listingTitle: deal.listingTitle,
+          cardId: deal.cardId,
+          gradeLabel: deal.gradeLabel,
+          seenAt: Date.now(),
+        });
+        if (sighting && sighting.relistCount > 0) {
+          deal.relist = { previousListingIds: [sighting.firstListingId], basis: 'seen_before' };
+        }
         if (state.cardId) {
           recentDealPool.set(cardPoolKey(state.game, state.cardId, deal.listingId), {
             deal,
@@ -1205,6 +1378,7 @@ async function fetchBrowsePage(
 ): Promise<{ listings: EbayListingSummary[]; total: number | null; error?: EbaySearchError }> {
   if (!state.running) return { listings: [], total: null };
   state.browseCalls += 1;
+  noteBrowseCall(state.key, Date.now());
   const result = await searchEbayListings({
     query: query.query,
     limit: EBAY_BROWSE_PAGE_SIZE,
@@ -1241,8 +1415,11 @@ async function runMarketplaceCrawl(state: CrawlState): Promise<void> {
     return;
   }
 
+  // A crawl that was stopped by a quota or an outage picks up at the search it
+  // stopped on. Starting over would spend the same Browse calls again.
+  const resumeAt = Math.min(state.queriesDone, plan.length);
+  const limits = crawlLimitsFor(state.key);
   state.queriesTotal = plan.length;
-  state.queriesDone = 0;
   state.queryLabel = null;
   state.queryOffset = 0;
   state.queryReachable = null;
@@ -1253,12 +1430,21 @@ async function runMarketplaceCrawl(state: CrawlState): Promise<void> {
     cardId: state.cardId,
     mode: state.mode,
     queries: plan.length,
+    resumeAt,
+    trigger: crawlRun(state.key)?.trigger ?? 'page_open',
     generation: state.generation,
   });
 
-  let consecutiveRateLimits = 0;
-  for (let index = 0; index < plan.length; index += 1) {
+  let rateLimitWaits = 0;
+  let unavailableFailures = 0;
+  let stopReason: CrawlStopReason | null = null;
+  let budgetSpent = false;
+  for (let index = resumeAt; index < plan.length; index += 1) {
     if (!state.running) break;
+    if (state.browseCalls >= limits.maxBrowseCalls) {
+      budgetSpent = true;
+      break;
+    }
     const query = plan[index];
     state.queryLabel = describeCrawlQuery(query);
     state.queryOffset = 0;
@@ -1271,6 +1457,10 @@ async function runMarketplaceCrawl(state: CrawlState): Promise<void> {
     // round trip and the catalog matching overlap instead of taking turns.
     let pending: ReturnType<typeof fetchBrowsePage> | null = fetchBrowsePage(query, offset, state);
     while (state.running && offset <= EBAY_BROWSE_MAX_OFFSET) {
+      if (!pending && state.browseCalls >= limits.maxBrowseCalls) {
+        budgetSpent = true;
+        break;
+      }
       const page: Awaited<ReturnType<typeof fetchBrowsePage>> = await (pending ??
         fetchBrowsePage(query, offset, state));
       pending = null;
@@ -1279,41 +1469,55 @@ async function runMarketplaceCrawl(state: CrawlState): Promise<void> {
         break;
       }
       if (page.error === 'rate_limited') {
-        consecutiveRateLimits += 1;
-        const cooldownMs = await getEbayCooldownRemainingMs();
-        const waitMs = Math.max(
-          cooldownMs + 750,
-          consecutiveRateLimits >= RATE_LIMIT_CONSECUTIVE_STOP ? 45_000 : RATE_LIMIT_WAIT_MS
-        );
+        const cooldownMs = (await getEbayCooldownInfo()).remainingMs;
+        const decision = rateLimitDecision({ cooldownMs, waitsSoFar: rateLimitWaits, limits });
+        if (decision.action === 'stop') {
+          stopReason = 'quota';
+          break;
+        }
+        rateLimitWaits += 1;
         logger.warn('eBay marketplace crawl backing off', {
           game: state.game,
-          waitMs,
+          waitMs: decision.waitMs,
           scanned: state.listingsScanned,
         });
-        if (consecutiveRateLimits >= RATE_LIMIT_CONSECUTIVE_STOP) consecutiveRateLimits = 0;
-        await sleepWhileCurrent(state, waitMs);
+        await sleepWhileCurrent(state, decision.waitMs);
         continue;
       }
       if (page.error === 'unavailable') {
-        await sleepWhileCurrent(state, 8_000);
+        unavailableFailures += 1;
+        const decision = unavailableDecision({ failures: unavailableFailures, limits });
+        if (decision.action === 'stop') {
+          stopReason = 'unavailable';
+          break;
+        }
+        await sleepWhileCurrent(state, decision.waitMs);
         continue;
       }
-      consecutiveRateLimits = 0;
+      rateLimitWaits = 0;
+      unavailableFailures = 0;
       if (page.error && page.listings.length === 0) break;
-      if (page.total != null && offset === 0) {
+      if (page.total != null && offset === 0 && index >= (state.totalsCounted ?? 0)) {
         const reachable = Math.min(page.total, EBAY_BROWSE_MAX_OFFSET);
         state.queryReachable = reachable;
         if (state.mode === 'full') state.ebayTotal = (state.ebayTotal ?? 0) + reachable;
+        state.totalsCounted = index + 1;
       }
       if (page.listings.length === 0) break;
       state.queryPageStart = offset;
       state.scannedAtPageStart = state.listingsScanned;
       state.queryOffset = offset;
       const nextOffset = offset + page.listings.length;
-      const more =
+      const wantsMore =
         page.listings.length >= EBAY_BROWSE_PAGE_SIZE &&
         nextOffset < EBAY_BROWSE_MAX_OFFSET &&
         !quickScanReachedKnownListings(state, query, page.listings);
+      const pagesRead = Math.floor(offset / EBAY_BROWSE_PAGE_SIZE) + 1;
+      const withinBudget =
+        pagesRead < limits.maxPagesPerQuery && state.browseCalls < limits.maxBrowseCalls;
+      // Deeper pages exist and were left unread: the feed says so.
+      if (wantsMore && !withinBudget) markCrawlTruncated(state.key);
+      const more = wantsMore && withinBudget;
       if (more) {
         pending = fetchBrowsePage(query, nextOffset, state);
         // Awaited on the next pass; this only keeps an abort from leaving it unhandled.
@@ -1327,9 +1531,18 @@ async function runMarketplaceCrawl(state: CrawlState): Promise<void> {
       offset = nextOffset;
     }
 
-    if (aborted || !state.running) break;
+    if (aborted || !state.running || stopReason || budgetSpent) break;
     state.queriesDone = index + 1;
     state.updatedAt = Date.now();
+  }
+
+  if (budgetSpent) markCrawlTruncated(state.key);
+  if (stopReason && crawlStates.get(state.key) === state) {
+    // Stop, do not wait: a quota window can be an hour long. The next reader
+    // after it closes resumes from `queriesDone`.
+    state.running = false;
+    state.error = stopReason === 'quota' ? 'rate_limited' : 'unavailable';
+    markCrawlStopped(state.key, stopReason, Date.now());
   }
 
   if (crawlStates.get(state.key) !== state) {
@@ -1353,8 +1566,25 @@ async function runMarketplaceCrawl(state: CrawlState): Promise<void> {
 
   state.running = false;
   state.done = true;
+  state.error = null;
   state.updatedAt = Date.now();
+  // Started before the first await, so a reader arriving now already sees this crawl as the snapshot.
+  const savingSnapshot = saveFeedSnapshot<DealCardPayload>({
+    key: state.key,
+    game: state.game,
+    cardId: state.cardId ?? null,
+    startedAt: state.startedAt,
+    completedAt: state.updatedAt,
+    scanMode: state.mode,
+    trigger: crawlRun(state.key)?.trigger ?? 'page_open',
+    truncated: crawlRun(state.key)?.truncated ?? false,
+    listingsScanned: reportedScanned(state),
+    listingsFetched: reportedFetched(state),
+    tally: tallyFor(state.key),
+    entries: poolEntriesForState(state),
+  });
   await persistScanCache(state, true);
+  await savingSnapshot;
   logger.info('eBay marketplace crawl finished', {
     game: state.game,
     cardId: state.cardId,
@@ -1384,22 +1614,6 @@ function startCrawl(state: CrawlState): void {
   crawlRuns.set(state.key, run);
 }
 
-function stopOtherCrawls(keepKey: string): void {
-  for (const [key, other] of crawlStates) {
-    if (key === keepKey || !other.running) continue;
-    other.running = false;
-    const scheduled = scheduledStarts.get(key);
-    if (scheduled) {
-      clearTimeout(scheduled);
-      scheduledStarts.delete(key);
-    }
-    logger.info('Paused eBay crawl so another scan can use the Browse budget', {
-      paused: key,
-      keep: keepKey,
-    });
-  }
-}
-
 function maybeStartCrawl(state: CrawlState): void {
   if (crawlRuns.has(state.key)) return;
   const existing = scheduledStarts.get(state.key);
@@ -1410,13 +1624,24 @@ function maybeStartCrawl(state: CrawlState): void {
   const cooldown = Promise.race([
     getEbayCooldownRemainingMs(),
     // A stuck database read must not leave the crawl "scanning" with a frozen clock.
-    new Promise<number>((resolve) => setTimeout(() => resolve(0), 5_000)),
+    new Promise<number>((resolve) => {
+      const timer = setTimeout(() => resolve(0), 5_000);
+      timer.unref?.();
+    }),
   ]);
   void cooldown
     .then((wait) => {
       if (!state.running || state.done || crawlRuns.has(state.key)) return;
       if (wait <= 0) {
         startCrawl(state);
+        return;
+      }
+      if (wait > MAX_START_DELAY_MS) {
+        // A quota window opened between the reader's request and this start.
+        state.running = false;
+        state.error = 'rate_limited';
+        state.updatedAt = Date.now();
+        markCrawlStopped(state.key, 'quota', Date.now());
         return;
       }
       if (wait > 5_000) state.error = 'rate_limited';
@@ -1468,80 +1693,126 @@ function queueCrawl(state: CrawlState): void {
   });
 }
 
-async function ensureMarketplaceCrawl(query: DealQuery): Promise<CrawlState> {
-  const key = cacheKey(query.game, query.cardId, query.listingType);
-  let state = crawlStates.get(key);
-  stopOtherCrawls(key);
+interface EnsuredCrawl {
+  state: CrawlState;
+  refresh: RefreshOutcome;
+}
+
+const ensureChains = new Map<string, Promise<unknown>>();
+
+/**
+ * Readers of one feed are handled one at a time. Twenty people opening the
+ * page in the same instant used to each see "no crawl yet" and each start one.
+ */
+function ensureMarketplaceCrawl(query: DealQuery): Promise<EnsuredCrawl> {
+  const key = cacheKey(query.game, query.cardId);
+  const previous = ensureChains.get(key) ?? Promise.resolve();
+  const run = previous.then(
+    () => ensureMarketplaceCrawlLocked(query, key),
+    () => ensureMarketplaceCrawlLocked(query, key)
+  );
+  const tail = run.then(
+    () => undefined,
+    () => undefined
+  );
+  ensureChains.set(key, tail);
+  void tail.then(() => {
+    if (ensureChains.get(key) === tail) ensureChains.delete(key);
+  });
+  return run;
+}
+
+function launchCrawl(
+  key: string,
+  query: DealQuery,
+  trigger: CrawlTrigger,
+  previous: CrawlState | undefined,
+  now: number
+): CrawlState {
+  const state = emptyCrawlState(key, query.game, query.cardId, 'all', previous);
+  beginCrawlRun(key, trigger, now);
+  // A quick scan adds to the full scan it tops up; a full scan counts from zero.
+  if (state.mode === 'full') resetTally(key);
+  crawlStates.set(key, state);
+  queueCrawl(state);
+  return state;
+}
+
+async function ensureMarketplaceCrawlLocked(query: DealQuery, key: string): Promise<EnsuredCrawl> {
+  const cooldownMs = (await getEbayCooldownInfo()).remainingMs;
+  let state = crawlStates.get(key) ?? (await hydrateScanCache(key)) ?? undefined;
+  const now = Date.now();
+  let refresh: RefreshOutcome = NO_REFRESH;
 
   if (query.refresh) {
-    const cooldownMs = await getEbayCooldownRemainingMs();
-    const alreadyQueued = Boolean(
-      state && (state.running || crawlRuns.has(key) || scheduledStarts.has(key))
+    const active = Boolean(
+      state && ((state.running && !state.done) || crawlRuns.has(key) || scheduledStarts.has(key))
     );
-    if (state && cooldownMs > 5_000 && alreadyQueued) {
-      state.error = 'rate_limited';
-      state.updatedAt = Date.now();
-      logger.info('Ignored eBay crawl refresh during Browse cooldown', {
-        key,
-        cooldownMs,
-      });
-      return state;
+    refresh = refreshDecision({
+      active,
+      cooldownMs,
+      lastFinishedAt: state?.done ? state.updatedAt : null,
+      now,
+      full: Boolean(query.fullRescan),
+    });
+    if (refresh.accepted) {
+      const trigger: CrawlTrigger = query.fullRescan ? 'user_full' : 'user_refresh';
+      return {
+        state: launchCrawl(key, query, trigger, query.fullRescan ? undefined : state, now),
+        refresh,
+      };
     }
-    if (state?.running) state.running = false;
-    const scheduled = scheduledStarts.get(key);
-    if (scheduled) {
-      clearTimeout(scheduled);
-      scheduledStarts.delete(key);
-    }
-    state = emptyCrawlState(
-      key,
-      query.game,
-      query.cardId,
-      query.listingType || 'all',
-      query.fullRescan ? undefined : state
-    );
-    crawlStates.set(key, state);
-    queueCrawl(state);
-    return state;
+    // Not accepted: the request is served like any other reader's, joining the
+    // crawl that is running or waiting out the cooldown with everyone else.
   }
 
   if (!state) {
-    const hydrated = await hydrateScanCache(key);
-    if (hydrated) {
-      state = hydrated;
-    } else {
-      state = emptyCrawlState(key, query.game, query.cardId, query.listingType || 'all');
-      crawlStates.set(key, state);
-      queueCrawl(state);
-      return state;
+    if (pageOpenCrawlAllowed({ cooldownMs, now })) {
+      return { state: launchCrawl(key, query, 'page_open', undefined, now), refresh };
     }
+    // eBay asked us to wait, or page opens have spent their Browse calls for
+    // the day. Nothing is started; the reader is told why and until when.
+    state = emptyCrawlState(key, query.game, query.cardId, 'all');
+    state.running = false;
+    state.error = cooldownMs > 0 ? 'rate_limited' : null;
+    beginCrawlRun(key, 'page_open', now);
+    markCrawlStopped(key, 'quota', now);
+    resetTally(key);
+    crawlStates.set(key, state);
+    return { state, refresh };
   }
 
-  // Coming back to Deals tops the feed up with listings posted since the last scan.
-  const now = Date.now();
-  if (
-    state.done &&
-    !state.running &&
-    now - state.updatedAt > AUTO_QUICK_SCAN_AFTER_MS &&
-    quickScanEligible(state, now) &&
-    !crawlRuns.has(key) &&
-    !scheduledStarts.has(key) &&
-    (await getEbayCooldownRemainingMs()) <= 0
-  ) {
-    state = emptyCrawlState(key, query.game, query.cardId, query.listingType || 'all', state);
-    crawlStates.set(key, state);
-    queueCrawl(state);
-    return state;
+  if (state.done && !state.running) {
+    // Coming back to Deals tops the feed up with listings posted since the last crawl.
+    if (
+      !crawlRuns.has(key) &&
+      !scheduledStarts.has(key) &&
+      autoRevalidateDue({ finishedAt: state.updatedAt, cooldownMs, now })
+    ) {
+      return { state: launchCrawl(key, query, 'page_open', state, now), refresh };
+    }
+    return { state, refresh };
   }
 
   if (!state.running && !state.done) {
-    state.running = true;
-    queueCrawl(state);
+    const stoppedAt = crawlRun(key)?.stoppedAt ?? state.updatedAt;
+    if (
+      resumeAllowed({ error: state.error, stoppedAt, cooldownMs, now }) &&
+      !crawlRuns.has(key) &&
+      !scheduledStarts.has(key)
+    ) {
+      if (!crawlRun(key)) beginCrawlRun(key, 'page_open', now);
+      markCrawlResumed(key);
+      state.running = true;
+      state.error = null;
+      state.updatedAt = now;
+      queueCrawl(state);
+    }
   } else if (state.running && !state.done && !crawlRuns.has(key) && !scheduledStarts.has(key)) {
     queueCrawl(state);
   }
 
-  return state;
+  return { state, refresh };
 }
 
 function dealsFromPool(game: DealGame, cardId?: string): EvaluatedListing[] {
@@ -1555,7 +1826,7 @@ function dealsFromPool(game: DealGame, cardId?: string): EvaluatedListing[] {
       recentDealPool.delete(key);
       continue;
     }
-    out.push({ deal: value.deal });
+    out.push({ deal: { ...value.deal, lastSeenAt: new Date(value.seenAt).toISOString() } });
   }
   return out.sort((a, b) => b.deal.dealScore - a.deal.dealScore);
 }
@@ -1696,7 +1967,7 @@ async function rawPricePlateau(
   return { startedAt, days: startedAt ? daysBetween(startedAt) : null };
 }
 
-async function resolveGradedMarket(
+export async function resolveGradedMarket(
   card: CatalogCardRef,
   grader: string,
   grade: string
@@ -1763,61 +2034,60 @@ async function resolveGradedMarket(
   };
 }
 
-async function matchListing(
+/** The catalog prints a listing could be: the watched card's, or every print with its number. */
+async function candidatesForListing(
   listing: EbayListingSummary,
+  description: string,
   game: DealGame,
   targets: CandidateCard[] | null
-): Promise<{ card: CatalogCardRef; match: ListingMatchResult } | null> {
-  const parsed = parseEbayListingTitle(
-    listing.title,
-    `${listing.shortDescription || ''} ${listing.conditionDescription || ''}`,
-    { itemCountry: listing.itemCountry }
-  );
-  if (parsed.language === 'ja' || parsed.language === 'other') return null;
-
-  const englishTargets = (targets || []).filter(isEnglishCatalogCard);
-
+): Promise<CatalogCardRef[]> {
   if (targets && targets.length > 0) {
-    if (englishTargets.length === 0) return null;
-    const match = pickBestListingMatch(listing.title, parsed, englishTargets);
-    if (!match) return null;
-    return { card: match.card, match };
+    return game === 'pokemon' ? withSetSizes(targets) : targets;
   }
-
-  if (game === 'onepiece') {
-    const number = parsed.onePieceNumber;
-    if (!number) return null;
-    const cards = (await lookupOnePieceByNumber(number)).filter(isEnglishCatalogCard);
-    const match = pickBestListingMatch(listing.title, parsed, cards);
-    if (!match) return null;
-    return { card: match.card, match };
-  }
-
-  const collector = parsed.collectorNumber || parsed.cardNumber;
-  if (!collector) return null;
-  const cards = (await lookupPokemonByNumber(collector, 'en')).filter(isEnglishCatalogCard);
-  const match = pickBestListingMatch(listing.title, parsed, cards);
-  if (!match) return null;
-  return { card: match.card, match };
+  const parsed = parseEbayListingTitle(listing.title, description, {
+    itemCountry: listing.itemCountry,
+  });
+  const number = lookupNumberFor(parsed, game);
+  if (!number) return [];
+  if (game === 'onepiece') return lookupOnePieceByNumber(number);
+  return withSetSizes(await lookupPokemonByNumber(number, 'en'));
 }
 
+/**
+ * Score one listing. Returns the deal, or null when the listing is not one we
+ * can price; `onOutcome` is told which of those it was, so a crawl can say why
+ * a feed is empty.
+ */
 export async function evaluateListing(
   listing: EbayListingSummary,
   game: DealGame,
   targets: CandidateCard[] | null,
-  desiredAuctionMargin: number | undefined
+  desiredAuctionMargin: number | undefined,
+  onOutcome?: (outcome: ListingOutcome) => void
 ): Promise<DealCardPayload | null> {
-  const parsed = parseEbayListingTitle(
-    listing.title,
-    `${listing.shortDescription || ''} ${listing.conditionDescription || ''}`,
-    { itemCountry: listing.itemCountry }
+  const none = (outcome: ListingOutcome): null => {
+    onOutcome?.(outcome);
+    return null;
+  };
+  // Nothing here converts currency, and a pound is not a dollar.
+  if ((listing.currency || 'USD').toUpperCase() !== 'USD') {
+    return none({ kind: 'rejected', reason: 'non_usd_currency' });
+  }
+  const description = `${listing.shortDescription || ''} ${listing.conditionDescription || ''}`;
+  const candidates = await candidatesForListing(listing, description, game, targets);
+  const verdict = judgeListing(
+    { title: listing.title, description, itemCountry: listing.itemCountry, game },
+    candidates
   );
-  if (parsed.language === 'ja' || parsed.language === 'other') return null;
-  const matched = await matchListing(listing, game, targets);
-  if (!matched) return null;
-  if (!isEnglishCatalogCard(matched.card)) return null;
+  if (verdict.decision === 'reject') {
+    return none(
+      verdict.reason === 'unmatched'
+        ? { kind: 'unmatched' }
+        : { kind: 'rejected', reason: verdict.reason }
+    );
+  }
 
-  const { card, match } = matched;
+  const { card, match, parsed } = verdict;
   const riskFlags: DealRiskFlag[] = [...parsed.riskFlags];
 
   if (match.languageMismatch) riskFlags.push('possible_japanese_english_mismatch');
@@ -1859,9 +2129,10 @@ export async function evaluateListing(
   let conditionFactor = 1;
 
   if (parsed.isGraded) {
-    if (!parsed.grade) return null;
+    if (!parsed.grade) return none({ kind: 'rejected', reason: 'grade_unclear' });
     const graded = await resolveGradedMarket(card, parsed.grade.grader, parsed.grade.grade);
-    if (!graded) return null;
+    // No price for this company and grade: another grade's price is not evidence for it.
+    if (!graded) return none({ kind: 'rejected', reason: 'unpriced_grade' });
     marketValue = graded.value;
     marketSource = `TCGTracker ${graded.source}`;
     marketUpdatedAt = graded.updatedAt;
@@ -1876,9 +2147,9 @@ export async function evaluateListing(
     liquidityLabel = liq.label;
   } else {
     const raw = await resolveRawMarket(card);
-    if (!raw) return null;
+    if (!raw) return none({ kind: 'no_market' });
     const ageDays = raw.updatedAt ? daysBetween(raw.updatedAt) : null;
-    if (ageDays != null && ageDays > MAX_PRICE_AGE_DAYS) return null;
+    if (ageDays != null && ageDays > MAX_PRICE_AGE_DAYS) return none({ kind: 'no_market' });
     const adjusted = applyConditionToNmMarket(raw.value, rawCondition!);
     marketValue = adjusted.marketValue;
     nmMarketValue = adjusted.nmMarketValue;
@@ -1898,8 +2169,14 @@ export async function evaluateListing(
     liquidityLabel = liq.label;
   }
 
-  const economics = calculateDealEconomics(listing.listingPrice, listing.shipping, marketValue);
-  if (!economics) return null;
+  // Shipping eBay did not state is not free. The comparison uses the standard
+  // allowance so an unstated cost can never make a listing look cheaper.
+  const shippingKnown = listing.shippingKnown !== false;
+  const shippingForMath = shippingKnown
+    ? listing.shipping
+    : shippingAllowanceCents(parsed.isGraded) / 100;
+  const economics = calculateDealEconomics(listing.listingPrice, shippingForMath, marketValue);
+  if (!economics) return none({ kind: 'no_market' });
 
   const hoursRemaining = hoursUntil(listing.endDate);
   const liveAuction = isLiveAuction(listing.listingType, hoursRemaining);
@@ -1931,7 +2208,8 @@ export async function evaluateListing(
       : null;
 
   const uniqueFlags = [...new Set(riskFlags)];
-  const reviewReasons =
+  const needsReview =
+    verdict.reviewReasons.length > 0 ||
     hasSeriousRisk(uniqueFlags) ||
     uniqueFlags.includes('unusually_low_price') ||
     uniqueFlags.includes('possible_damaged') ||
@@ -1939,6 +2217,8 @@ export async function evaluateListing(
     uniqueFlags.includes('possible_japanese_english_mismatch') ||
     match.confidence < DEFAULT_MIN_MATCH_CONFIDENCE;
 
+  const feed = needsReview ? 'review' : 'deal';
+  onOutcome?.({ kind: feed });
   return {
     listingId: listing.listingId,
     listingUrl: listing.url,
@@ -1994,7 +2274,27 @@ export async function evaluateListing(
     liquidityLabel,
     maxBid,
     desiredAuctionMargin: margin,
-    feed: reviewReasons ? 'review' : 'deal',
+    feed,
+    shippingKnown,
+    itemCountry: listing.itemCountry,
+    listingCreatedAt: listing.createdDate,
+    quantity: verdict.kind.quantity,
+    reviewReasons: verdict.reviewReasons,
+    matchChecks: [
+      ...verdict.checks,
+      ...(rawCondition
+        ? [
+            {
+              field: 'condition' as const,
+              // No stated condition: the card was priced as near mint.
+              status:
+                rawCondition.condition === 'unknown'
+                  ? ('assumed' as const)
+                  : ('confirmed' as const),
+            },
+          ]
+        : []),
+    ],
   };
 }
 
@@ -2087,7 +2387,7 @@ function applyFilters(deals: DealCardPayload[], query: DealQuery): DealCardPaylo
     if (listingIsNonEnglish(deal.listingTitle)) return false;
     if ((deal.language || 'en') !== 'en') return false;
     if (query.language && deal.language !== query.language) return false;
-    if (query.freeShipping && deal.shipping > 0) return false;
+    if (query.freeShipping && (deal.shipping > 0 || deal.shippingKnown === false)) return false;
     if (query.minPrice != null && deal.allInCost < query.minPrice) return false;
     if (query.maxPrice != null && deal.allInCost > query.maxPrice) return false;
 
@@ -2247,54 +2547,72 @@ async function repriceGradedDeals(
   return out;
 }
 
+const emptyCounts = (): FeedCounts => ({
+  fetched: 0,
+  scanned: 0,
+  ...countsFromTally(emptyTally()),
+  poolDeals: 0,
+  poolReview: 0,
+  eligible: 0,
+  deals: 0,
+  review: 0,
+  duplicates: 0,
+  expired: 0,
+  hiddenByFilters: 0,
+  dismissed: 0,
+});
+
+/** A response with nothing in it: eBay is not set up, the card is unknown, or the read failed. */
+function idleResult(
+  query: DealQuery,
+  state: DealFeedState,
+  meta: Pick<DealsResult['meta'], 'ebayConfigured' | 'error' | 'candidateStrategy'>
+): DealsResult {
+  const now = new Date().toISOString();
+  return {
+    deals: [],
+    review: [],
+    summary: summarize([]),
+    meta: {
+      ...meta,
+      cached: false,
+      fetchedAt: now,
+      cacheExpiresAt: null,
+      listingsScanned: 0,
+      listingsFetched: 0,
+      ebayTotal: null,
+      scanning: false,
+      ...emptyScanProgress(),
+      state,
+      stateDetail: { retryAt: null, stalledForMs: null, staleReason: null },
+      cooldownReason: null,
+      emptyReason: 'not_scanned_yet',
+      counts: emptyCounts(),
+      activeFilters: activeServerFilters(query),
+      refresh: NO_REFRESH,
+      crawl: null,
+      snapshot: null,
+      serverTime: now,
+    },
+  };
+}
+
 export async function getDeals(query: DealQuery, userId?: number): Promise<DealsResult> {
-  try {
-    return await getDealsUnsafe(query, userId);
-  } catch (error) {
-    logger.error('getDeals failed', { error: (error as Error).message });
-    return {
-      deals: [],
-      review: [],
-      summary: summarize([]),
-      meta: {
-        ebayConfigured: isEbayBrowseConfigured(),
-        cached: false,
-        fetchedAt: new Date().toISOString(),
-        cacheExpiresAt: null,
-        error: 'unavailable',
-        candidateStrategy: 'get_deals_error',
-        listingsScanned: 0,
-        listingsFetched: 0,
-        ebayTotal: null,
-        scanning: false,
-        ...emptyScanProgress(),
-      },
-    };
-  }
+  // A fault here is not eBay being down, and an empty answer would replace the
+  // deals a reader has on screen with zero listings. The route answers 500 and
+  // the page keeps what it has, saying it could not load.
+  return getDealsUnsafe(query, userId);
 }
 
 async function getDealsUnsafe(query: DealQuery, userId?: number): Promise<DealsResult> {
   await ensureSavedDealsTable();
 
   if (!isEbayBrowseConfigured()) {
-    return {
-      deals: [],
-      review: [],
-      summary: summarize([]),
-      meta: {
-        ebayConfigured: false,
-        cached: false,
-        fetchedAt: new Date().toISOString(),
-        cacheExpiresAt: null,
-        error: 'not_configured',
-        candidateStrategy: 'ebay_not_configured',
-        listingsScanned: 0,
-        listingsFetched: 0,
-        ebayTotal: null,
-        scanning: false,
-        ...emptyScanProgress(),
-      },
-    };
+    return idleResult(query, 'not_configured', {
+      ebayConfigured: false,
+      error: 'not_configured',
+      candidateStrategy: 'ebay_not_configured',
+    });
   }
 
   if (query.cardId) {
@@ -2303,77 +2621,144 @@ async function getDealsUnsafe(query: DealQuery, userId?: number): Promise<DealsR
         ? await loadOnePieceCardTargets(query.cardId)
         : await loadPokemonCardTargets(query.cardId);
     if (targets.length === 0) {
-      return {
-        deals: [],
-        review: [],
-        summary: summarize([]),
-        meta: {
-          ebayConfigured: true,
-          cached: false,
-          fetchedAt: new Date().toISOString(),
-          cacheExpiresAt: null,
-          error: null,
-          candidateStrategy: 'card_not_found',
-          listingsScanned: 0,
-          listingsFetched: 0,
-          ebayTotal: null,
-          scanning: false,
-          ...emptyScanProgress(),
-        },
-      };
+      return idleResult(query, 'fresh', {
+        ebayConfigured: true,
+        error: null,
+        candidateStrategy: 'card_not_found',
+      });
     }
   }
 
-  const crawl = await ensureMarketplaceCrawl(query);
-  const retryInMs = await getEbayCooldownRemainingMs();
+  const key = cacheKey(query.game, query.cardId);
+  const { state: crawl, refresh } = await ensureMarketplaceCrawl(query);
+  const cooldown = await getEbayCooldownInfo();
+  const retryInMs = cooldown.remainingMs;
   const waitingOnEbay = retryInMs > 5_000 && crawl.running && crawl.listingsScanned === 0;
-  const repriced = await repriceGradedDeals(
-    dealsFromPool(query.game, query.cardId).map((e) => e.deal),
-    query.game,
-    query.cardId
-  );
-  const all = repriced
-    .map((deal) => withAuctionClock(deal))
-    .filter((d) => d.hoursRemaining == null || d.hoursRemaining >= 0);
+  const now = Date.now();
+  // The crawl keeps working through this request's awaits. Its flags are read once, before
+  // the snapshot, so the answer describes one moment: a crawl that finishes meanwhile reads
+  // as still scanning (the reader asks again), never as done beside a snapshot read before
+  // it finished, which would call a fresh feed stale.
+  const flags = {
+    running: crawl.running,
+    done: crawl.done,
+    error: crawl.error,
+    updatedAt: crawl.updatedAt,
+  };
 
-  const dealFeed = applyFilters(
-    all.filter((d) => d.feed === 'deal'),
-    query
-  );
-  const reviewFeed = applyFilters(
-    all.filter((d) => d.feed === 'review'),
-    {
-      ...query,
-      minDiscount: query.minDiscount ?? 0,
-      minSavings: query.minSavings ?? 0,
-      minMarketValue: query.minMarketValue ?? 0,
-    }
-  );
+  const snapshot = await loadFeedSnapshot<DealCardPayload>(key);
+  // After a restart the running counts are gone; the last finished crawl's still describe the feed.
+  if (snapshot && flags.done) restoreTally(key, snapshot.tally);
+  const snapshotAgeMs = snapshot ? Math.max(0, now - snapshot.completedAt) : null;
+
+  const pooled = dealsFromPool(query.game, query.cardId).map((e) => e.deal);
+  // While a crawl works through the marketplace, or after the pool has aged
+  // out, the last finished crawl stays browsable. Its listings are marked.
+  const serveSnapshot =
+    snapshot != null &&
+    snapshotAgeMs != null &&
+    snapshotAgeMs <= SNAPSHOT_SERVE_MAX_AGE_MS &&
+    (!flags.done || pooled.length === 0);
+  const pooledIds = new Set(pooled.map((deal) => deal.listingId));
+  const carried: DealCardPayload[] = serveSnapshot
+    ? snapshot.entries
+        .filter((entry) => !pooledIds.has(entry.deal.listingId))
+        .map((entry) => ({
+          ...entry.deal,
+          lastSeenAt: new Date(entry.seenAt).toISOString(),
+          fromSnapshot: true,
+        }))
+    : [];
+
+  const repriced = await repriceGradedDeals([...pooled, ...carried], query.game, query.cardId);
+  const clocked = repriced.map((deal) => withAuctionClock(deal));
+  const live = clocked.filter((d) => d.hoursRemaining == null || d.hoursRemaining >= 0);
+  const expired = clocked.length - live.length;
+  const deduped = dedupeListings(live, now);
+  const all: DealCardPayload[] = deduped.kept;
+
+  const dealRows = all.filter((d) => d.feed === 'deal');
+  const reviewRows = all.filter((d) => d.feed === 'review');
+  const dealFeed = applyFilters(dealRows, query);
+  // What the default deal bar lets through, with none of this reader's filters.
+  const eligible = applyFilters(dealRows, { game: query.game, cardId: query.cardId }).length;
+  const reviewFeed = applyFilters(reviewRows, {
+    ...query,
+    minDiscount: query.minDiscount ?? 0,
+    minSavings: query.minSavings ?? 0,
+    minMarketValue: query.minMarketValue ?? 0,
+  });
   const uniqueDeals = query.cardId ? dealFeed : pickBestDealPerCard(dealFeed);
   const uniqueReview = query.cardId ? reviewFeed : pickBestDealPerCard(reviewFeed);
 
   let savedIds = new Set<string>();
   let dismissedIds = new Set<string>();
+  let verdicts = new Map<string, MatchVerdict>();
   if (userId) {
     savedIds = new Set(await listSavedListingIds(userId, query.game));
     dismissedIds = new Set(await listDismissedListingIds(userId, query.game));
+    verdicts = await listVerdictsForUser(userId, query.game);
   }
 
-  const decorate = (rows: DealCardPayload[]) =>
+  const decorate = (rows: DealCardPayload[]): DealCardPayload[] =>
     rows
       .filter((d) => !dismissedIds.has(d.listingId))
-      .map((d) => ({ ...d, saved: savedIds.has(d.listingId) }));
+      .map((d) => ({
+        ...d,
+        saved: savedIds.has(d.listingId),
+        yourVerdict: verdicts.get(d.listingId),
+        money: computeDealMoney({
+          listingPriceUsd: d.listingPrice,
+          currency: d.currency,
+          shippingUsd: d.shipping,
+          shippingKnown: d.shippingKnown !== false,
+          listingType: d.listingType,
+          graded: d.dealCondition === 'graded',
+          marketValueUsd: d.marketValue,
+          taxRatePpm: query.taxRatePpm ?? null,
+        }),
+      }));
 
   const sort = query.sort || 'best';
   const deals = decorate(sortDeals(uniqueDeals, sort));
   const review = decorate(sortDeals(uniqueReview, sort));
   const strategy = query.cardId
-    ? crawl.done
+    ? flags.done
       ? `card_watch:${query.cardId}`
       : `card_watch:${query.cardId}:running`
-    : crawl.done
+    : flags.done
       ? 'full_marketplace_crawl'
       : 'full_marketplace_crawl:running';
+
+  const run = crawlRun(key);
+  const servedDeals = [...deals, ...review].filter((d) => d.fromSnapshot).length;
+  const { state, detail } = deriveFeedState({
+    configured: true,
+    scanning: flags.running,
+    crawlDone: flags.done,
+    error: flags.error,
+    cooldownMs: retryInMs,
+    updatedAt: flags.updatedAt,
+    lastSuccessAt: snapshot?.completedAt ?? null,
+    hasEarlierResults: serveSnapshot || crawl.mode === 'quick',
+    stopped: run?.stopped ?? null,
+    now,
+  });
+  const counts: FeedCounts = {
+    fetched: reportedFetched(crawl),
+    scanned: reportedScanned(crawl),
+    ...countsFromTally(tallyFor(key)),
+    poolDeals: dealRows.length,
+    poolReview: reviewRows.length,
+    eligible,
+    deals: deals.length,
+    review: review.length,
+    duplicates: deduped.dropped.length,
+    expired,
+    hiddenByFilters: Math.max(0, eligible - dealFeed.length),
+    dismissed: uniqueDeals.length - deals.length,
+  };
+  const limits = crawlLimitsFor(key);
 
   return {
     deals,
@@ -2381,17 +2766,44 @@ async function getDealsUnsafe(query: DealQuery, userId?: number): Promise<DealsR
     summary: summarize(deals),
     meta: {
       ebayConfigured: true,
-      cached: !crawl.running && crawl.done,
-      fetchedAt: new Date(crawl.updatedAt).toISOString(),
+      cached: !flags.running && flags.done,
+      fetchedAt: new Date(flags.updatedAt).toISOString(),
       cacheExpiresAt: null,
-      error: waitingOnEbay ? 'rate_limited' : crawl.error,
+      error: waitingOnEbay ? 'rate_limited' : flags.error,
       candidateStrategy: strategy,
       listingsScanned: reportedScanned(crawl),
       listingsFetched: reportedFetched(crawl),
       ebayTotal: crawl.ebayTotal,
-      scanning: crawl.running,
+      scanning: flags.running,
       retryInMs: retryInMs > 5_000 ? retryInMs : undefined,
       ...scanProgressFromState(crawl),
+      state,
+      stateDetail: detail,
+      cooldownReason: cooldown.reason,
+      emptyReason: deriveEmptyReason({ counts }),
+      counts,
+      activeFilters: activeServerFilters(query),
+      refresh,
+      crawl: run
+        ? {
+            trigger: run.trigger,
+            bounded: true,
+            truncated: run.truncated,
+            browseCalls: crawl.browseCalls,
+            maxBrowseCalls: limits.maxBrowseCalls,
+            maxPagesPerQuery: limits.maxPagesPerQuery,
+            stopped: run.stopped,
+          }
+        : null,
+      snapshot:
+        snapshot && snapshotAgeMs != null
+          ? {
+              completedAt: new Date(snapshot.completedAt).toISOString(),
+              ageMs: snapshotAgeMs,
+              servedDeals,
+            }
+          : null,
+      serverTime: new Date(now).toISOString(),
     },
   };
 }
@@ -2587,6 +2999,32 @@ export async function listSavedDeals(userId: number, game?: DealGame): Promise<S
     result.push(mapSaved({ ...row, status }, current));
   }
   return result;
+}
+
+/** Test hook: wait for every crawl in flight, including the writes it finishes with. */
+export async function __settleDealCrawlsForTests(): Promise<void> {
+  await Promise.all([...crawlRuns.values()]);
+}
+
+/** Test hook: forget every crawl, pooled deal and pending timer. */
+export function __resetDealCrawlsForTests(): void {
+  for (const timer of scheduledStarts.values()) clearTimeout(timer);
+  for (const state of crawlStates.values()) state.running = false;
+  scheduledStarts.clear();
+  crawlStates.clear();
+  crawlRuns.clear();
+  ensureChains.clear();
+  lastScanPersistAt.clear();
+  recentDealPool.clear();
+  rawMarketMemo.clear();
+  pokemonLookupMemo.clear();
+  onePieceLookupMemo.clear();
+  setSizeMemo = null;
+  resetCrawlPolicyForTests();
+  setDealCrawlTimingsForTests(null);
+  resetTalliesForTests();
+  resetFeedSnapshotsForTests();
+  resetSightingsForTests();
 }
 
 export { DEAL_THRESHOLDS, DEFAULT_MIN_MATCH_CONFIDENCE };

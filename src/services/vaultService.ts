@@ -6,18 +6,17 @@ import {
   VaultActivityItem,
   VaultActivityAction,
 } from '../types/pokemon';
-import { syncVaultToServer } from './vaultSyncService';
+import { vaultClient } from '../features/vault/sync';
 import { hasUsableCardImage, withResolvedCardImages } from '../utils/tcgPlayerImages';
 import {
-  effectiveCostBasis,
   holdingMarketValue,
   isAssumedCost,
+  knownCostBasis,
   normalizePurchasePrice,
 } from '../utils/vaultCost';
 
 const VAULT_STORAGE_KEY_POKEMON = 'tcg_vault_cards_pokemon';
 const VAULT_STORAGE_KEY_ONEPIECE = 'tcg_vault_cards_onepiece';
-const VAULT_STORAGE_KEY_LEGACY = 'tcg_vault_cards';
 const ACTIVITY_KEY_POKEMON = 'tcg_vault_activity_pokemon';
 const ACTIVITY_KEY_ONEPIECE = 'tcg_vault_activity_onepiece';
 const ACTIVITY_CAP = 200;
@@ -58,31 +57,18 @@ function hydrateVaultCardImages(cards: VaultCard[]): { cards: VaultCard[]; chang
 }
 
 class VaultService {
+  /**
+   * Open holdings of one game, one entry per lot. The array is a view of the
+   * vault store (`vaultClient`); edit through this service or the client,
+   * never by writing the array.
+   */
   getVaultCards(game?: 'pokemon' | 'onepiece'): VaultCard[] {
     try {
-      const key = getStorageKey(game);
-      const stored = localStorage.getItem(key);
+      vaultClient.ensureProjection();
+      const stored = localStorage.getItem(getStorageKey(game));
       const cards = stored ? asVaultCardArray(JSON.parse(stored)) : [];
-
-      if (cards.length === 0 && (!game || game === 'pokemon')) {
-        const legacy = localStorage.getItem(VAULT_STORAGE_KEY_LEGACY);
-        if (legacy) {
-          const legacyCards = asVaultCardArray(JSON.parse(legacy));
-          const migrated = legacyCards.map((c) => ({ ...c, game: 'pokemon' as const }));
-          if (migrated.length > 0) {
-            const hydrated = hydrateVaultCardImages(migrated);
-            this.saveVaultCards(hydrated.cards, 'pokemon');
-            localStorage.removeItem(VAULT_STORAGE_KEY_LEGACY);
-            return hydrated.cards;
-          }
-        }
-      }
-
-      const hydrated = hydrateVaultCardImages(cards);
-      if (hydrated.changed) {
-        this.saveVaultCards(hydrated.cards, game);
-      }
-      return hydrated.cards;
+      // Image fallbacks are filled in for display only; they are not a change to the lot.
+      return hydrateVaultCardImages(cards).cards;
     } catch (error) {
       console.error('Error loading vault cards:', error);
       return [];
@@ -96,9 +82,10 @@ class VaultService {
     quantity: number = 1,
     condition: CardCondition = 'raw',
     notes?: string,
-    game: 'pokemon' | 'onepiece' = 'pokemon'
+    game: 'pokemon' | 'onepiece' = 'pokemon',
+    /** The exact finish chosen (a price key such as `unlimitedHolofoil`); recorded as the lot's variant. */
+    variant: string | null = null
   ): VaultCard {
-    const vaultCards = this.getVaultCards(game);
     const cardWithImages = withResolvedCardImages(card);
     const cost = normalizePurchasePrice(purchasePrice);
 
@@ -112,11 +99,11 @@ class VaultService {
       condition,
       notes,
       game,
+      ...(variant ? { variant } : {}),
     };
 
-    vaultCards.push(vaultCard);
-    this.saveVaultCards(vaultCards, game);
-    void syncVaultToServer(vaultCards);
+    // One acquisition is one lot: a second purchase of the same card never merges into the first.
+    vaultClient.upsertLegacyEntries([vaultCard], 'add');
     this.appendActivity(
       {
         action: 'add',
@@ -146,9 +133,7 @@ class VaultService {
         // Editing the price field: a typed value is a known cost.
         Object.assign(next, normalizePurchasePrice(updates.purchasePrice));
       }
-      vaultCards[index] = next;
-      this.saveVaultCards(vaultCards, game);
-      void syncVaultToServer(vaultCards);
+      vaultClient.upsertLegacyEntries([next], 'edit');
       this.appendActivity(
         {
           action: 'update',
@@ -166,15 +151,14 @@ class VaultService {
    */
   confirmCosts(ids: string[], game?: 'pokemon' | 'onepiece'): number {
     const wanted = new Set(ids);
-    let count = 0;
-    const vaultCards = this.getVaultCards(game).map((vc) => {
-      if (!wanted.has(vc.id) || vc.costKnown !== undefined || !(vc.purchasePrice > 0)) return vc;
-      count += 1;
-      return { ...vc, costKnown: true };
-    });
+    const confirmed: VaultCard[] = [];
+    for (const vc of this.getVaultCards(game)) {
+      if (!wanted.has(vc.id) || vc.costKnown !== undefined || !(vc.purchasePrice > 0)) continue;
+      confirmed.push({ ...vc, costKnown: true });
+    }
+    const count = confirmed.length;
     if (count === 0) return 0;
-    this.saveVaultCards(vaultCards, game);
-    void syncVaultToServer(vaultCards);
+    vaultClient.upsertLegacyEntries(confirmed, 'edit', 'Confirmed costs');
     this.appendActivity(
       { action: 'update', detail: `Confirmed cost on ${count} holding${count === 1 ? '' : 's'}` },
       game
@@ -185,9 +169,8 @@ class VaultService {
   removeFromVault(id: string, game?: 'pokemon' | 'onepiece'): void {
     const vaultCards = this.getVaultCards(game);
     const removed = vaultCards.find((vc) => vc.id === id);
-    const filtered = vaultCards.filter((vc) => vc.id !== id);
-    this.saveVaultCards(filtered, game);
-    void syncVaultToServer(filtered);
+    // An explicit delete of this one lot, scoped to the lot's own game.
+    if (removed && vaultClient.getLot(id)) vaultClient.removeLot(id);
     if (removed) {
       this.appendActivity(
         {
@@ -207,11 +190,27 @@ class VaultService {
     const uniqueCards = new Set(vaultCards.map((vc) => vc.card.id)).size;
     const assumedCostCount = vaultCards.filter(isAssumedCost).length;
 
-    const totalValue = vaultCards.reduce((sum, vc) => sum + effectiveCostBasis(vc), 0);
-    const currentValue = vaultCards.reduce((sum, vc) => sum + holdingMarketValue(vc), 0);
+    // An unknown cost is never filled in with the market price: the basis is
+    // what was really paid, and profit compares only copies with a recorded
+    // cost and a market price (the shared summarizeVaultLots rule).
+    let totalValue = 0;
+    let currentValue = 0;
+    let comparableBasis = 0;
+    let comparableMarket = 0;
+    for (const vc of vaultCards) {
+      const market = holdingMarketValue(vc);
+      const basis = knownCostBasis(vc);
+      currentValue += market;
+      if (basis === null) continue;
+      totalValue += basis;
+      if (market > 0) {
+        comparableBasis += basis;
+        comparableMarket += market;
+      }
+    }
 
-    const profit = currentValue - totalValue;
-    const profitPercentage = totalValue > 0 ? (profit / totalValue) * 100 : 0;
+    const profit = comparableMarket - comparableBasis;
+    const profitPercentage = comparableBasis > 0 ? (profit / comparableBasis) * 100 : 0;
 
     return {
       totalCards,
@@ -235,28 +234,30 @@ class VaultService {
     return vaultCards.filter((vc) => vc.card.id === cardId);
   }
 
-  private saveVaultCards(vaultCards: VaultCard[], game?: 'pokemon' | 'onepiece'): void {
-    try {
-      const key = getStorageKey(game);
-      localStorage.setItem(key, JSON.stringify(vaultCards));
-      // Let open views (home, header, vault) refresh without polling.
-      queueMicrotask(() => window.dispatchEvent(new CustomEvent('tcg:vault-updated')));
-    } catch (error) {
-      console.error('Error saving vault cards:', error);
-    }
-  }
-
-  /** Replace the entire vault (used when relinking Collectr IDs to catalog IDs). */
+  /**
+   * Apply edited holdings (used when relinking Collectr ids to catalog ids).
+   * Holdings in the list are added or edited; holdings missing from it are
+   * left alone, because a list can never be assumed to be the whole vault.
+   */
   replaceVaultCards(vaultCards: VaultCard[], game?: 'pokemon' | 'onepiece'): void {
-    this.saveVaultCards(vaultCards, game);
-    void syncVaultToServer(vaultCards);
+    vaultClient.upsertLegacyEntries(
+      vaultCards.map((entry) => ({ ...entry, game: entry.game || game || 'pokemon' })),
+      'edit'
+    );
   }
 
-  clearVault(game?: 'pokemon' | 'onepiece'): void {
-    const key = getStorageKey(game);
-    localStorage.removeItem(key);
-    void syncVaultToServer([]);
+  /** Delete every open lot of ONE game, as a single undoable change. Returns its id. */
+  clearVault(game?: 'pokemon' | 'onepiece'): string | null {
+    const scope = game ?? 'pokemon';
+    const lots = vaultClient.getLots(scope);
+    if (lots.length === 0) return null;
+    const { mutationId } = vaultClient.applyTransaction({
+      ops: lots.map((lot) => ({ type: 'lot.delete' as const, lotId: lot.lotId, game: scope })),
+      kind: 'delete',
+      label: 'Vault cleared',
+    });
     this.appendActivity({ action: 'clear', detail: 'Vault cleared' }, game);
+    return mutationId;
   }
 
   exportVault(game?: 'pokemon' | 'onepiece'): string {
@@ -284,8 +285,12 @@ class VaultService {
           : { purchasePrice: entry.purchasePrice }),
         game: entry.game || game || 'pokemon',
       }));
-      this.saveVaultCards(normalized, game);
-      void syncVaultToServer(normalized);
+      // Additive: holdings in the file are added or updated, nothing else is removed.
+      vaultClient.upsertLegacyEntries(
+        normalized,
+        'import',
+        `Imported ${normalized.length} holdings`
+      );
       this.appendActivity(
         {
           action: 'import',

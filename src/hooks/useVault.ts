@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { VaultCard, VaultActivityItem } from '../types/pokemon';
 import { vaultService } from '../services/vaultService';
 import { useGame } from '../contexts/GameContext';
+import { startVaultSync } from '../features/vault/sync';
 
 /** Live vault holdings + activity for the active game. */
 export function useVault() {
@@ -15,6 +16,11 @@ export function useVault() {
     setCards(vaultService.getVaultCards(game));
     setActivity(vaultService.getActivity(game));
   }, [game]);
+
+  useEffect(() => {
+    // Send anything this device still holds and pick up changes from other devices.
+    startVaultSync();
+  }, []);
 
   useEffect(() => {
     refresh();

@@ -153,7 +153,7 @@ export function GradeComparisonStage({ rows }: { rows: GradedSpreadRow[] }) {
                 )}
               >
                 <span className="max-w-[9rem] truncate">{r.cardName}</span>
-                <span className="font-mono text-[11.5px] opacity-75">
+                <span className="font-mono text-[11.5px]">
                   {(r.gradedPrice / (r.rawPrice as number)).toFixed(1)}×
                 </span>
               </button>

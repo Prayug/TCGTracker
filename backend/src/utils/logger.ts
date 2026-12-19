@@ -1,5 +1,6 @@
 import winston from 'winston';
 import { env } from '../config/env';
+import { redactLogEntry } from '../security/redact';
 
 const logFormat = winston.format.combine(
   winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
@@ -45,9 +46,12 @@ if (env.isProduction) {
   );
 }
 
+// Runs before every transport: tokens, links, emails and photo paths never reach a log.
+const redact = winston.format((info) => redactLogEntry(info));
+
 export const logger = winston.createLogger({
   level: env.log.level,
-  format: logFormat,
+  format: winston.format.combine(redact(), logFormat),
   transports,
   exitOnError: false,
 });
@@ -60,7 +64,9 @@ export const requestLogger = (req: any, res: any, next: any) => {
     const duration = Date.now() - start;
     logger.info('HTTP Request', {
       method: req.method,
-      url: req.url,
+      // The full path: inside a router req.url has lost its mount point, and
+      // redaction recognises share links by their full path.
+      url: req.originalUrl ?? req.url,
       status: res.statusCode,
       duration: `${duration}ms`,
       ip: req.ip,

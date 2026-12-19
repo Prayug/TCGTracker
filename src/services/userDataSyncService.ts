@@ -1,5 +1,6 @@
 import { authService } from './authService';
 import { syncVaultOnLogin } from './vaultSyncService';
+import { vaultClient } from '../features/vault/sync';
 import { syncWatchlistsOnLogin } from './watchlistSyncService';
 import { alertServiceFrontend } from './alertService';
 import { priceTrackingService } from './priceTrackingService';
@@ -25,7 +26,22 @@ const USER_DATA_KEYS = [
   'tcg_price_alerts_onepiece',
   'tcg_alert_digest',
   'tcg_grading_history',
+  // Kept on the device only, but tied to whoever is signed in: a show table with
+  // budget and seller prices, the grading submission queue, copies already saved
+  // from grading, simulated pulls and trade drafts. The next account must not see them.
+  'tcg.show.table.v1',
+  'tcg_psa_submission_queue',
+  'tcg_grade_saved_to_vault_v1',
+  'tcg_simulated_collection_v1',
+  'tcg_trade_draft_pokemon',
+  'tcg_trade_draft_onepiece',
 ] as const;
+
+const VAULT_VIEW_KEYS: ReadonlySet<string> = new Set([
+  'tcg_vault_cards',
+  'tcg_vault_cards_pokemon',
+  'tcg_vault_cards_onepiece',
+]);
 
 export interface UserDataSyncResult {
   vault: 'pulled' | 'pushed' | 'skipped' | 'error';
@@ -75,11 +91,16 @@ export function restoreGuestSnapshot(): void {
     }
     const snapshot = JSON.parse(raw) as Record<string, string | null>;
     for (const key of USER_DATA_KEYS) {
+      // The vault arrays belong to the vault store, which keeps the guest's lots
+      // itself. Writing an old copy over them could hand one identity's cards to another.
+      if (VAULT_VIEW_KEYS.has(key)) continue;
       writeKey(key, snapshot[key] ?? null);
     }
   } catch {
     clearLocalUserData();
   }
+  // The vault arrays are a view of the vault store; show the signed-out vault again.
+  vaultClient.ensureProjection();
   window.dispatchEvent(new CustomEvent('tcg:vault-updated'));
   window.dispatchEvent(new CustomEvent('tcg:alert-digest-updated'));
 }
@@ -88,6 +109,9 @@ export function clearLocalUserData(): void {
   for (const key of USER_DATA_KEYS) {
     writeKey(key, null);
   }
+  // Clearing the arrays clears a view only: lots and unsent changes stay in the
+  // vault store, kept apart per account, and the view is rebuilt for whoever is signed in.
+  vaultClient.ensureProjection();
   window.dispatchEvent(new CustomEvent('tcg:vault-updated'));
   window.dispatchEvent(new CustomEvent('tcg:alert-digest-updated'));
 }

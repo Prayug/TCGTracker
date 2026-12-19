@@ -18,7 +18,7 @@ export const errorHandler = (
   err: Error | AppError,
   req: Request,
   res: Response,
-  next: NextFunction
+  _next: NextFunction
 ) => {
   let statusCode = 500;
   let message = 'Internal server error';
@@ -31,7 +31,7 @@ export const errorHandler = (
   logger.error('Error occurred', {
     error: err.message,
     stack: err.stack,
-    url: req.url,
+    url: req.originalUrl ?? req.url,
     method: req.method,
     ip: req.ip,
   });

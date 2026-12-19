@@ -2,11 +2,11 @@ import type { PokemonCard } from '../../types/pokemon';
 import {
   type AnyCard,
   getCardDeltaPct,
-  getCardPrice,
   isOnePieceCard,
   isPokemonCard,
 } from '../../utils/cardPrice';
 import { finishOf, type Finish } from '../../components/collectible/finish';
+import { resultQuote } from './resultQuote';
 
 /**
  * Catalog view state lives in the URL so a filtered view can be shared,
@@ -28,6 +28,18 @@ export type CatalogView = 'grid' | 'compact' | 'list';
 export type QuickFilter = 'all' | 'priced' | 'rising' | 'falling' | 'below-avg';
 export type PriceBand = 'all' | 'under-10' | '10-50' | '50-150' | '150-plus';
 
+/** 7- and 30-day change the catalog query measured for a card, in percent. */
+export interface BrowseMove {
+  change7dPct: number | null;
+  change30dPct: number | null;
+  /** Date of the latest quote, and the feed both ends of the change came from. */
+  asOf: string | null;
+  source: string | null;
+}
+
+/** A catalog result. Browse responses attach the measured movement. */
+export type CatalogCard = AnyCard & { browseMove?: BrowseMove };
+
 export interface CatalogState {
   q: string;
   lang: 'en' | 'ja';
@@ -40,6 +52,8 @@ export interface CatalogState {
   price: PriceBand;
   /** Print finish read from rarity/variant ('' = any). */
   finish: Finish | '';
+  /** 'filters' while the filter panel is open: the drawer on a phone, the rail before a search. */
+  panel: '' | 'filters';
 }
 
 export const DEFAULT_CATALOG_STATE: CatalogState = {
@@ -53,6 +67,7 @@ export const DEFAULT_CATALOG_STATE: CatalogState = {
   type: '',
   price: 'all',
   finish: '',
+  panel: '',
 };
 
 const SORTS: CatalogSort[] = [
@@ -67,6 +82,15 @@ const SORTS: CatalogSort[] = [
   'rarity',
 ];
 const QUICK: QuickFilter[] = ['all', 'priced', 'rising', 'falling', 'below-avg'];
+export const FINISH_OPTIONS: Finish[] = [
+  'none',
+  'holo',
+  'reverse',
+  'textured',
+  'rainbow',
+  'gold',
+  'illustration',
+];
 const FINISHES: (Finish | '')[] = [
   '',
   'none',
@@ -95,6 +119,7 @@ export function parseCatalogState(params: URLSearchParams): CatalogState {
     type: params.get('type') ?? '',
     price: oneOf(params.get('price'), BANDS, 'all'),
     finish: oneOf(params.get('finish'), FINISHES, '' as Finish | ''),
+    panel: params.get('panel') === 'filters' ? 'filters' : '',
   };
 }
 
@@ -127,13 +152,16 @@ export const QUICK_FILTERS: {
   { value: 'priced', label: 'Has market price', pokemonOnly: false },
   { value: 'rising', label: 'Rising this week', pokemonOnly: true },
   { value: 'falling', label: 'Falling this week', pokemonOnly: true },
-  { value: 'below-avg', label: 'Below 30-day average', pokemonOnly: true },
+  // The value predates the measure: it now means down 8% or more over 30 days.
+  { value: 'below-avg', label: 'Down over 30 days', pokemonOnly: true },
 ];
 
-/** A price only counts if it is a real positive quote. Unpriced is not "under $10". */
+/**
+ * The price the result row shows (its market mark when it carries one). A price only
+ * counts if it is a real positive quote. Unpriced is not "under $10".
+ */
 export function knownPrice(card: AnyCard): number | null {
-  const p = getCardPrice(card);
-  return Number.isFinite(p) && p > 0 ? p : null;
+  return resultQuote(card).price;
 }
 
 export function inPriceBand(price: number | null, band: PriceBand): boolean {
@@ -159,17 +187,27 @@ export function cardTypes(card: AnyCard): string[] {
 }
 
 /**
- * Quick filters are defined by observable movement only. They use the
- * Cardmarket trend against its own 7- and 30-day averages, which is the
- * only movement data attached to search results; cards without that data
- * never match a movement filter.
+ * A card's measured change over a window. Catalog results carry the change in
+ * TCGplayer market price against the same feed 7 and 30 days earlier; results
+ * from the older search only have the Cardmarket trend against its averages.
+ * null means the change is not known, which is not the same as no change.
  */
-export function matchesQuick(card: AnyCard, quick: QuickFilter): boolean {
+export function cardMove(card: CatalogCard, window: '7d' | '30d'): number | null {
+  if (card.browseMove) {
+    return window === '7d' ? card.browseMove.change7dPct : card.browseMove.change30dPct;
+  }
+  return isPokemonCard(card) ? getCardDeltaPct(card as PokemonCard, window) : null;
+}
+
+/**
+ * Quick filters are defined by observable movement only; a card whose
+ * movement is unknown never matches a movement filter.
+ */
+export function matchesQuick(card: CatalogCard, quick: QuickFilter): boolean {
   if (quick === 'all') return true;
   if (quick === 'priced') return knownPrice(card) != null;
-  if (!isPokemonCard(card)) return false;
-  const d7 = getCardDeltaPct(card as PokemonCard, '7d');
-  const d30 = getCardDeltaPct(card as PokemonCard, '30d');
+  const d7 = cardMove(card, '7d');
+  const d30 = cardMove(card, '30d');
   if (quick === 'rising') return d7 != null && d7 >= 5;
   if (quick === 'falling') return d7 != null && d7 <= -5;
   if (quick === 'below-avg') return d30 != null && d30 <= -8;
@@ -189,10 +227,18 @@ export function applyCatalogFilters(cards: AnyCard[], state: CatalogState): AnyC
 
 export interface FacetOption {
   value: string;
-  count: number;
+  /** Cards with this value in the current search. Absent when it has not been counted. */
+  count?: number;
 }
 
-function tally(values: string[]): FacetOption[] {
+export interface CatalogFacets {
+  sets: FacetOption[];
+  rarities: FacetOption[];
+  types: FacetOption[];
+  finishes: FacetOption[];
+}
+
+function tally(values: string[]): { value: string; count: number }[] {
   const map = new Map<string, number>();
   for (const v of values) if (v) map.set(v, (map.get(v) ?? 0) + 1);
   return [...map.entries()]
@@ -200,13 +246,28 @@ function tally(values: string[]): FacetOption[] {
     .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
 }
 
-export function facetOptions(cards: AnyCard[]) {
+export function facetOptions(cards: AnyCard[]): CatalogFacets {
   return {
     sets: tally(cards.map((c) => c.set?.name ?? '')),
     rarities: tally(cards.map((c) => c.rarity ?? '')),
     types: tally(cards.flatMap(cardTypes)),
+    finishes: tally(cards.map((c) => finishOf(c as PokemonCard))),
   };
 }
+
+/** Any filter that narrows results, including the quick movement chips. */
+export function hasActiveFilters(state: CatalogState): boolean {
+  return activeFacetCount(state) > 0 || state.quick !== 'all';
+}
+
+export const CLEARED_FILTERS = {
+  set: '',
+  rarity: '',
+  type: '',
+  price: 'all',
+  quick: 'all',
+  finish: '',
+} satisfies Partial<CatalogState>;
 
 export function activeFacetCount(state: CatalogState): number {
   return [

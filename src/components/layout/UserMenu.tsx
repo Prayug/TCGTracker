@@ -1,6 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronDown, LogIn, LogOut, Moon, Settings, Sun, UserPlus, Vault } from 'lucide-react';
+import {
+  ChevronDown,
+  LogIn,
+  LogOut,
+  Moon,
+  Settings,
+  Sun,
+  UserPlus,
+  UserRound,
+  Vault,
+} from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme';
 import { useAuth } from '../../hooks/useAuth';
 import { env } from '../../config/env';
@@ -23,8 +33,9 @@ export const UserMenu: React.FC = () => {
     return () => document.removeEventListener('mousedown', onDoc);
   }, []);
 
-  const displayName = user?.username ?? 'Collector';
-  const initials = displayName.slice(0, 2).toUpperCase();
+  const displayName = user?.username ?? 'Guest';
+  // A guest has no name to abbreviate: show a plain figure, not invented initials.
+  const initials = user ? displayName.slice(0, 2).toUpperCase() : null;
 
   return (
     <div className="relative" ref={ref}>
@@ -37,7 +48,7 @@ export const UserMenu: React.FC = () => {
         aria-haspopup="menu"
       >
         <span className="flex h-7 w-7 items-center justify-center rounded-full border border-ink-primary font-mono text-[10.5px] font-semibold text-ink-primary">
-          {initials}
+          {initials ?? <UserRound className="h-4 w-4" aria-hidden="true" />}
         </span>
         <span className="hidden max-w-[100px] truncate text-[13px] font-medium text-ink-secondary 2xl:block">
           {displayName}
@@ -62,7 +73,7 @@ export const UserMenu: React.FC = () => {
             <div className="mb-1 border-b border-border-subtle px-2.5 pb-2 pt-1.5">
               <p className="truncate text-sm font-semibold text-ink-primary">{displayName}</p>
               <p className="truncate text-xs text-ink-muted">
-                {user?.email ?? 'Guest · local session'}
+                {user?.email ?? 'Saved on this device only'}
               </p>
             </div>
             <button

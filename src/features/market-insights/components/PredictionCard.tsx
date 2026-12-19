@@ -47,6 +47,7 @@ export function PredictionCard({
   const [showSignals, setShowSignals] = useState(false);
   const [showExplanation, setShowExplanation] = useState(false);
   const [explanationText, setExplanationText] = useState<string | null>(null);
+  const [explanationChecked, setExplanationChecked] = useState(false);
   const [loadingExplanation, setLoadingExplanation] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -104,6 +105,7 @@ export function PredictionCard({
     try {
       const result = await insightsApi.getAiExplanation(prediction.cardId);
       setExplanationText(result.explanation);
+      setExplanationChecked(result.checked);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Analysis unavailable';
       setExplanationText(`Error: ${msg}`);
@@ -283,7 +285,14 @@ export function PredictionCard({
             ) : explanationText?.startsWith('Error:') ? (
               <p className="text-xs leading-relaxed text-loss">{explanationText}</p>
             ) : (
-              <p className="text-xs leading-relaxed text-ink-secondary">{explanationText}</p>
+              <>
+                {explanationChecked ? (
+                  <p className="mb-1 text-[11px] font-medium text-ink-muted">
+                    Checked against the evidence
+                  </p>
+                ) : null}
+                <p className="text-xs leading-relaxed text-ink-secondary">{explanationText}</p>
+              </>
             )}
           </div>
         </div>

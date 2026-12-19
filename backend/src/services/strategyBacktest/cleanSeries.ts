@@ -13,6 +13,16 @@
  *    that level extend it, and once it has persisted D days the history resets to it
  *  - output = exp(median of the last K accepted)
  *
+ * "The last K accepted" is about a week on a daily feed, which is what the
+ * audit measured. On a series that prints rarely the same K prints reach back
+ * months, so the window is also bounded in days: a print older than
+ * `maxAgeDays` no longer counts, and a series quiet for longer than that is
+ * judged against its last accepted print alone. Every value carries the date
+ * of the newest accepted print behind it (`observedOn`), so a value that only
+ * an old print supports (a spike held back on a quiet series) is never
+ * mistaken for a fresh price. A week-long median on a daily feed is dated by
+ * its newest print: its age is the smoothing, not staleness.
+ *
  * It cannot fix multi-week regime switches, so a series with two
  * opposite-sign confirmed moves inside 30 days is flagged `lowConfidence`.
  */
@@ -22,8 +32,19 @@ export interface DailyPoint {
   price: number;
 }
 
+export interface CleanPoint extends DailyPoint {
+  /**
+   * Date of the newest accepted print the value is computed from: the day
+   * itself when that day's print was accepted, earlier while prints are held
+   * back.
+   */
+  observedOn: string;
+}
+
 export interface CleanOptions {
   window: number;
+  /** Accepted prints older than this many days before the current print leave the window. */
+  maxAgeDays: number;
   maxDeviation: number; // in log space
   confirmDays: number;
   tolerance: number; // in log space
@@ -32,6 +53,7 @@ export interface CleanOptions {
 
 export const DEFAULT_CLEAN_OPTIONS: CleanOptions = {
   window: 7,
+  maxAgeDays: 14,
   maxDeviation: Math.log(1.3),
   confirmDays: 5,
   tolerance: Math.log(1.15),
@@ -39,17 +61,30 @@ export const DEFAULT_CLEAN_OPTIONS: CleanOptions = {
 };
 
 export interface CleanResult {
-  points: DailyPoint[];
+  points: CleanPoint[];
   rejected: number;
   confirmedMoves: { date: string; direction: 1 | -1 }[];
   lowConfidence: boolean;
+  /**
+   * Date the flip-flop was confirmed, i.e. the first day the flag could have
+   * been raised. Null when the series is not flagged.
+   */
+  lowConfidenceFrom: string | null;
 }
 
 const DAY_MS = 86_400_000;
 const dayNum = (date: string) => Date.parse(`${date}T00:00:00Z`) / DAY_MS;
 
-function medianOf(xs: number[]): number {
-  const s = [...xs].sort((a, b) => a - b);
+interface Accepted {
+  date: string;
+  day: number;
+  /** Log price. */
+  x: number;
+}
+
+/** Median log price of the accepted prints. */
+function medianLog(prints: Accepted[]): number {
+  const s = prints.map((p) => p.x).sort((a, b) => a - b);
   const m = Math.floor(s.length / 2);
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
@@ -62,52 +97,70 @@ export function cleanDailySeries(
     .filter((p) => Number.isFinite(p.price) && p.price > 0)
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
-  let history: number[] = [];
-  let pending: { start: string; level: number; logs: number[] } | null = null;
+  let history: Accepted[] = [];
+  let pending: { start: string; level: number; prints: Accepted[] } | null = null;
   let rejected = 0;
   const confirmedMoves: CleanResult['confirmedMoves'] = [];
-  const points: DailyPoint[] = [];
+  const points: CleanPoint[] = [];
+
+  /**
+   * Accepted prints that still count on `day`, oldest first: at most `window`,
+   * none older than `maxAgeDays`, and never fewer than the newest one.
+   */
+  const windowOn = (day: number): Accepted[] => {
+    const tail = history.slice(-options.window);
+    const recent = tail.filter((h) => day - h.day <= options.maxAgeDays);
+    return recent.length > 0 ? recent : tail.slice(-1);
+  };
 
   for (const p of sorted) {
-    const x = Math.log(p.price);
+    const print: Accepted = { date: p.date, day: dayNum(p.date), x: Math.log(p.price) };
     if (history.length === 0) {
-      history.push(x);
+      history.push(print);
     } else {
-      const ref = medianOf(history.slice(-options.window));
-      if (Math.abs(x - ref) <= options.maxDeviation) {
-        history.push(x);
+      const ref = medianLog(windowOn(print.day));
+      if (Math.abs(print.x - ref) <= options.maxDeviation) {
+        history.push(print);
         pending = null;
-      } else if (pending && Math.abs(x - pending.level) <= options.tolerance) {
-        pending.logs.push(x);
-        if (dayNum(p.date) - dayNum(pending.start) >= options.confirmDays) {
+      } else if (pending && Math.abs(print.x - pending.level) <= options.tolerance) {
+        pending.prints.push(print);
+        if (print.day - dayNum(pending.start) >= options.confirmDays) {
           confirmedMoves.push({ date: p.date, direction: pending.level > ref ? 1 : -1 });
-          history = [...pending.logs];
+          history = [...pending.prints];
           pending = null;
         } else {
           rejected++;
         }
       } else {
-        pending = { start: p.date, level: x, logs: [x] };
+        pending = { start: p.date, level: print.x, prints: [print] };
         rejected++;
       }
     }
+    const counted = windowOn(print.day);
     points.push({
       date: p.date,
-      price: Math.round(Math.exp(medianOf(history.slice(-options.window))) * 100) / 100,
+      price: Math.round(Math.exp(medianLog(counted)) * 100) / 100,
+      observedOn: counted[counted.length - 1].date,
     });
   }
 
-  let lowConfidence = false;
-  for (let i = 1; i < confirmedMoves.length && !lowConfidence; i++) {
+  let lowConfidenceFrom: string | null = null;
+  for (let i = 1; i < confirmedMoves.length && lowConfidenceFrom === null; i++) {
     for (let j = i - 1; j >= 0; j--) {
       const gap = dayNum(confirmedMoves[i].date) - dayNum(confirmedMoves[j].date);
       if (gap > options.flipWindowDays) break;
       if (confirmedMoves[i].direction !== confirmedMoves[j].direction) {
-        lowConfidence = true;
+        lowConfidenceFrom = confirmedMoves[i].date;
         break;
       }
     }
   }
 
-  return { points, rejected, confirmedMoves, lowConfidence };
+  return {
+    points,
+    rejected,
+    confirmedMoves,
+    lowConfidence: lowConfidenceFrom !== null,
+    lowConfidenceFrom,
+  };
 }

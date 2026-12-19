@@ -1,6 +1,6 @@
-import { SortOption } from '../types/pokemon';
-import { OnePieceSortOption } from '../types/onepiece';
-import { AnyCard, getCardPrice, isPokemonCard } from './cardPrice';
+import type { CatalogSort } from '../features/catalog/catalogFilters';
+import { AnyCard } from './cardPrice';
+import { resultQuote } from '../features/catalog/resultQuote';
 
 const ONE_PIECE_RARITY_ORDER = [
   'C',
@@ -16,188 +16,113 @@ const ONE_PIECE_RARITY_ORDER = [
   'SA',
   'TR',
 ];
-const POKEMON_RARITY_ORDER = [
-  'Common',
-  'Uncommon',
-  'Rare',
-  'Rare Holo',
-  'Rare Ultra',
-  'Rare Secret',
+
+/**
+ * Pokémon rarity tiers, higher is scarcer. The same rules run in the catalog
+ * query (backend catalogRoutes `rarityTier`); the two share test cases.
+ */
+const POKEMON_RARITY_TIERS: [RegExp, number][] = [
+  [/prism/, 5],
+  [/special illustration|hyper|rainbow|secret|gold|shining|\bstar\b|shiny ultra/, 6],
+  [/illustration|ultra|vmax|vstar|shiny|radiant|amazing|trainer gallery|legend/, 5],
+  [/double rare|\bex\b|\bgx\b|\bv\b|lv\.x|prime|break|\bace\b/, 4],
+  [/holo/, 3],
+  [/^uncommon$/, 1],
+  [/^common$/, 0],
+  [/\brare\b/, 2],
 ];
 
-/** Unpriced cards (no quote) always sort last, in either direction: unknown is not $0. */
-function byPrice(a: AnyCard, b: AnyCard, dir: 1 | -1): number {
-  const pa = getCardPrice(a);
-  const pb = getCardPrice(b);
-  const ka = Number.isFinite(pa) && pa > 0;
-  const kb = Number.isFinite(pb) && pb > 0;
-  if (ka !== kb) return ka ? -1 : 1;
-  if (!ka) return 0;
-  return (pa - pb) * dir;
-}
-
-export type GameSortOption = SortOption | OnePieceSortOption;
-
-/** Prefer releaseDate; for OP (no releaseDate) fall back to set id lexical order (OP01 < OP02). */
-function setSortKey(card: AnyCard): number {
-  if ('releaseDate' in card.set && card.set.releaseDate) {
-    return new Date(card.set.releaseDate).getTime();
-  }
-  // Encode set id as a comparable number when possible (OP-05 / OP05 / ST01).
-  const id = card.set.id || '';
-  const match = id.match(/(\d+)/);
-  if (match) return Number(match[1]);
-  return id.localeCompare('') === 0 ? 0 : id.charCodeAt(0);
-}
-
-export const sortCards = (
-  cards: AnyCard[],
-  sortBy: GameSortOption,
-  game: 'pokemon' | 'onepiece' = 'pokemon'
-): AnyCard[] => {
-  const sorted = [...cards];
-
-  switch (sortBy) {
-    case 'price-high':
-      return sorted.sort((a, b) => byPrice(a, b, -1));
-
-    case 'price-low':
-      return sorted.sort((a, b) => byPrice(a, b, 1));
-
-    case 'name-asc':
-      return sorted.sort((a, b) => a.name.localeCompare(b.name));
-
-    case 'name-desc':
-      return sorted.sort((a, b) => b.name.localeCompare(a.name));
-
-    case 'set-asc':
-      return sorted.sort((a, b) => a.set.name.localeCompare(b.set.name));
-
-    case 'set-desc':
-      return sorted.sort((a, b) => b.set.name.localeCompare(a.set.name));
-
-    case 'date-new':
-      return sorted.sort((a, b) => {
-        const aDate = setSortKey(a);
-        const bDate = setSortKey(b);
-        return bDate - aDate;
-      });
-
-    case 'date-old':
-      return sorted.sort((a, b) => {
-        const aDate = setSortKey(a);
-        const bDate = setSortKey(b);
-        return aDate - bDate;
-      });
-
-    case 'rarity': {
-      const rarityOrder = game === 'onepiece' ? ONE_PIECE_RARITY_ORDER : POKEMON_RARITY_ORDER;
-      return sorted.sort((a, b) => {
-        const aIndex = rarityOrder.indexOf(a.rarity || '');
-        const bIndex = rarityOrder.indexOf(b.rarity || '');
-        const aRank = aIndex === -1 ? -1 : aIndex;
-        const bRank = bIndex === -1 ? -1 : bIndex;
-        return bRank - aRank;
-      });
-    }
-
-    case 'investment-score':
-      return sorted.sort((a, b) => {
-        const aScore = isPokemonCard(a) ? a.investmentData?.investmentScore || 0 : 0;
-        const bScore = isPokemonCard(b) ? b.investmentData?.investmentScore || 0 : 0;
-        return bScore - aScore;
-      });
-
-    case 'psa-pop-low':
-      return sorted.sort((a, b) => {
-        const aPop = isPokemonCard(a)
-          ? a.investmentData?.psaData.population.grade10 || Infinity
-          : Infinity;
-        const bPop = isPokemonCard(b)
-          ? b.investmentData?.psaData.population.grade10 || Infinity
-          : Infinity;
-        return aPop - bPop;
-      });
-
-    case 'psa-return-high':
-      return sorted.sort((a, b) => {
-        const aReturn = isPokemonCard(a) ? a.investmentData?.psaData.returnRate || 0 : 0;
-        const bReturn = isPokemonCard(b) ? b.investmentData?.psaData.returnRate || 0 : 0;
-        return bReturn - aReturn;
-      });
-
-    case 'undervalued':
-      return sorted.sort((a, b) => {
-        const aUndervalued =
-          isPokemonCard(a) && a.investmentData?.marketAnalysis.isUndervalued ? 1 : 0;
-        const bUndervalued =
-          isPokemonCard(b) && b.investmentData?.marketAnalysis.isUndervalued ? 1 : 0;
-        if (aUndervalued !== bUndervalued) return bUndervalued - aUndervalued;
-
-        const aScore = isPokemonCard(a) ? a.investmentData?.investmentScore || 0 : 0;
-        const bScore = isPokemonCard(b) ? b.investmentData?.investmentScore || 0 : 0;
-        return bScore - aScore;
-      });
-
-    case 'trend-bullish':
-      return sorted.sort((a, b) => {
-        const aTrend =
-          isPokemonCard(a) && a.investmentData?.marketAnalysis.trend === 'BULLISH'
-            ? 2
-            : isPokemonCard(a) && a.investmentData?.marketAnalysis.trend === 'NEUTRAL'
-              ? 1
-              : 0;
-        const bTrend =
-          isPokemonCard(b) && b.investmentData?.marketAnalysis.trend === 'BULLISH'
-            ? 2
-            : isPokemonCard(b) && b.investmentData?.marketAnalysis.trend === 'NEUTRAL'
-              ? 1
-              : 0;
-        if (aTrend !== bTrend) return bTrend - aTrend;
-
-        const aChange = isPokemonCard(a) ? a.investmentData?.marketAnalysis.priceChange30d || 0 : 0;
-        const bChange = isPokemonCard(b) ? b.investmentData?.marketAnalysis.priceChange30d || 0 : 0;
-        return bChange - aChange;
-      });
-
-    default:
-      return sorted;
-  }
-};
-
-const ONE_PIECE_SORT_OPTIONS: { value: OnePieceSortOption; label: string }[] = [
-  { value: 'price-high', label: 'Price (High to Low)' },
-  { value: 'price-low', label: 'Price (Low to High)' },
-  { value: 'name-asc', label: 'Name (A-Z)' },
-  { value: 'name-desc', label: 'Name (Z-A)' },
-  { value: 'set-asc', label: 'Set (A-Z)' },
-  { value: 'set-desc', label: 'Set (Z-A)' },
-  { value: 'date-new', label: 'Newest Set' },
-  { value: 'date-old', label: 'Oldest Set' },
-  { value: 'rarity', label: 'Rarity (Rare First)' },
-];
-
-export const getSortOptions = (
-  game: 'pokemon' | 'onepiece' = 'pokemon'
-): { value: GameSortOption; label: string }[] => {
+/** null for a label that is not a rarity ("Promo", blank): it sorts last, not lowest. */
+export function rarityTier(
+  rarity: string | undefined,
+  game: 'pokemon' | 'onepiece'
+): number | null {
+  const label = (rarity ?? '').trim();
+  if (!label) return null;
   if (game === 'onepiece') {
-    return ONE_PIECE_SORT_OPTIONS;
+    const index = ONE_PIECE_RARITY_ORDER.indexOf(label);
+    return index === -1 ? null : index;
   }
+  const lower = label.toLowerCase();
+  for (const [pattern, tier] of POKEMON_RARITY_TIERS) if (pattern.test(lower)) return tier;
+  return null;
+}
 
-  return [
-    { value: 'investment-score', label: '🎯 Investment Score' },
-    { value: 'undervalued', label: '💎 Undervalued First' },
-    { value: 'psa-pop-low', label: '🏆 Low PSA 10 Pop' },
-    { value: 'psa-return-high', label: '📈 High PSA Returns' },
-    { value: 'trend-bullish', label: '🚀 Bullish Trend' },
-    { value: 'price-high', label: 'Price (High to Low)' },
-    { value: 'price-low', label: 'Price (Low to High)' },
-    { value: 'name-asc', label: 'Name (A-Z)' },
-    { value: 'name-desc', label: 'Name (Z-A)' },
-    { value: 'set-asc', label: 'Set (A-Z)' },
-    { value: 'set-desc', label: 'Set (Z-A)' },
-    { value: 'date-new', label: 'Release Date (Newest)' },
-    { value: 'date-old', label: 'Release Date (Oldest)' },
-    { value: 'rarity', label: 'Rarity (Rare First)' },
-  ];
-};
+/**
+ * The price the result row shows (its market mark when it carries one), or null.
+ * An unpriced card is unknown, not $0, so the order never disagrees with the row.
+ */
+function knownPrice(card: AnyCard): number | null {
+  return resultQuote(card).price;
+}
+
+/** Set release as a sortable day; One Piece has no dates, so its set code stands in. */
+function releaseKey(card: AnyCard): string | null {
+  const date = 'releaseDate' in card.set ? card.set.releaseDate : undefined;
+  if (date && /^\d{4}[-/]\d{2}[-/]\d{2}/.test(date)) return date.slice(0, 10).replace(/\//g, '-');
+  const code = (card.set.id || '').match(/^([A-Za-z]+)-?(\d+)/);
+  return code ? `${code[1].toUpperCase()}${code[2].padStart(4, '0')}` : null;
+}
+
+const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+const text = (value: string | undefined): string | null => (value ? value : null);
+const ascending = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+
+/** A missing value sorts after every known value, whichever way the sort runs. */
+function missingLast<T>(a: T | null, b: T | null, known: (x: T, y: T) => number): number {
+  if (a == null || b == null) return a == null ? (b == null ? 0 : 1) : -1;
+  return known(a, b);
+}
+
+function primaryOrder(
+  a: AnyCard,
+  b: AnyCard,
+  sort: CatalogSort,
+  game: 'pokemon' | 'onepiece'
+): number {
+  switch (sort) {
+    case 'price-high':
+      return missingLast(knownPrice(a), knownPrice(b), (x, y) => y - x);
+    case 'price-low':
+      return missingLast(knownPrice(a), knownPrice(b), (x, y) => x - y);
+    case 'name-asc':
+      return missingLast(text(a.name), text(b.name), (x, y) => collator.compare(x, y));
+    case 'name-desc':
+      return missingLast(text(a.name), text(b.name), (x, y) => collator.compare(y, x));
+    case 'set-asc':
+      return missingLast(text(a.set?.name), text(b.set?.name), (x, y) => collator.compare(x, y));
+    case 'set-desc':
+      return missingLast(text(a.set?.name), text(b.set?.name), (x, y) => collator.compare(y, x));
+    case 'date-new':
+      return missingLast(releaseKey(a), releaseKey(b), (x, y) => ascending(y, x));
+    case 'date-old':
+      return missingLast(releaseKey(a), releaseKey(b), ascending);
+    case 'rarity':
+      return missingLast(rarityTier(a.rarity, game), rarityTier(b.rarity, game), (x, y) => y - x);
+  }
+}
+
+/** The search named this print exactly (its code or image id); the server marks it. */
+const exactMatch = (card: AnyCard): boolean =>
+  (card as { searchMatch?: { exact?: unknown } }).searchMatch?.exact === true;
+
+/**
+ * Sorts a complete in-memory result set (One Piece, and Pokémon results from a
+ * server without the catalog query). Prints the search named exactly lead every
+ * sort, as they do in the catalog query. Unknown values go last in both
+ * directions, and ties fall back to name then id so the order is the same on
+ * every render.
+ */
+export function sortCards(
+  cards: AnyCard[],
+  sort: CatalogSort,
+  game: 'pokemon' | 'onepiece' = 'pokemon'
+): AnyCard[] {
+  return [...cards].sort(
+    (a, b) =>
+      Number(exactMatch(b)) - Number(exactMatch(a)) ||
+      primaryOrder(a, b, sort, game) ||
+      collator.compare(a.name, b.name) ||
+      ascending(a.id, b.id)
+  );
+}

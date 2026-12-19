@@ -14,8 +14,7 @@ import {
   Share2,
   Vault,
 } from 'lucide-react';
-import { GradingResult } from '../../../types/grading';
-import { formatCurrency } from '../../../utils/cardDisplay';
+import { GradingResult, NOT_A_CERTIFICATION } from '../../../types/grading';
 import {
   buildGradeDecision,
   DefectDispute,
@@ -35,10 +34,16 @@ import {
   wearTextClass,
 } from '../gradingPresentation';
 import { addToSubmissionQueue, isInSubmissionQueue } from '../submissionQueue';
-import { submitGradingFeedback } from '../../../services/gradingService';
+import type { ReviewInput } from '../../../services/gradingService';
+import { OwnCall } from './OwnCall';
 import { GradingReport } from './GradingReport';
 import { InspectCanvas } from './InspectCanvas';
 import { InspectionStepper } from './InspectionSteps';
+import { GradeOutcomeChart } from './GradeOutcomeChart';
+import { CenteringRuler } from './CenteringRuler';
+import { StraightenedPair } from './StraightenedPair';
+import { FindingsList } from './FindingsList';
+import { orderedClaims } from '../findings';
 
 interface GradingResultViewProps {
   result: GradingResult;
@@ -49,6 +54,15 @@ interface GradingResultViewProps {
   onIdentifyCard?: (result: GradingResult) => void;
   onRetake?: () => void;
   onQueueChange?: () => void;
+  /** The collector's own call or a dispute. Saved beside the estimate, which is not changed. */
+  onReview?: (input: ReviewInput) => void;
+  /** This estimate already became a vault lot; saving again would add a second copy. */
+  savedToVault?: boolean;
+  /**
+   * The stored id names several printings: the chooser is shown where prices
+   * would be, and nothing is priced until the collector picks one.
+   */
+  printChoice?: React.ReactNode;
 }
 
 const ease = [0.16, 1, 0.3, 1] as const;
@@ -65,6 +79,12 @@ const LEVEL_CLASS: Record<ImpactLevel, string> = {
   high: 'text-neon-amber bg-accent-muted border-neon-amber/25',
   moderate: 'text-ink-secondary bg-surface-inset/50 border-border-subtle',
   minimal: 'text-ink-muted bg-transparent border-border-subtle',
+};
+
+const CONFIDENCE_COPY: Record<'low' | 'moderate' | 'high', string> = {
+  high: 'From these photos',
+  moderate: 'From these photos, moderate confidence',
+  low: 'From these photos, lower confidence',
 };
 
 const REASONS: { id: DisputeReason; label: string }[] = [
@@ -84,9 +104,14 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
   onIdentifyCard,
   onRetake,
   onQueueChange,
+  onReview,
+  savedToVault = false,
+  printChoice,
 }) => {
   const rows = useMemo(() => rankedCategories(result), [result]);
-  const unidentified = isUnidentifiedCard(result.cardName);
+  // A name the collector has not confirmed is not a print: no prices, no outcome chart.
+  const unidentified =
+    isUnidentifiedCard(result.cardName) || result.cardConfirmed === false || Boolean(printChoice);
   const initialRow = rows.find((r) => r.limiting) ?? rows[0];
   const [side, setSide] = useState<'front' | 'back'>('front');
   const [category, setCategory] = useState<CategoryKey>(initialRow?.key ?? 'surface');
@@ -96,10 +121,12 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
   const [showWearMarks, setShowWearMarks] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [disputes, setDisputes] = useState<DefectDispute[]>([]);
+  const [disputes, setDisputes] = useState<DefectDispute[]>(() => storedDisputes(result));
   const [reasonFor, setReasonFor] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [inQueue, setInQueue] = useState(false);
+  const [activeClaim, setActiveClaim] = useState<string | null>(null);
+  const claims = useMemo(() => orderedClaims(result), [result]);
 
   useEffect(() => {
     const next = rankedCategories(result);
@@ -108,10 +135,11 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
     setSelectedDefect(limiting?.defects[0] ?? null);
     setSide('front');
     setShowWearMarks(false);
-    setDisputes([]);
+    setDisputes(storedDisputes(result));
     setReasonFor(null);
     setAdvancedOpen(false);
     setInQueue(isInSubmissionQueue(result.id));
+    setActiveClaim(null);
   }, [result.id]);
 
   const decision = useMemo(
@@ -195,6 +223,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
       action: decision.recommendation,
       psaRangeLabel: decision.psaRangeLabel || 'PSA estimate',
       expectedUpside: decision.economics?.expectedUpside ?? null,
+      predicted: decision.psaRange,
     });
     setInQueue(true);
     onQueueChange?.();
@@ -203,15 +232,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
   const applyLooksRight = (defect: string) => {
     setDisputes((prev) => disputeDefect(prev, defect, 'looks-right'));
     setReasonFor(null);
-    void submitGradingFeedback({
-      gradingId: result.id,
-      cardId: result.cardId,
-      cardName: result.cardName,
-      finishType: result.finishType,
-      predictedDefect: defect,
-      predictedCategory: category,
-      verdict: 'looks-right',
-    });
+    onReview?.({ kind: 'confirm', axis: category, label: defect });
   };
 
   const applyNotDamage = (defect: string, reason?: DisputeReason) => {
@@ -221,24 +242,17 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
     }
     setDisputes((prev) => disputeDefect(prev, defect, 'not-damage', reason));
     setReasonFor(null);
-    void submitGradingFeedback({
-      gradingId: result.id,
-      cardId: result.cardId,
-      cardName: result.cardName,
-      finishType: result.finishType,
-      predictedDefect: defect,
-      predictedCategory: category,
-      verdict: 'not-damage',
-      reason,
-    });
+    onReview?.({ kind: 'dispute', axis: category, label: defect, reason });
   };
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease }}
-      className="relative overflow-hidden rounded-xl border border-border-strong bg-surface-raised shadow-elevated"
+      transition={{ duration: 0.2, ease }}
+      // clip, not hidden: a hidden overflow becomes the sticky aside's scroll box,
+      // which pushed the aside down by its top offset and cut off its bottom.
+      className="relative overflow-clip rounded-md border border-border-strong bg-surface-raised"
     >
       <div className="grid gap-0 lg:grid-cols-[minmax(280px,1.15fr)_minmax(300px,0.85fr)]">
         <div className="border-b border-border-subtle p-4 sm:p-6 lg:border-b-0 lg:border-r">
@@ -257,12 +271,31 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
             showWearMarks={showWearMarks}
             onToggleWearMarks={() => setShowWearMarks((v) => !v)}
           />
+          <FindingsList
+            result={result}
+            activeId={activeClaim}
+            onSelect={(claim) => {
+              setSide(claim.side === 'back' ? 'back' : 'front');
+              setActiveClaim(claim.id);
+            }}
+            className="mt-4"
+          />
+          <StraightenedPair
+            result={result}
+            side={side}
+            claims={claims}
+            activeId={activeClaim}
+            className="mt-4"
+          />
+          <CenteringRuler result={result} side={side} className="mt-4" />
         </div>
 
         <aside className="flex min-w-0 flex-col gap-5 p-4 sm:p-6 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto">
           <div>
             <div className="flex items-start justify-between gap-3">
-              <h2 className="text-h2 text-ink-primary">{decision.displayName}</h2>
+              <h2 className="font-display text-[24px] leading-tight text-ink-primary">
+                {decision.displayName}
+              </h2>
               {unidentified && onIdentifyCard && (
                 <button
                   type="button"
@@ -274,24 +307,49 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
                 </button>
               )}
             </div>
-            <p className="mt-4 text-[2.75rem] font-semibold leading-none tracking-tight tabular-nums text-ink-primary">
-              {decision.psaRangeLabel ?? 'No PSA estimate'}
-            </p>
-            <p className="mt-2 text-sm text-ink-secondary">
-              {decision.marketplaceLabel}
-              {decision.psaRangeLabel
-                ? ' · predicted from these photos'
-                : decision.refuseReason
-                  ? ` · ${decision.refuseReason}`
-                  : ''}
-            </p>
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 border-y border-rule py-3">
+              <div className="min-w-0" data-psa-estimate={decision.psaRangeLabel ?? 'withheld'}>
+                <dt className="text-meta text-ink-muted">PSA-style estimate</dt>
+                <dd className="font-mono text-[26px] leading-tight tabular-nums text-ink-primary">
+                  {decision.psaRangeLabel ?? 'Withheld'}
+                </dd>
+                <dd className="mt-0.5 text-meta text-ink-secondary">
+                  {decision.psaRangeLabel
+                    ? CONFIDENCE_COPY[decision.confidence]
+                    : (decision.refuseReason ?? 'Too little was measured for a range.')}
+                </dd>
+              </div>
+              <div className="min-w-0" data-marketplace={decision.marketplace}>
+                <dt className="text-meta text-ink-muted">Likely marketplace condition</dt>
+                <dd className="font-display text-[24px] leading-tight text-ink-primary">
+                  {decision.marketplaceLabel}
+                </dd>
+                <dd className="mt-0.5 text-meta text-ink-secondary">How it would list raw</dd>
+              </div>
+            </dl>
+            <p className="mt-1 text-meta text-ink-muted">{NOT_A_CERTIFICATION}</p>
+            {result.review?.overrides.overall ? (
+              <p className="mt-1 text-[13px] text-ink-secondary">
+                Your own call:{' '}
+                <span className="font-mono tabular-nums text-ink-primary">
+                  {formatScore(result.review.overrides.overall.value)}
+                </span>
+              </p>
+            ) : null}
           </div>
 
-          {unidentified && (
-            <div className="rounded-xl border border-accent/25 bg-accent/10 p-3">
-              <p className="text-sm font-medium text-ink-primary">Name this card to unlock comps</p>
+          {printChoice ? (
+            <div className="border-l-2 border-warn py-1 pl-3">{printChoice}</div>
+          ) : null}
+
+          {unidentified && !printChoice && (
+            <div className="border-l-2 border-border-strong py-1 pl-3">
+              <p className="text-sm font-medium text-ink-primary">
+                Confirm which print this is to see prices
+              </p>
               <p className="mt-1 text-sm text-ink-secondary">
-                Marketplace condition does not need a name. A PSA submission decision does.
+                Condition notes do not need it. A price or a submission decision does, and it has to
+                be the exact print.
               </p>
             </div>
           )}
@@ -318,26 +376,11 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
             </p>
             {decision.userAdjusted && (
               <p className="mt-2 text-sm text-neon-amber">
-                User-adjusted view — you marked a detection as not damage. The model estimate is
-                unchanged and this click is stored as training evidence, not a new official grade.
+                Adjusted view: you marked a detection as not damage. The photo estimate itself is
+                unchanged; your call is saved beside it as feedback on the model.
               </p>
             )}
           </div>
-
-          {result.psaDistribution &&
-            result.psaDistribution.length > 0 &&
-            decision.psaEstimateAllowed && (
-              <div className="flex flex-wrap gap-1.5">
-                {result.psaDistribution.map((bin) => (
-                  <span
-                    key={bin.grade}
-                    className="rounded-full border border-border-subtle px-2 py-0.5 text-xs text-ink-secondary"
-                  >
-                    PSA {bin.grade}: {bin.pct}%
-                  </span>
-                ))}
-              </div>
-            )}
 
           <div>
             <p className="text-sm leading-relaxed text-ink-secondary">{decision.why}</p>
@@ -432,13 +475,20 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
             </div>
           )}
 
-          {(decision.identified || marketLoading) && (
-            <EconomicsBlock decision={decision} loading={Boolean(marketLoading)} />
+          {decision.identified && (
+            <GradeOutcomeChart
+              key={result.id}
+              result={result}
+              market={market ?? null}
+              marketLoading={Boolean(marketLoading)}
+              disputes={disputes}
+              identified
+            />
           )}
 
           <div className="flex flex-wrap gap-2">
             {primaryIsRetake && (
-              <button type="button" onClick={onRetake} className="btn-primary">
+              <button type="button" onClick={onRetake} className="btn-primary h-11 sm:h-9">
                 <Camera className="h-4 w-4" />
                 Retake photos
               </button>
@@ -447,24 +497,37 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
               <button
                 type="button"
                 onClick={() => onIdentifyCard?.(result)}
-                className="btn-primary"
+                className="btn-primary h-11 sm:h-9"
               >
                 <Search className="h-4 w-4" />
                 Identify card
               </button>
             )}
-            <button type="button" onClick={() => void handleCopy()} className="btn-secondary">
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              className="btn-secondary h-11 sm:h-9"
+            >
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
               {copied ? 'Copied' : 'Copy listing notes'}
             </button>
-            {onAddToVault && !primaryIsRetake && (
+            {savedToVault ? (
+              <p
+                className="inline-flex min-h-[40px] items-center gap-1.5 text-[13px] text-ink-secondary"
+                data-saved-to-vault
+              >
+                <Check className="h-4 w-4 text-gain" aria-hidden />
+                This copy is in your vault
+              </p>
+            ) : null}
+            {onAddToVault && !primaryIsRetake && !savedToVault && (
               <button
                 type="button"
                 onClick={() => onAddToVault(result)}
                 className={
                   primaryIsIdentify || decision.recommendation === 'list'
-                    ? 'btn-secondary'
-                    : 'btn-primary'
+                    ? 'btn-secondary h-11 sm:h-9'
+                    : 'btn-primary h-11 sm:h-9'
                 }
               >
                 <Vault className="h-4 w-4" />
@@ -476,14 +539,14 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
                 type="button"
                 onClick={handleQueue}
                 disabled={inQueue}
-                className="btn-secondary"
+                className="btn-secondary h-11 sm:h-9"
               >
                 <ListPlus className="h-4 w-4" />
                 {inQueue ? 'In submission queue' : 'Add to submission queue'}
               </button>
             )}
             {onGradeAnother && (
-              <button type="button" onClick={onGradeAnother} className="btn-secondary">
+              <button type="button" onClick={onGradeAnother} className="btn-secondary h-11 sm:h-9">
                 <RefreshCw className="h-4 w-4" />
                 Grade another
               </button>
@@ -492,7 +555,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
               <button
                 type="button"
                 onClick={() => setMoreOpen((v) => !v)}
-                className="btn-ghost"
+                className="btn-ghost h-11 sm:h-9"
                 aria-expanded={moreOpen}
                 aria-haspopup="menu"
               >
@@ -537,7 +600,7 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
             <button
               type="button"
               onClick={() => setAdvancedOpen((v) => !v)}
-              className="inline-flex cursor-pointer items-center gap-1 text-sm font-medium text-ink-secondary hover:text-ink-primary"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1 text-sm font-medium text-ink-secondary hover:text-ink-primary sm:min-h-0"
               aria-expanded={advancedOpen}
             >
               Advanced details
@@ -589,8 +652,8 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
                           >
                             {row.withheld
                               ? row.scoreLow != null && row.scoreHigh != null
-                                ? `${row.scoreLow}–${row.scoreHigh}`
-                                : 'Unknown'
+                                ? `Not measured (${row.scoreLow}–${row.scoreHigh})`
+                                : 'Not measured'
                               : formatScore(row.score)}
                           </span>
                         </button>
@@ -609,12 +672,29 @@ export const GradingResultView: React.FC<GradingResultViewProps> = ({
             )}
           </div>
 
+          {onReview && <OwnCall report={result} onReview={onReview} />}
+
           {result.limitations && <p className="text-sm text-ink-muted">{result.limitations}</p>}
         </aside>
       </div>
     </motion.div>
   );
 };
+
+/** Disputes saved with the report, in the shape the decision logic takes. */
+function storedDisputes(result: GradingResult): DefectDispute[] {
+  return (result.review?.disputes ?? []).flatMap((entry) =>
+    entry.label
+      ? [
+          {
+            defect: entry.label,
+            verdict: 'not-damage' as const,
+            reason: (entry.reason as DisputeReason | null) ?? undefined,
+          },
+        ]
+      : []
+  );
+}
 
 function multiFrameCaption(result: GradingResult): string | null {
   const mf = result.multiFrame;
@@ -711,99 +791,6 @@ function MeasurementDetails({ result }: { result: GradingResult }) {
             )
             .join(' · ')}
         </p>
-      )}
-    </div>
-  );
-}
-
-function EconomicsBlock({
-  decision,
-  loading,
-}: {
-  decision: ReturnType<typeof buildGradeDecision>;
-  loading: boolean;
-}) {
-  const e = decision.economics;
-  if (loading && !e?.raw && !e?.psa10) {
-    return <p className="text-sm text-ink-muted">Loading live PSA comps…</p>;
-  }
-  if (!e) return null;
-
-  return (
-    <div className="rounded-xl border border-border-subtle bg-surface-inset/40 p-3">
-      <p className="text-sm font-medium text-ink-primary">Should I grade this copy?</p>
-      {decision.showDistribution && e.spread9to10 != null && e.spread9to10 >= 400 && (
-        <p className="mt-1 text-sm text-ink-secondary">
-          This card has a {formatCurrency(e.spread9to10)} gap between PSA 9 and PSA 10. Surface
-          condition is therefore especially important.
-        </p>
-      )}
-      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-sm">
-        {e.raw != null && (
-          <>
-            <dt className="text-ink-muted">Raw (NM comps)</dt>
-            <dd className="font-mono tabular-nums text-ink-primary">{formatCurrency(e.raw)}</dd>
-          </>
-        )}
-        {e.psa8 != null && (
-          <>
-            <dt className="text-ink-muted">PSA 8</dt>
-            <dd className="font-mono tabular-nums text-ink-primary">{formatCurrency(e.psa8)}</dd>
-          </>
-        )}
-        {e.psa9 != null && (
-          <>
-            <dt className="text-ink-muted">PSA 9</dt>
-            <dd className="font-mono tabular-nums text-ink-primary">{formatCurrency(e.psa9)}</dd>
-          </>
-        )}
-        {e.psa10 != null && (
-          <>
-            <dt className="text-ink-muted">PSA 10</dt>
-            <dd className="font-mono tabular-nums text-ink-primary">{formatCurrency(e.psa10)}</dd>
-          </>
-        )}
-        <dt className="text-ink-muted">Grading fee</dt>
-        <dd className="font-mono tabular-nums text-ink-primary">
-          {formatCurrency(e.fee)} {e.feeTier}
-        </dd>
-        {e.expectedSlab != null && (
-          <>
-            <dt className="text-ink-muted">Expected slab</dt>
-            <dd className="font-mono tabular-nums text-ink-primary">
-              {formatCurrency(e.expectedSlab)}
-            </dd>
-          </>
-        )}
-        {e.expectedUpside != null && (
-          <>
-            <dt className="text-ink-muted">Expected upside after fee</dt>
-            <dd className="font-mono tabular-nums text-ink-primary">
-              {formatCurrency(e.expectedUpside, { signed: true })}
-            </dd>
-          </>
-        )}
-      </dl>
-      {decision.showDistribution && e.distribution && (
-        <div className="mt-3">
-          <p className="mb-1 text-xs font-medium text-ink-muted">Condition-adjusted PSA mass</p>
-          <ul className="space-y-1">
-            {e.distribution.map((row) => (
-              <li key={row.grade} className="flex items-center gap-2 text-sm">
-                <span className="w-14 text-ink-muted">PSA {row.grade}</span>
-                <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-inset">
-                  <span
-                    className="block h-full rounded-full bg-foil/70"
-                    style={{ width: `${row.pct}%` }}
-                  />
-                </span>
-                <span className="w-10 text-right font-mono tabular-nums text-ink-secondary">
-                  {row.pct}%
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
       )}
     </div>
   );

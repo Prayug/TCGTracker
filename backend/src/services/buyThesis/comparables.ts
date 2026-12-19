@@ -11,6 +11,8 @@ export interface PeerCard {
   currentPrice: number | null;
   change30d: number | null;
   setId?: string | null;
+  /** When this peer's price and change were observed. Peers seen after the cutoff are left out. */
+  observedAt?: string | number | null;
 }
 
 /**

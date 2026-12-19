@@ -4,6 +4,7 @@ import { resolveProduct, ResolverInput } from './priceChartingResolver';
 import { savePopulationScrape } from './populationService';
 import { saveGradedScrape } from './gradedPriceService';
 import { isOnePieceCatalogId, parseOnePieceCatalogId } from './onePieceCatalogId';
+import { notifyMarketDataChanged } from './moverSummaryService';
 
 /** Once per calendar-ish day — shorter TTLs re-scrape the head and starve the long tail. */
 const REFRESH_TTL_MS = 1000 * 60 * 60 * 24;
@@ -361,6 +362,7 @@ export const runGradedRefresh = async (limit = 100): Promise<GradedRefreshResult
   for (const entry of due) {
     await processCardWithBudget(entry, result, 1500, true);
   }
+  if (result.saved > 0) notifyMarketDataChanged();
   return result;
 };
 
@@ -435,5 +437,7 @@ export const runAllCardsRefresh = async (
     }
   }
 
+  // Each card is saved on its own; the summaries hear about the sweep once.
+  if (result.saved > 0) notifyMarketDataChanged();
   return result;
 };

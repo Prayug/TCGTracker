@@ -3,6 +3,9 @@
  * Pipeline: features → signals → scores → confidence → recommendation → reasoning.
  */
 
+import type { PricePoint } from '../marketAnalyzer';
+import type { Dispersion } from './windows';
+
 export type BuyCategory =
   | 'strong_buy'
   | 'buy'
@@ -79,7 +82,86 @@ export interface FairValueRange {
   low: number;
   mid: number;
   high: number;
+  /** Plain-language account of how the range was built; shown to collectors as is. */
   method: string;
+  windowDays: number;
+  /** Quotes inside the window that were known by the cutoff. */
+  observations: number;
+  /** Separate price levels in sequence; a repeated price counts once. */
+  independentObservations: number;
+  /**
+   * The band collapsed to one price: the evidence is a single or repeated
+   * quote, not a spread. `dispersion` and the counts say how thin it is.
+   */
+  concentrated: boolean;
+  dispersion: Dispersion | null;
+}
+
+/** A price row plus, when the source records it, when the row first reached us. */
+export interface DatedPricePoint extends PricePoint {
+  /**
+   * First-seen / ingestion time. A row first seen after the cutoff is left out
+   * even if its `date` is earlier (a late-arriving old sale). When absent the
+   * row is taken as known on its own `date` and the analysis is marked
+   * retrospective.
+   */
+  availableAt?: string | number | null;
+}
+
+/** A dated story or signal about the card. Counted only if published by the cutoff. */
+export interface ThesisNewsItem {
+  id: string;
+  title?: string | null;
+  publishedAt?: string | number | null;
+  /** When we first stored it, if later than publication. */
+  firstSeenAt?: string | number | null;
+  expiresAt?: string | number | null;
+}
+
+export type EvidenceUse =
+  | 'used'
+  | 'not_supplied'
+  | 'excluded_after_cutoff'
+  | 'excluded_undated'
+  | 'excluded_stale';
+
+/**
+ * What the analysis was allowed to see at its cutoff, and what it had to leave
+ * out. `as_known` means every counted input carried a first-seen time at or
+ * before the cutoff; `retrospective` means at least one was taken on trust from
+ * its observation date.
+ */
+export interface EvidenceClock {
+  asOf: string;
+  basis: 'as_known' | 'retrospective';
+  priceObservations: {
+    counted: number;
+    withFirstSeen: number;
+    excludedAfterCutoff: number;
+    excludedLateArriving: number;
+    excludedUndatable: number;
+  };
+  graded: EvidenceUse;
+  gradedAgeDays: number | null;
+  population: EvidenceUse;
+  populationAgeDays: number | null;
+  forecast: EvidenceUse;
+  forecastAgeDays: number | null;
+  alternateSources: EvidenceUse;
+  peers: { counted: number; excludedAfterCutoff: number; excludedUndated: number };
+  news: {
+    counted: number;
+    excludedAfterCutoff: number;
+    excludedExpired: number;
+    excludedUndated: number;
+  };
+}
+
+export interface NewsInContext {
+  id: string;
+  title: string | null;
+  publishedAt: string;
+  ageDays: number;
 }
 
 export interface InvalidationCondition {
@@ -128,6 +210,8 @@ export interface PredictionSignalInput {
   reliability?: ConfidenceTier | 'insufficient' | null;
   historicalMae?: number | null;
   approach?: string | null;
+  /** When the forecast was produced. A forecast made after the cutoff is never used. */
+  createdAt?: string | number | null;
 }
 
 export interface GradedContext {
@@ -139,6 +223,10 @@ export interface GradedContext {
   listedCount: number | null;
   psa10Pop: number | null;
   psaTotalPop: number | null;
+  /** When the graded prices and listing counts were fetched from the provider. */
+  observedAt?: string | number | null;
+  /** When the population report was fetched. */
+  populationObservedAt?: string | number | null;
 }
 
 export interface CardMeta {
@@ -156,6 +244,11 @@ export interface BuyThesisAnalysis {
   cardId: string;
   cardName: string;
   analyzedAt: string;
+  /** The cutoff the analysis is pinned to: nothing first known later was used. */
+  asOf: string;
+  evidenceClock: EvidenceClock;
+  /** Stories published by the cutoff. Context only: they do not move the scores. */
+  contemporaneousNews: NewsInContext[];
   currentPrice: number | null;
   category: BuyCategory;
   categoryLabel: string;

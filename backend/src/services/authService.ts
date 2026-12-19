@@ -5,6 +5,7 @@ import { Database } from 'sqlite3';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { isEmailConfigured, sendEmail } from './emailService';
+import { noteSessionsEnded } from '../middleware/auth';
 
 export interface User {
   id: number;
@@ -28,6 +29,13 @@ export type PublicUser = {
 };
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+
+let cachedDummyHash: string | null = null;
+/** A hash of nothing anyone knows, at the configured cost. */
+function dummyHash(): string {
+  cachedDummyHash ??= bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), env.bcrypt.rounds);
+  return cachedDummyHash;
+}
 
 function toPublicUser(user: User): PublicUser {
   return {
@@ -219,7 +227,11 @@ export class AuthService {
     token: string;
   }> {
     const user = await get<User>(this.db, 'SELECT * FROM users WHERE email = ?', [email]);
-    if (!user) throw new Error('Invalid credentials');
+    if (!user) {
+      // Same bcrypt cost as a real account, so timing does not reveal which emails exist.
+      await bcrypt.compare(password, dummyHash());
+      throw new Error('Invalid credentials');
+    }
 
     const isMatch = await bcrypt.compare(password, user.password_hash);
     if (!isMatch) throw new Error('Invalid credentials');
@@ -356,7 +368,12 @@ export class AuthService {
     return user;
   }
 
-  async changePassword(id: number, oldPassword: string, newPassword: string): Promise<void> {
+  /** Changes the password, ends every other sign-in and returns a fresh token for this one. */
+  async changePassword(
+    id: number,
+    oldPassword: string,
+    newPassword: string
+  ): Promise<string | null> {
     const row = await get<{ password_hash: string }>(
       this.db,
       'SELECT password_hash FROM users WHERE id = ?',
@@ -373,5 +390,17 @@ export class AuthService {
       'UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
       [hash, id]
     );
+    // Every sign-in issued before now stops working (a stolen token included).
+    // Whole seconds, because a token's issue time is in seconds.
+    const validAfter = new Date(Math.floor(Date.now() / 1000) * 1000);
+    await run(this.db, 'UPDATE users SET sessions_valid_after = ? WHERE id = ?', [
+      validAfter.toISOString(),
+      id,
+    ]).catch((error: Error) => {
+      if (!/no such column/i.test(error.message)) throw error;
+    });
+    noteSessionsEnded(id, validAfter);
+    const user = await get<User>(this.db, 'SELECT * FROM users WHERE id = ?', [id]);
+    return user ? signToken(user) : null;
   }
 }

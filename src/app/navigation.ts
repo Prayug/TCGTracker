@@ -48,11 +48,12 @@ export const NAV_AREAS: NavArea[] = [
     id: 'collection',
     label: 'Collection',
     to: '/vault',
-    summary: 'Vault, binders and wishlist',
+    summary: 'Vault, binders, wishlist and decision journal',
     sections: [
       { to: '/vault', label: 'Vault' },
       { to: '/binders', label: 'Binders' },
       { to: '/wishlist', label: 'Wishlist' },
+      { to: '/journal', label: 'Journal', match: ['/replay/'] },
     ],
   },
   {
@@ -71,8 +72,9 @@ export const NAV_AREAS: NavArea[] = [
     id: 'tools',
     label: 'Tools',
     to: '/trade',
-    summary: 'Trade calculator, scanner, grading and packs',
+    summary: 'Card show mode, trade calculator, scanner, grading and packs',
     sections: [
+      { to: '/show', label: 'Card show', match: ['/show/'] },
       { to: '/trade', label: 'Trade', match: ['/trade/'] },
       { to: '/scanner', label: 'Scan' },
       { to: '/grading', label: 'Grade' },

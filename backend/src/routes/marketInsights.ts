@@ -683,19 +683,21 @@ router.get(
       );
     });
 
+    // Unknown stays unknown (null): a NULL estimate must never be explained as 0%.
     const ctx: ExplanationContext = {
+      cardId: prediction.card_id,
       cardName: prediction.cardName || prediction.card_id,
       setName: prediction.setName || '',
-      currentPrice: prediction.current_price ?? 0,
+      currentPrice: prediction.current_price ?? null,
       category: prediction.category ?? '',
       rarity: prediction.rarity || undefined,
       predictedReturns: {
-        d7: prediction.expected_7d_return ?? 0,
-        d30: prediction.expected_30d_return ?? 0,
-        d90: prediction.expected_90d_return ?? 0,
+        d7: prediction.expected_7d_return ?? null,
+        d30: prediction.expected_30d_return ?? null,
+        d90: prediction.expected_90d_return ?? null,
       },
-      confidence: prediction.confidence_score ?? 0,
-      riskScore: prediction.risk_score ?? 0,
+      confidence: prediction.confidence_score ?? null,
+      riskScore: prediction.risk_score ?? null,
       externalSignals: prediction.external_signals_json ?? '[]',
       setAgeDays: setReleaseDate ? computeSetAgeDays(setReleaseDate) : null,
     };
@@ -735,7 +737,12 @@ router.get(
     if (!cardId || cardId.length > 200) {
       return res.status(400).json({ error: 'Invalid cardId' });
     }
-    const analysis = await getBuyThesisForCard(cardId);
+    // The finish the caller is looking at ("holofoil"); omitted means the card's default.
+    const finish = req.query.finish;
+    if (finish !== undefined && (typeof finish !== 'string' || finish.length > 64)) {
+      return res.status(400).json({ error: 'Invalid finish' });
+    }
+    const analysis = await getBuyThesisForCard(cardId, { variant: finish || null });
     if (!analysis) {
       return res.status(404).json({ error: 'Card not found or no market data' });
     }

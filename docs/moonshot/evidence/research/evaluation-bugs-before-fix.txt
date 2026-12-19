@@ -1,0 +1,119 @@
+FAIL src/research/labels/__tests__/evaluationBugs.test.ts (8.442 s)
+  raw backtest label
+    ✕ does not score a start-only history as a 0% outcome (79 ms)
+    ✕ does not use a quote one day after the cutoff as a 90 day outcome (23 ms)
+  statistical walk-forward label
+    ✕ does not pair a cutoff with an arbitrarily late next quote (6 ms)
+  raw and slab backtests share one tolerance
+    ✕ both accept a quote 5 days before the 90 day target (30 ms)
+    ✕ both reject a quote 12 days after the 90 day target (26 ms)
+
+  ● raw backtest label › does not score a start-only history as a 0% outcome
+
+    expect(received).toBeNull()
+
+    Received: 0
+
+      50 |
+      51 |     expect(result.cardResults).toHaveLength(1);
+    > 52 |     expect(result.cardResults[0].actualReturn).toBeNull();
+         |                                                ^
+      53 |     expect(result.cardResults[0].error).toBeNull();
+      54 |     expect(result.marketAvgReturn).toBeNull();
+      55 |     expect(result.mape).toBeNull();
+
+      at Object.<anonymous> (src/research/labels/__tests__/evaluationBugs.test.ts:52:48)
+
+  ● raw backtest label › does not use a quote one day after the cutoff as a 90 day outcome
+
+    expect(received).toBeNull()
+
+    Received: 0.76017601760176
+
+      64 |
+      65 |     expect(result.cardResults).toHaveLength(1);
+    > 66 |     expect(result.cardResults[0].actualReturn).toBeNull();
+         |                                                ^
+      67 |   });
+      68 | });
+      69 |
+
+      at Object.<anonymous> (src/research/labels/__tests__/evaluationBugs.test.ts:66:48)
+
+  ● statistical walk-forward label › does not pair a cutoff with an arbitrarily late next quote
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 6
+
+    - Array []
+    + Array [
+    +   1.7777777777777777,
+    +   1.7522935779816513,
+    +   1.727272727272727,
+    +   1.7027027027027026,
+    + ]
+
+      79 |     const { predicted, actual } = walkForwardApproach(series, 'baseline_flat', 30, 8);
+      80 |
+    > 81 |     expect(actual).toEqual([]);
+         |                    ^
+      82 |     expect(predicted).toEqual([]);
+      83 |   });
+      84 | });
+
+      at Object.<anonymous> (src/research/labels/__tests__/evaluationBugs.test.ts:81:20)
+
+  ● raw and slab backtests share one tolerance › both accept a quote 5 days before the 90 day target
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 1
+
+      Object {
+        "raw": true,
+    -   "slab": true,
+    +   "slab": false,
+      }
+
+      106 |
+      107 |   it('both accept a quote 5 days before the 90 day target', async () => {
+    > 108 |     expect(await run(-5)).toEqual({ raw: true, slab: true });
+          |                           ^
+      109 |   });
+      110 |
+      111 |   it('both reject a quote 12 days after the 90 day target', async () => {
+
+      at Object.<anonymous> (src/research/labels/__tests__/evaluationBugs.test.ts:108:27)
+
+  ● raw and slab backtests share one tolerance › both reject a quote 12 days after the 90 day target
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 2
+    + Received  + 2
+
+      Object {
+    -   "raw": false,
+    -   "slab": false,
+    +   "raw": true,
+    +   "slab": true,
+      }
+
+      110 |
+      111 |   it('both reject a quote 12 days after the 90 day target', async () => {
+    > 112 |     expect(await run(12)).toEqual({ raw: false, slab: false });
+          |                           ^
+      113 |   });
+      114 | });
+      115 |
+
+      at Object.<anonymous> (src/research/labels/__tests__/evaluationBugs.test.ts:112:27)
+
+Test Suites: 1 failed, 1 total
+Tests:       5 failed, 5 total
+Snapshots:   0 total
+Time:        9.964 s
+Ran all test suites matching /src\/research\/labels\/__tests__\/evaluationBugs.test.ts/i.

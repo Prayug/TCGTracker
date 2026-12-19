@@ -229,3 +229,338 @@ export function isUsdMoverFinish(
   if (uid.endsWith('|cardmarket') || uid.endsWith('|cardmarketholo')) return false;
   return true;
 }
+
+/* ------------------------------------------------------------------------- *
+ * Window tolerance
+ * ------------------------------------------------------------------------- */
+
+export interface WindowTolerance {
+  /** Requested window in calendar days. */
+  days: number;
+  /** Shortest actual span that may still be shown under this window. */
+  minElapsedDays: number;
+  /** Longest actual span that may still be shown under this window. */
+  maxElapsedDays: number;
+  /** How many days a feed's as-of may trail the freshest feed and still be ranked beside it. */
+  asOfLagDays: number;
+}
+
+/**
+ * Feeds skip weekends, holidays and failed loads, so the baseline is the
+ * eligible snapshot closest to "as-of minus N days" inside a stated band:
+ *
+ *   window   allowed elapsed   as-of lag between feeds
+ *   24h      1 to 3 days       0
+ *   7d       5 to 10 days      1
+ *   30d      24 to 39 days     3
+ *   90d      72 to 117 days    9
+ *
+ * (under = 20% of the window, over = 30% with a 2-day minimum.) The span
+ * actually used is returned with every mover, never the requested label alone.
+ */
+export function windowToleranceForPeriod(days: number): WindowTolerance {
+  const window = Math.max(1, Math.round(days));
+  const under = window <= 1 ? 0 : Math.ceil(window * 0.2);
+  const over = Math.max(2, Math.ceil(window * 0.3));
+  return {
+    days: window,
+    minElapsedDays: Math.max(1, window - under),
+    maxElapsedDays: window + over,
+    asOfLagDays: window <= 1 ? 0 : Math.max(1, Math.floor(window / 10)),
+  };
+}
+
+/* ------------------------------------------------------------------------- *
+ * Snapshot days: complete, partial, carried forward, change of price basis
+ * ------------------------------------------------------------------------- */
+
+/** A day needs this share of the reference sample to count as a full load. */
+export const SNAPSHOT_MIN_COVERAGE = 0.7;
+/**
+ * A day whose prices differ from an earlier day on fewer than this share of
+ * overlapping prints is that earlier day copied forward, not a new observation.
+ * Measured on production data: a copied day differs on 0 to 0.005% of prints,
+ * the quietest genuine refresh on 0.5%.
+ */
+export const CARRY_FORWARD_MAX_CHANGED_RATIO = 0.002;
+/** Earlier snapshot days each day is compared against when looking for a copy. */
+export const CARRY_FORWARD_LOOKBACK = 6;
+/**
+ * Between two genuine snapshots of one feed, the share of prints (over $1)
+ * moving more than 30% stays near 0.1% after a few days and 4% after a month.
+ * A share far above that is not the market: the feed changed what it reports
+ * (a backfill from another archive, a different price field). Days on either
+ * side of such a break are never compared with each other.
+ */
+export const BASIS_BREAK_MOVE_RATIO = 0.3;
+export const BASIS_BREAK_MIN_SHARE = 0.02;
+export const BASIS_BREAK_SHARE_PER_DAY = 0.004;
+/** Overlapping prints over $1 needed before a break is called. */
+export const BASIS_BREAK_MIN_OVERLAP = 30;
+
+export interface SnapshotDayVerdict {
+  date: string;
+  /** Share of the reference sample priced on this day (0 to 1). */
+  coverage: number;
+  complete: boolean;
+  carriedForward: boolean;
+  /** Earliest earlier day this one duplicates, when carried forward. */
+  copyOf: string | null;
+  /** Complete and a genuine observation: usable as a window endpoint. */
+  eligible: boolean;
+  /**
+   * Days sharing a number report prices on the same basis and may be compared.
+   * A copied day takes the number of the day it repeats.
+   */
+  regime: number;
+  /** True on the first genuine day after the feed changed what it reports. */
+  basisBreak: boolean;
+}
+
+function largeMoveShare(
+  later: ReadonlyMap<string, number>,
+  earlier: ReadonlyMap<string, number>
+): { overlap: number; share: number } {
+  let overlap = 0;
+  let large = 0;
+  for (const [key, cents] of later) {
+    const before = earlier.get(key);
+    if (before === undefined || before < 100 || cents < 100) continue;
+    overlap += 1;
+    if (Math.abs(cents - before) / before > BASIS_BREAK_MOVE_RATIO) large += 1;
+  }
+  return { overlap, share: overlap > 0 ? large / overlap : 0 };
+}
+
+function isBasisBreak(
+  later: ReadonlyMap<string, number>,
+  earlier: ReadonlyMap<string, number>,
+  gapDays: number
+): boolean {
+  const { overlap, share } = largeMoveShare(later, earlier);
+  if (overlap < BASIS_BREAK_MIN_OVERLAP) return false;
+  return share > Math.max(BASIS_BREAK_MIN_SHARE, BASIS_BREAK_SHARE_PER_DAY * gapDays);
+}
+
+/**
+ * Classify each day of one feed from a sample of its series.
+ * `sampleByDate` maps a date to the sampled series priced that day (integer
+ * cents); `sampleSize` is the number of sampled series.
+ */
+export function classifySnapshotDays(
+  sampleByDate: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  sampleSize: number
+): SnapshotDayVerdict[] {
+  const dates = [...sampleByDate.keys()]
+    .filter((date) => (sampleByDate.get(date)?.size ?? 0) > 0)
+    .sort((a, b) => a.localeCompare(b));
+  const verdicts: SnapshotDayVerdict[] = [];
+  /** Last genuine day of each regime, newest regime last. */
+  const regimeTails: Array<{ regime: number; date: string }> = [];
+  let nextRegime = 0;
+
+  for (let i = 0; i < dates.length; i++) {
+    const date = dates[i];
+    const today = sampleByDate.get(date)!;
+    const coverage = sampleSize > 0 ? today.size / sampleSize : 0;
+
+    let copyIndex = -1;
+    for (let j = Math.max(0, i - CARRY_FORWARD_LOOKBACK); j < i; j++) {
+      const earlier = sampleByDate.get(dates[j])!;
+      let overlap = 0;
+      let changed = 0;
+      for (const [key, cents] of today) {
+        const before = earlier.get(key);
+        if (before === undefined) continue;
+        overlap += 1;
+        if (before !== cents) changed += 1;
+      }
+      if (overlap > 0 && changed / overlap < CARRY_FORWARD_MAX_CHANGED_RATIO) {
+        copyIndex = j;
+        break;
+      }
+    }
+
+    const complete = coverage >= SNAPSHOT_MIN_COVERAGE;
+    const carriedForward = copyIndex !== -1;
+    let regime: number;
+    let basisBreak = false;
+    if (carriedForward) {
+      regime = verdicts[copyIndex].regime;
+    } else if (regimeTails.length === 0) {
+      regime = nextRegime++;
+      regimeTails.push({ regime, date });
+    } else {
+      const current = regimeTails[regimeTails.length - 1];
+      const consistentWith = (tail: { date: string }) =>
+        !isBasisBreak(today, sampleByDate.get(tail.date)!, calendarDaysBetween(tail.date, date));
+      if (consistentWith(current)) {
+        regime = current.regime;
+        current.date = date;
+      } else {
+        basisBreak = true;
+        // A feed that returns to an earlier basis rejoins it instead of starting a third.
+        const earlier = [...regimeTails]
+          .slice(0, -1)
+          .reverse()
+          .find((tail) => consistentWith(tail));
+        if (earlier) {
+          regime = earlier.regime;
+          regimeTails.splice(regimeTails.indexOf(earlier), 1);
+          regimeTails.push({ regime, date });
+        } else {
+          regime = nextRegime++;
+          regimeTails.push({ regime, date });
+        }
+      }
+    }
+
+    verdicts.push({
+      date,
+      coverage: Math.round(coverage * 1000) / 1000,
+      complete,
+      carriedForward,
+      // A copy of a copy points at the original observation.
+      copyOf: carriedForward ? (verdicts[copyIndex].copyOf ?? dates[copyIndex]) : null,
+      eligible: complete && !carriedForward,
+      regime,
+      basisBreak,
+    });
+  }
+  return verdicts;
+}
+
+export type LatestDayIssue = 'carried_forward' | 'incomplete' | 'basis_break' | null;
+
+export interface WindowSnapshotChoice {
+  /**
+   * Latest complete, genuinely observed day that has a comparable baseline for
+   * this window; when no day has one, simply the latest such day.
+   */
+  asOfDate: string | null;
+  /** Eligible baseline days inside the tolerance band and on the same price basis, best first. */
+  baselineDates: string[];
+  /** Latest day with any rows, even if unusable. */
+  latestSeenDate: string | null;
+  /** Why the latest seen day is not the as-of, when it is not. */
+  latestDayIssue: LatestDayIssue;
+  /** Days after the as-of that were only copies. */
+  carriedForwardDays: number;
+  /** Days after the as-of that were partial loads. */
+  incompleteDays: number;
+  /** Coverage of the newest partial load after the as-of, when there is one. */
+  newestIncompleteCoverage: number | null;
+  /** Genuine, complete days after the as-of that this window cannot compare yet. */
+  uncomparableDays: number;
+  /** First day after the as-of on a different price basis. */
+  basisBreakDate: string | null;
+  /** Nearest eligible day before the band, to explain a missing baseline. */
+  nearestEarlierDate: string | null;
+}
+
+function baselinesFor(
+  asOf: SnapshotDayVerdict,
+  eligible: readonly SnapshotDayVerdict[],
+  days: number
+): string[] {
+  const tolerance = windowToleranceForPeriod(days);
+  const inBand = eligible
+    .filter((v) => v.regime === asOf.regime)
+    .map((v) => ({ date: v.date, elapsed: calendarDaysBetween(v.date, asOf.date) }))
+    .filter((c) => c.elapsed >= tolerance.minElapsedDays && c.elapsed <= tolerance.maxElapsedDays);
+  inBand.sort(
+    (a, b) =>
+      Math.abs(a.elapsed - tolerance.days) - Math.abs(b.elapsed - tolerance.days) ||
+      b.elapsed - a.elapsed
+  );
+  return inBand.map((c) => c.date);
+}
+
+/** Pick one feed's endpoints for a window from its classified days. */
+export function chooseWindowSnapshots(
+  verdicts: readonly SnapshotDayVerdict[],
+  days: number
+): WindowSnapshotChoice {
+  const sorted = [...verdicts].sort((a, b) => a.date.localeCompare(b.date));
+  const latest = sorted.length ? sorted[sorted.length - 1] : null;
+  const eligible = sorted.filter((v) => v.eligible);
+
+  let asOf: SnapshotDayVerdict | null = null;
+  let baselineDates: string[] = [];
+  for (let i = eligible.length - 1; i >= 0; i--) {
+    const dates = baselinesFor(eligible[i], eligible, days);
+    if (dates.length > 0) {
+      asOf = eligible[i];
+      baselineDates = dates;
+      break;
+    }
+  }
+  if (!asOf && eligible.length) asOf = eligible[eligible.length - 1];
+
+  const after = asOf ? sorted.filter((v) => v.date > asOf.date) : sorted;
+  const incompleteAfter = after.filter((v) => !v.complete);
+  const otherBasis = asOf ? after.find((v) => !v.carriedForward && v.regime !== asOf.regime) : null;
+  const latestDayIssue: LatestDayIssue =
+    !latest || (asOf && latest.date === asOf.date)
+      ? null
+      : latest.carriedForward
+        ? 'carried_forward'
+        : !latest.complete
+          ? 'incomplete'
+          : asOf && latest.regime !== asOf.regime
+            ? 'basis_break'
+            : null;
+
+  const choice: WindowSnapshotChoice = {
+    asOfDate: asOf?.date ?? null,
+    baselineDates,
+    latestSeenDate: latest?.date ?? null,
+    latestDayIssue,
+    carriedForwardDays: after.filter((v) => v.carriedForward).length,
+    incompleteDays: incompleteAfter.length,
+    newestIncompleteCoverage: incompleteAfter.length
+      ? incompleteAfter[incompleteAfter.length - 1].coverage
+      : null,
+    uncomparableDays: after.filter((v) => v.eligible).length,
+    basisBreakDate: otherBasis?.date ?? null,
+    nearestEarlierDate: null,
+  };
+  if (asOf && baselineDates.length === 0) {
+    const tolerance = windowToleranceForPeriod(days);
+    const earlier = eligible.filter(
+      (v) => calendarDaysBetween(v.date, asOf.date) > tolerance.maxElapsedDays
+    );
+    choice.nearestEarlierDate = earlier.length ? earlier[earlier.length - 1].date : null;
+  }
+  return choice;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Independent confirmation
+ * ------------------------------------------------------------------------- */
+
+export interface IndependentObservation {
+  source: string;
+  /** Same-feed change over the same endpoints, in percent. */
+  changePercent: number;
+}
+
+/**
+ * A sudden move is believable when a second feed, measured against its own
+ * earlier quote, moved the same way by at least half as much. A copy of the
+ * primary feed cannot confirm it, and neither can a feed that did not move.
+ */
+export function confirmingObservation(
+  primarySource: string,
+  primaryChangePercent: number,
+  others: readonly IndependentObservation[]
+): IndependentObservation | null {
+  if (!Number.isFinite(primaryChangePercent) || primaryChangePercent === 0) return null;
+  for (const other of others) {
+    if (other.source === primarySource) continue;
+    if (!Number.isFinite(other.changePercent)) continue;
+    if (Math.sign(other.changePercent) !== Math.sign(primaryChangePercent)) continue;
+    if (Math.abs(other.changePercent) >= Math.abs(primaryChangePercent) * 0.5) return other;
+  }
+  return null;
+}

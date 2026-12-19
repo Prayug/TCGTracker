@@ -46,3 +46,14 @@ Total records: **1086**
 - sets: {}
 - languages: {}
 - identities: {}
+
+## Held-out evaluation
+
+Added from the counts above. It was not regenerated, because the image corpus is not checked in.
+
+- Slab photos: 1086 of 1086 records, so the grade is visible on the label in every image.
+- Labels: `strong` (the source's grade agrees with its file name), not verified against the grading company's record.
+- Front and back pairs: 0
+- Specimens that can measure accuracy on raw card photos: 0
+
+Grading accuracy on raw card photos: **not measured**. No record is a raw photo with a grade verified against the grading company's record.

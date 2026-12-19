@@ -4,8 +4,15 @@ import { PokemonCard } from '../../../types/pokemon';
 import { pokemonApi } from '../../../services/pokemonApi';
 import { PriceHistoryApi } from '../../../services/priceHistoryApi';
 import { formatCurrency, formatPercent } from '../../../utils/cardDisplay';
+import { getCardQuote } from '../../../utils/cardPrice';
 import { SectionLabel } from '../../../components/common/SectionLabel';
 import { PriceChart } from './PriceChart';
+
+/** Last observed point, else the shared quote for the card's default finish; unknown is never $0. */
+function slotPrice(slot: { history: Array<{ price: number }>; card: PokemonCard }): string {
+  const value = slot.history.at(-1)?.price ?? getCardQuote(slot.card).value;
+  return value != null ? formatCurrency(value) : 'Unpriced';
+}
 
 interface CompareSlot {
   card: PokemonCard;
@@ -210,7 +217,7 @@ export const CardComparePanel: React.FC = () => {
                       <Loader2 className="mt-2 h-4 w-4 animate-spin text-accent" />
                     ) : (
                       <p className="mt-1 text-sm tabular-nums text-ink-secondary">
-                        {formatCurrency(slot.history.at(-1)?.price ?? slot.card.marketPrice ?? 0)}
+                        {slotPrice(slot)}
                         {slot.changePct != null && (
                           <span
                             className={`ml-2 ${slot.changePct >= 0 ? 'text-gain' : 'text-loss'}`}

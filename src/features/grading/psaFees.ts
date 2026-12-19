@@ -1,36 +1,24 @@
+import { cost } from '@tcgtracker/shared';
+
 /**
- * PSA direct trading-card fee estimate.
- * Keep in sync with backend `estimatePsaGradingFee` (Value tiers treated as paused).
+ * PSA fee estimate in dollars, read from the shared cost engine's schedule.
+ *
+ * The schedule is an editable estimate, not PSA's current price list: see
+ * `cost.PSA_FEE_SCHEDULE_ESTIMATE.provenance` for its source and date. New code
+ * should call `cost.quoteGradeDecision` and pass the grader, so a card going to
+ * another company never picks up a PSA price.
  */
-export const PSA_REGULAR_FLOOR = 79.99;
+export const PSA_REGULAR_FLOOR = cost.fromCents(cost.PSA_FEE_SCHEDULE_ESTIMATE.tiers[0].feeCents);
 
 export function estimatePsaGradingFee(declaredValue: number): {
+  /** Service fee plus the insurance estimate. */
   fee: number;
   baseFee: number;
   insurance: number;
   tier: string;
 } {
-  const v = Math.max(0, Number(declaredValue) || 0);
-  let baseFee: number;
-  let tier: string;
-  if (v <= 1499) {
-    baseFee = PSA_REGULAR_FLOOR;
-    tier = 'Regular';
-  } else if (v <= 2999) {
-    baseFee = 149;
-    tier = 'Express';
-  } else if (v <= 4999) {
-    baseFee = 299;
-    tier = 'Super Express';
-  } else {
-    baseFee = 599;
-    tier = 'Walk-Through';
-  }
-  const insurance = v > 499 ? (v - 499) * 0.02 : 0;
-  return {
-    fee: Math.round((baseFee + insurance) * 100) / 100,
-    baseFee,
-    insurance: Math.round(insurance * 100) / 100,
-    tier,
-  };
+  const estimate = cost.gradingFeeEstimateUsd('psa', declaredValue);
+  if (!estimate) throw new Error('The PSA fee schedule has no tier for this declared value.');
+  const { fee, baseFee, insurance, tier } = estimate;
+  return { fee, baseFee, insurance, tier };
 }

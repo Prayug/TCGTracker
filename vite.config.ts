@@ -14,6 +14,9 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
+  // Two dev servers from one checkout must not share a dependency cache: one
+  // re-optimising under the other serves duplicate React copies.
+  cacheDir: env.VITE_CACHE_DIR || 'node_modules/.vite',
   plugins: [react()],
   resolve: {
     alias: {
@@ -39,6 +42,9 @@ export default defineConfig(({ mode }) => {
   server: {
     // Expose on LAN so phone QR capture can open http://<your-ip>:5173/capture/...
     host: true,
+    // Scratch output of isolated runs (temp databases, screenshots, logs) must
+    // not trigger reloads or dependency re-optimisation.
+    watch: { ignored: ['**/.isolated/**'] },
     proxy: {
       '/api/psa': {
         target: 'https://www.psacard.com',

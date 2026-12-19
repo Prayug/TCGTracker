@@ -89,7 +89,9 @@ describe('buyThesis analyzeBuyThesis', () => {
       priceHistory: series(prices),
       graded: {
         rawPrice: 25,
-        psa10Price: 120,
+        // Wide enough to clear real costs: a $120 slab loses money after the
+        // grading fee, shipping and selling fees the cost engine now counts.
+        psa10Price: 600,
         psa9Price: 60,
         gradingFeeEstimate: 25,
         soldListings: 1,

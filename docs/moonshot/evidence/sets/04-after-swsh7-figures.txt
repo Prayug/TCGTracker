@@ -1,0 +1,4 @@
+cards 237 slots 369 Counter({'primary': 237, 'reverse': 132})
+numbered required 237 priced 237 unpriced 0 value cents 798499
+master required 369 priced 369 unpriced 0 value cents 802898
+Counter({('reverse', 'reverseholofoil'): 132, ('primary', 'holofoil'): 125, ('primary', 'normal'): 112})

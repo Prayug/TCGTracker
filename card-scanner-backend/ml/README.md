@@ -1,30 +1,49 @@
-# Card grading ML
+# Grading models
 
-Specialist models for corners / edges / surface (+ optional segmentation).
+Specialist models for corners, edges and surface, plus an unused segmentation
+model. The ONNX files in `models/` were trained on generated images only
+(`models/model_card.json`). They run in shadow mode: their output is listed in
+the grade response and never changes a score.
 
-## Quick bootstrap (synthetic + export ONNX)
+## What counts as an evaluation
+
+`ml/manifest.py` groups source images by physical specimen, certificate,
+near-duplicate image family and capture session, then splits whole groups into
+train, validation and test from a hash of the seed and the group key. The split
+is made before any cropping or augmentation.
+
+`ml/eval_report.py` reads only the test split and only rows whose label is a
+grading-company grade for a raw photographed card with no grade visible in the
+image. Slab photos, listing-title labels and generated images are counted and
+excluded. Below `ml.manifest.MIN_EVAL_SPECIMENS` (50) such specimens it writes
+"not measured" for every provider. `models/eval_report.json` says "not measured"
+today.
+
+## Commands
 
 ```bash
-cd card-scanner-backend
-.venv/bin/python -m ml.bootstrap_train --epochs 6 --synthesize 500
+# Training needs torch and torchvision, which the service does not install.
+python -m ml.datasets.prepare_crops --raw ml/data/raw --out ml/data/crops --seed 7
+python -m ml.train_axis --axis corners --data ml/data/crops --epochs 12
+python -m ml.export_onnx --all
+python -m ml.eval_report --manifest ml/data/crops/manifest.json --images ml/data/raw
 ```
 
-Outputs land in `models/*.onnx` and are loaded by `model_inference.py` at runtime.
+`ml/data/raw/manifest.json` is a list of rows:
 
-## Train on Hugging Face PSA data
-
-```bash
-.venv/bin/pip install datasets huggingface_hub torch torchvision
-.venv/bin/python -m ml.datasets.download_hf --max-samples 2000
-.venv/bin/python -m ml.datasets.prepare_crops --raw ml/data/raw/psa --out ml/data/crops --synthesize 200
-.venv/bin/python -m ml.train_axis --axis corners --data ml/data/crops --epochs 12
-.venv/bin/python -m ml.train_axis --axis edges --data ml/data/crops --epochs 12
-.venv/bin/python -m ml.train_axis --axis surface --data ml/data/crops --epochs 12
-.venv/bin/python -m ml.train_segmentation --epochs 6
-.venv/bin/python -m ml.export_onnx --all
-.venv/bin/python -m ml.eval_report
+```json
+{
+  "file": "card-0001-front.jpg",
+  "grade": 9,
+  "specimen": "card-0001",
+  "cert": "12345678",
+  "session": "2026-12-18-desk",
+  "side": "front",
+  "captureType": "raw",
+  "gradeVisible": false,
+  "labelSource": "grading-company-return"
+}
 ```
 
-Datasets:
-- https://huggingface.co/datasets/jyesr/pokemon-tcg-grading
-- https://huggingface.co/datasets/pacoalberola/Poke-Grader-Defect-Dataset-2000cards-v2
+A row with no `captureType` is treated as a slab photo and is never used as
+evaluation data. See `CURRENT_STATUS.md` for the next collection step.

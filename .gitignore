@@ -73,3 +73,16 @@ backend/prediction-eval-results.json
 
 # Local visual QA captures
 screenshots/
+
+# Isolated dev/test data: database copies, mail sink, logs, evidence, venvs
+/.isolated/
+# Playwright output
+/test-results/
+/playwright-report/
+/blob-report/
+
+# Generated output that used to be tracked
+/backend/dist/
+/.vite/
+:memory:
+*.bundle

@@ -3,17 +3,29 @@ import { logger } from '../utils/logger';
 import { computeValidationMetrics } from './validationMetrics';
 import {
   CategoryAccuracy,
+  ForwardPrediction,
   ForwardTestStatus,
   WindowAccuracy,
-  resolveStatus,
-  windowIsHit,
+  forwardLabels,
+  pendingWindowSql,
+  scoreForwardPrediction,
+  upsertForwardScore,
 } from './forwardTestTracker';
-import { fetchPsa10PriceNear } from './slabPredictionEngine';
+import { SLAB_GRADE, SLAB_GRADER, primarySlabVariant } from './slabPredictionEngine';
+import {
+  DEFAULT_LABEL_POLICY,
+  LabelEntry,
+  LabelPolicy,
+  addDays,
+  fetchSlabLabelObservations,
+  lastCompleteDay,
+  slabBasis,
+  toIsoDate,
+  toleranceDaysForHorizon,
+} from '../research/labels';
 
 const WINDOW_DAYS = [7, 30, 90, 180, 365] as const;
 const TRACKING_LOOKBACK_DAYS = 180;
-/** Slab quotes are sparser than raw — allow a wider match window around the target date. */
-const SLACK_DAYS = 14;
 
 const WINDOW_COLS: Record<
   number,
@@ -63,192 +75,88 @@ function get<T>(sql: string, params: unknown[] = []): Promise<T | undefined> {
   });
 }
 
-function run(sql: string, params: unknown[] = []): Promise<void> {
-  return new Promise((resolve, reject) => {
-    getDb().run(sql, params, (err) => (err ? reject(err) : resolve()));
-  });
-}
-
-function daysSincePrediction(predictionDate: string, now = new Date()): number {
-  const predDate = new Date(predictionDate + 'T00:00:00Z');
-  return Math.floor((now.getTime() - predDate.getTime()) / (1000 * 60 * 60 * 24));
-}
-
-function addDays(isoDate: string, days: number): string {
-  const d = new Date(isoDate + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().split('T')[0];
-}
-
-function computeReturn(actual: number | null, currentPrice: number): number | null {
-  return actual !== null && currentPrice > 0 ? (actual - currentPrice) / currentPrice : null;
-}
-
-function computeError(
-  expected: number | null | undefined,
-  actualReturn: number | null
-): number | null {
-  return actualReturn !== null && expected != null ? Math.abs(expected - actualReturn) : null;
-}
-
-function computeDirection(
-  expected: number | null | undefined,
-  actualReturn: number | null
-): number | null {
-  if (expected == null || actualReturn == null) return null;
-  return expected > 0 === actualReturn > 0 ? 1 : 0;
-}
-
 function trackingScopeSql(alias: string): string {
   return `julianday('now') - julianday(${alias}.prediction_date) <= ${TRACKING_LOOKBACK_DAYS}`;
 }
 
-async function fetchActualSlabPrice(
+/**
+ * The finish and feed a slab forecast was made on, as of its prediction date.
+ * A card can carry several PSA 10 finishes at very different prices; the entry
+ * is the one whose newest quote equals the recorded price, else the primary
+ * finish at that date. The outcome is then read from that finish only.
+ */
+export async function resolveSlabEntry(
   cardId: string,
   predictionDate: string,
-  daysAhead: number
-): Promise<number | null> {
-  const target = addDays(predictionDate, daysAhead);
-  const earliest = addDays(target, -SLACK_DAYS);
-  const latest = addDays(target, SLACK_DAYS);
-  const floor = predictionDate;
-  const from = earliest > floor ? earliest : floor;
-  return fetchPsa10PriceNear(cardId, from, latest);
+  currentPrice: number
+): Promise<LabelEntry | null> {
+  const rows = await all<{ variantKey: string; date: string; price: number; source: string }>(
+    `SELECT COALESCE(variantKey, 'normal') AS variantKey, date, price, source
+     FROM graded_price_history
+     WHERE cardId = ? AND LOWER(grader) = ? AND grade = ? AND price > 0 AND date < ?
+     ORDER BY date ASC, variantKey ASC`,
+    [cardId, SLAB_GRADER, SLAB_GRADE, addDays(predictionDate, 1)]
+  );
+  if (rows.length === 0) return null;
+  const newest = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) newest.set(r.variantKey, r);
+  const cents = Math.round(currentPrice * 100);
+  const matching = [...newest.values()].filter((r) => Math.round(r.price * 100) === cents);
+  const primary = primarySlabVariant(rows);
+  const chosen =
+    matching.find((r) => r.variantKey === primary) ??
+    matching[0] ??
+    (primary ? newest.get(primary) : undefined);
+  if (!chosen) return null;
+  return {
+    date: toIsoDate(chosen.date),
+    price: currentPrice,
+    basis: slabBasis(chosen.variantKey, chosen.source),
+  };
 }
 
-export async function updateSlabActualResults(): Promise<{ updated: number }> {
-  const pending = await all<any>(
+export async function updateSlabActualResults(
+  options: { now?: string; policy?: LabelPolicy } = {}
+): Promise<{ updated: number }> {
+  const now = toIsoDate(options.now ?? lastCompleteDay());
+  const policy = options.policy ?? DEFAULT_LABEL_POLICY;
+  const pending = await all<ForwardPrediction & { card_id: string }>(
     `SELECT sp.id, sp.card_id, sp.prediction_date, sp.current_price,
             sp.expected_7d_return, sp.expected_30d_return, sp.expected_90d_return,
             sp.expected_180d_return, sp.expected_365d_return,
-            pr.status AS existing_status,
             pr.actual_7d_price, pr.actual_30d_price, pr.actual_90d_price,
             pr.actual_180d_price, pr.actual_365d_price
      FROM slab_predictions sp
      LEFT JOIN slab_prediction_results pr ON pr.prediction_id = sp.id
-     WHERE julianday('now') - julianday(sp.prediction_date) >= 7
-       AND (
-         pr.id IS NULL
-         OR pr.status = 'pending'
-         OR (pr.actual_7d_price IS NULL)
-         OR (pr.actual_30d_price IS NULL AND julianday('now') - julianday(sp.prediction_date) >= 30)
-         OR (pr.actual_90d_price IS NULL AND julianday('now') - julianday(sp.prediction_date) >= 90)
-         OR (pr.actual_180d_price IS NULL AND julianday('now') - julianday(sp.prediction_date) >= 180)
-         OR (pr.actual_365d_price IS NULL AND julianday('now') - julianday(sp.prediction_date) >= 365)
-       )
+     WHERE ${pendingWindowSql('sp', 'pr', now, policy)}
      ORDER BY CASE WHEN pr.actual_7d_price IS NULL THEN 0 ELSE 1 END,
               sp.prediction_date ASC
      LIMIT 20000`
   );
 
+  const longestWindow = WINDOW_DAYS[WINDOW_DAYS.length - 1];
+  const spanDays = longestWindow + toleranceDaysForHorizon(longestWindow, policy);
   let updated = 0;
   for (const pred of pending) {
     try {
-      const daysSince = daysSincePrediction(pred.prediction_date);
-      if (daysSince < 7) continue;
-
-      const actual7d =
-        daysSince >= 7 ? await fetchActualSlabPrice(pred.card_id, pred.prediction_date, 7) : null;
-      const actual30d =
-        daysSince >= 30 ? await fetchActualSlabPrice(pred.card_id, pred.prediction_date, 30) : null;
-      const actual90d =
-        daysSince >= 90 ? await fetchActualSlabPrice(pred.card_id, pred.prediction_date, 90) : null;
-      const actual180d =
-        daysSince >= 180
-          ? await fetchActualSlabPrice(pred.card_id, pred.prediction_date, 180)
-          : null;
-      const actual365d =
-        daysSince >= 365
-          ? await fetchActualSlabPrice(pred.card_id, pred.prediction_date, 365)
-          : null;
-
       const currentPrice = pred.current_price || 0;
-      const actual7dReturn = computeReturn(actual7d, currentPrice);
-      const actual30dReturn = computeReturn(actual30d, currentPrice);
-      const actual90dReturn = computeReturn(actual90d, currentPrice);
-      const actual180dReturn = computeReturn(actual180d, currentPrice);
-      const actual365dReturn = computeReturn(actual365d, currentPrice);
-
-      const error7d = computeError(pred.expected_7d_return, actual7dReturn);
-      const error30d = computeError(pred.expected_30d_return, actual30dReturn);
-      const error90d = computeError(pred.expected_90d_return, actual90dReturn);
-      const error180d = computeError(pred.expected_180d_return, actual180dReturn);
-      const error365d = computeError(pred.expected_365d_return, actual365dReturn);
-
-      const directionCorrect7d = computeDirection(pred.expected_7d_return, actual7dReturn);
-      const directionCorrect30d = computeDirection(pred.expected_30d_return, actual30dReturn);
-      const directionCorrect90d = computeDirection(pred.expected_90d_return, actual90dReturn);
-      const directionCorrect180d = computeDirection(pred.expected_180d_return, actual180dReturn);
-      const directionCorrect365d = computeDirection(pred.expected_365d_return, actual365dReturn);
-
-      const status = resolveStatus([
-        { has: actual7d !== null, hit: windowIsHit(directionCorrect7d, error7d, actual7dReturn) },
-        {
-          has: actual30d !== null,
-          hit: windowIsHit(directionCorrect30d, error30d, actual30dReturn),
-        },
-        {
-          has: actual90d !== null,
-          hit: windowIsHit(directionCorrect90d, error90d, actual90dReturn),
-        },
-      ]);
-
-      await run(
-        `INSERT INTO slab_prediction_results
-         (prediction_id, actual_7d_price, actual_30d_price, actual_90d_price,
-          actual_180d_price, actual_365d_price,
-          actual_7d_return, actual_30d_return, actual_90d_return,
-          actual_180d_return, actual_365d_return,
-          error_7d, error_30d, error_90d, error_180d, error_365d,
-          direction_correct_7d, direction_correct_30d, direction_correct_90d,
-          direction_correct_180d, direction_correct_365d, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(prediction_id) DO UPDATE SET
-           actual_7d_price = COALESCE(excluded.actual_7d_price, slab_prediction_results.actual_7d_price),
-           actual_30d_price = COALESCE(excluded.actual_30d_price, slab_prediction_results.actual_30d_price),
-           actual_90d_price = COALESCE(excluded.actual_90d_price, slab_prediction_results.actual_90d_price),
-           actual_180d_price = COALESCE(excluded.actual_180d_price, slab_prediction_results.actual_180d_price),
-           actual_365d_price = COALESCE(excluded.actual_365d_price, slab_prediction_results.actual_365d_price),
-           actual_7d_return = COALESCE(excluded.actual_7d_return, slab_prediction_results.actual_7d_return),
-           actual_30d_return = COALESCE(excluded.actual_30d_return, slab_prediction_results.actual_30d_return),
-           actual_90d_return = COALESCE(excluded.actual_90d_return, slab_prediction_results.actual_90d_return),
-           actual_180d_return = COALESCE(excluded.actual_180d_return, slab_prediction_results.actual_180d_return),
-           actual_365d_return = COALESCE(excluded.actual_365d_return, slab_prediction_results.actual_365d_return),
-           error_7d = COALESCE(excluded.error_7d, slab_prediction_results.error_7d),
-           error_30d = COALESCE(excluded.error_30d, slab_prediction_results.error_30d),
-           error_90d = COALESCE(excluded.error_90d, slab_prediction_results.error_90d),
-           error_180d = COALESCE(excluded.error_180d, slab_prediction_results.error_180d),
-           error_365d = COALESCE(excluded.error_365d, slab_prediction_results.error_365d),
-           direction_correct_7d = COALESCE(excluded.direction_correct_7d, slab_prediction_results.direction_correct_7d),
-           direction_correct_30d = COALESCE(excluded.direction_correct_30d, slab_prediction_results.direction_correct_30d),
-           direction_correct_90d = COALESCE(excluded.direction_correct_90d, slab_prediction_results.direction_correct_90d),
-           direction_correct_180d = COALESCE(excluded.direction_correct_180d, slab_prediction_results.direction_correct_180d),
-           direction_correct_365d = COALESCE(excluded.direction_correct_365d, slab_prediction_results.direction_correct_365d),
-           status = excluded.status`,
-        [
-          pred.id,
-          actual7d,
-          actual30d,
-          actual90d,
-          actual180d,
-          actual365d,
-          actual7dReturn,
-          actual30dReturn,
-          actual90dReturn,
-          actual180dReturn,
-          actual365dReturn,
-          error7d,
-          error30d,
-          error90d,
-          error180d,
-          error365d,
-          directionCorrect7d ?? 0,
-          directionCorrect30d ?? 0,
-          directionCorrect90d ?? 0,
-          directionCorrect180d ?? 0,
-          directionCorrect365d ?? 0,
-          status,
-        ]
+      const entry =
+        currentPrice > 0
+          ? await resolveSlabEntry(pred.card_id, pred.prediction_date, currentPrice)
+          : null;
+      const observations = entry
+        ? await fetchSlabLabelObservations(
+            pred.card_id,
+            addDays(pred.prediction_date, 1),
+            addDays(pred.prediction_date, spanDays)
+          )
+        : [];
+      const labels = forwardLabels(pred, entry, observations, now, policy);
+      await upsertForwardScore(
+        'slab_prediction_results',
+        pred.id,
+        scoreForwardPrediction(pred, labels),
+        now
       );
       updated++;
     } catch (err) {
@@ -274,7 +182,8 @@ export async function getSlabForwardTestStatus(): Promise<ForwardTestStatus> {
        SUM(CASE WHEN pr.status = 'hit' THEN 1 ELSE 0 END) AS hit,
        SUM(CASE WHEN pr.status = 'missed' THEN 1 ELSE 0 END) AS missed,
        SUM(CASE WHEN pr.status = 'partially_correct' THEN 1 ELSE 0 END) AS partial,
-       SUM(CASE WHEN pr.id IS NULL OR pr.status = 'pending' THEN 1 ELSE 0 END) AS pending
+       SUM(CASE WHEN pr.id IS NULL OR pr.status = 'pending' THEN 1 ELSE 0 END) AS pending,
+       SUM(CASE WHEN pr.status = 'no_outcome' THEN 1 ELSE 0 END) AS unscorable
      FROM slab_predictions sp
      LEFT JOIN slab_prediction_results pr ON pr.prediction_id = sp.id
      WHERE ${trackingScopeSql('sp')}`
@@ -413,6 +322,7 @@ export async function getSlabForwardTestStatus(): Promise<ForwardTestStatus> {
     latestRunId: latestRun?.id ?? null,
     latestRunDate: latestRun?.created_at ?? null,
     matureEnoughFor7d: matureEnough?.count || 0,
+    unscorable: statusCounts?.unscorable || 0,
     byWindow: { _7d, _30d, _90d, _180d, _365d },
     byCategory,
     byPriceRange: {

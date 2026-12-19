@@ -30,6 +30,17 @@ function axiosConfig(timeout = 60_000) {
   return { timeout };
 }
 
+/** The backend starts model-worded text that passed its evidence checks with this marker. */
+const AI_CHECKED_MARKER = '[AI checked] ';
+
+export interface AiExplanation {
+  /** Display text, without the backend's marker. */
+  explanation: string;
+  /** The wording came from a model and passed the backend's checks against the evidence. */
+  checked: boolean;
+  cached: boolean;
+}
+
 export function createInsightsApi(baseUrl: string) {
   return {
     async getPredictions(params?: {
@@ -96,11 +107,17 @@ export function createInsightsApi(baseUrl: string) {
       return res.data;
     },
 
-    async getAiExplanation(cardId: string): Promise<{ explanation: string; cached: boolean }> {
+    async getAiExplanation(cardId: string): Promise<AiExplanation> {
       const res = await axios.get<{ explanation: string; cached: boolean }>(
         `${baseUrl}/card/${encodeURIComponent(cardId)}/explanation`
       );
-      return res.data;
+      const text = res.data.explanation ?? '';
+      const checked = text.startsWith(AI_CHECKED_MARKER);
+      return {
+        ...res.data,
+        explanation: checked ? text.slice(AI_CHECKED_MARKER.length) : text,
+        checked,
+      };
     },
 
     async triggerPredictionRun(): Promise<{

@@ -6,9 +6,21 @@ import { logger } from '../utils/logger';
 import { pokemonApiClient } from '../services/pokemonApiClient';
 import { authenticate } from '../middleware/auth';
 import { requireAdmin } from '../middleware/admin';
+import { packDrawService, simulatedPullStore } from '../services/packs';
+import { createTieredPackRouter } from './tieredPacks';
 
 const router = Router();
 const adminOnly = [authenticate, requireAdmin];
+
+// Play-money bracket packs (/tiered, /tiered/draw) and the simulated collection.
+router.use(
+  createTieredPackRouter({
+    draws: packDrawService,
+    simulated: simulatedPullStore,
+    authenticate,
+    onError: (message, error) => logger.error(message, error),
+  })
+);
 
 /**
  * Get available sets for pack opening
@@ -121,24 +133,23 @@ router.get('/stats/:setId', async (req, res) => {
 
     const db = getDb();
 
-    // Get card count and average price for the set
+    // Latest price per mapping row by primary-key seek. A grouped scan of the
+    // whole price history here used to hold the database for minutes.
     const stats = await new Promise((resolve, reject) => {
       const sql = `
         SELECT
-          COUNT(DISTINCT cm.cardName) as totalCards,
-          AVG(ph.marketPrice) as avgPrice,
-          COUNT(DISTINCT cm.rarity) as rarityCount
-        FROM card_mappings cm
-        LEFT JOIN (
-          SELECT uniqueIdentifier, marketPrice
-          FROM price_history
-          WHERE (uniqueIdentifier, date) IN (
-            SELECT uniqueIdentifier, MAX(date)
-            FROM price_history
-            GROUP BY uniqueIdentifier
-          )
-        ) ph ON cm.uniqueIdentifier = ph.uniqueIdentifier
-        WHERE cm.setId = ? OR cm.setName LIKE ?
+          COUNT(DISTINCT m.cardName) as totalCards,
+          AVG(m.marketPrice) as avgPrice,
+          COUNT(DISTINCT m.rarity) as rarityCount
+        FROM (
+          SELECT cm.cardName, cm.rarity,
+            (SELECT ph.marketPrice FROM price_history ph
+              WHERE ph.uniqueIdentifier = cm.uniqueIdentifier
+              ORDER BY ph.date DESC LIMIT 1) AS marketPrice
+          FROM card_mappings cm
+          WHERE cm.setId = ? OR cm.setName LIKE ?
+          LIMIT 5000
+        ) m
       `;
 
       db.get(sql, [setId, `%${setId}%`], (err: any, row: any) => {

@@ -37,6 +37,9 @@ export interface AlertDigestEntry {
 
 const DIGEST_KEY = 'tcg_alert_digest';
 
+/** Unread alerts in the signed-in account's server inbox, as last fetched. */
+let serverUnread: number | null = null;
+
 function mapServer(alert: ServerAlert): UnifiedAlert {
   return {
     id: String(alert.id),
@@ -49,7 +52,7 @@ function mapServer(alert: ServerAlert): UnifiedAlert {
     baselinePrice: alert.baseline_price,
     isActive: alert.is_active,
     createdAt: alert.created_at,
-    triggeredAt: alert.triggered_at,
+    triggeredAt: alert.triggered_at ?? undefined,
     source: 'server',
   };
 }
@@ -107,18 +110,17 @@ class UnifiedAlertService {
     options?: CreateAlertOptions
   ): Promise<UnifiedAlert> {
     if (this.isServerMode()) {
-      try {
-        const alert = await alertServiceFrontend.createAlert(
-          cardId,
-          cardName,
-          targetPrice,
-          condition,
-          options
-        );
-        return mapServer(alert);
-      } catch (err) {
-        console.warn('Server alert create failed, using local:', err);
-      }
+      // Signed in, only the server evaluates alerts. A refused or failed create
+      // is thrown (alertErrorMessage reads the refusal) rather than quietly
+      // stored on this device, where it would never fire.
+      const alert = await alertServiceFrontend.createAlert(
+        cardId,
+        cardName,
+        targetPrice,
+        condition,
+        options
+      );
+      return mapServer(alert);
     }
     priceTrackingService.createAlert(cardId, cardName, targetPrice, condition);
     const local = priceTrackingService
@@ -163,7 +165,18 @@ class UnifiedAlertService {
     return readDigest();
   }
 
+  /**
+   * Signed in, the bell reads the server inbox; it reports the unread count
+   * here so other surfaces (the Home brief) show the same number.
+   */
+  setServerUnreadCount(count: number | null): void {
+    if (serverUnread === count) return;
+    serverUnread = count;
+    window.dispatchEvent(new CustomEvent('tcg:alert-digest-updated'));
+  }
+
   getUnreadDigestCount(): number {
+    if (this.isServerMode() && serverUnread != null) return serverUnread;
     return readDigest().filter((e) => !e.read).length;
   }
 

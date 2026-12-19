@@ -11,7 +11,11 @@ import {
   isPredictionWindow,
   predictSingleCard,
 } from './predictionEngine';
-import { getCalibrationModels } from './returnCalibration';
+import {
+  collectSlabForwardTestSamples,
+  getLiveCalibration,
+  rebuildAllCalibrationModels,
+} from './returnCalibration';
 
 export const SLAB_MODEL_VERSION = '4.0.0-slab';
 export const SLAB_GRADER = 'psa';
@@ -110,67 +114,202 @@ export interface SlabUniverseCard {
   imageLarge?: string | null;
 }
 
-export async function fetchPsa10History(cardId: string): Promise<SourcedPricePoint[]> {
-  const rows = await all<{ date: string; price: number; source?: string }>(
-    `SELECT date, price, source
+/** A PSA 10 quote that still knows which finish it belongs to. */
+export type SlabPricePoint = SourcedPricePoint & { variantKey: string };
+
+type SlabHistoryRow = { date: string; price: number; source?: string; variantKey?: string | null };
+
+const toSlabPoint = (r: SlabHistoryRow): SlabPricePoint => ({
+  date: r.date,
+  price: r.price,
+  marketPrice: r.price,
+  source: r.source || 'pricecharting',
+  variantKey: r.variantKey || 'normal',
+});
+
+/**
+ * One card can carry PSA 10 history for several finishes at once (a holofoil
+ * at $32k next to a non-holo at $12k). Splicing them into one series invents
+ * price moves, so a slab series is always a single finish: the one with the
+ * most quotes, then the most recent one, then the first by name.
+ */
+export function primarySlabVariant(
+  rows: ReadonlyArray<{ variantKey: string; date: string }>
+): string | null {
+  const byVariant = new Map<string, { count: number; last: string }>();
+  for (const r of rows) {
+    const seen = byVariant.get(r.variantKey);
+    if (!seen) byVariant.set(r.variantKey, { count: 1, last: r.date });
+    else {
+      seen.count++;
+      if (r.date > seen.last) seen.last = r.date;
+    }
+  }
+  let best: string | null = null;
+  for (const [variantKey, stats] of byVariant) {
+    const current = best === null ? null : byVariant.get(best)!;
+    if (
+      current === null ||
+      stats.count > current.count ||
+      (stats.count === current.count && stats.last > current.last) ||
+      (stats.count === current.count && stats.last === current.last && variantKey < best!)
+    ) {
+      best = variantKey;
+    }
+  }
+  return best;
+}
+
+/** Keeps only the primary finish of a mixed PSA 10 history. */
+export function primaryVariantSeries(rows: SlabPricePoint[]): SlabPricePoint[] {
+  const variant = primarySlabVariant(rows);
+  return variant === null ? [] : rows.filter((r) => r.variantKey === variant);
+}
+
+export async function fetchPsa10History(cardId: string): Promise<SlabPricePoint[]> {
+  const rows = await all<SlabHistoryRow>(
+    `SELECT date, price, source, variantKey
      FROM graded_price_history
      WHERE cardId = ?
        AND LOWER(grader) = ?
        AND grade = ?
        AND price > 0
-     ORDER BY date ASC`,
+     ORDER BY date ASC, variantKey ASC`,
     [cardId, SLAB_GRADER, SLAB_GRADE]
   );
-  return rows.map((r) => ({
-    date: r.date,
-    price: r.price,
-    marketPrice: r.price,
-    source: r.source || 'pricecharting',
-  }));
+  return primaryVariantSeries(rows.map(toSlabPoint));
 }
 
+/**
+ * History as it stood at `cutoffDate`. The finish is chosen from those rows
+ * alone, so quotes that arrive later cannot change which series is used.
+ */
 export async function fetchPsa10HistoryUpTo(
   cardId: string,
   cutoffDate: string
-): Promise<SourcedPricePoint[]> {
-  const rows = await all<{ date: string; price: number; source?: string }>(
-    `SELECT date, price, source
+): Promise<SlabPricePoint[]> {
+  const rows = await all<SlabHistoryRow>(
+    `SELECT date, price, source, variantKey
      FROM graded_price_history
      WHERE cardId = ?
        AND LOWER(grader) = ?
        AND grade = ?
        AND price > 0
        AND date <= ?
-     ORDER BY date ASC`,
+     ORDER BY date ASC, variantKey ASC`,
     [cardId, SLAB_GRADER, SLAB_GRADE, cutoffDate]
   );
-  return rows.map((r) => ({
-    date: r.date,
-    price: r.price,
-    marketPrice: r.price,
-    source: r.source || 'pricecharting',
-  }));
+  return primaryVariantSeries(rows.map(toSlabPoint));
 }
 
-export async function fetchPsa10PriceNear(
-  cardId: string,
-  fromDate: string,
-  toDate: string
-): Promise<number | null> {
-  const row = await get<{ price: number }>(
-    `SELECT price
-     FROM graded_price_history
-     WHERE cardId = ?
-       AND LOWER(grader) = ?
-       AND grade = ?
-       AND price > 0
-       AND date >= ?
-       AND date <= ?
-     ORDER BY date DESC
-     LIMIT 1`,
-    [cardId, SLAB_GRADER, SLAB_GRADE, fromDate, toDate]
+/**
+ * Ids of verified PSA 10 slabs that already had a quote on or before
+ * `cutoffDate`: the pool a seeded research sample is drawn from.
+ */
+export async function fetchSlabCandidateIdsAsOf(cutoffDate: string): Promise<string[]> {
+  const rows = await all<{ cardId: string }>(
+    `SELECT DISTINCT gp.cardId
+     FROM graded_prices gp
+     WHERE LOWER(gp.grader) = 'psa'
+       AND gp.grade = '10'
+       AND COALESCE(gp.verified, 0) = 1
+       AND EXISTS (
+         SELECT 1 FROM graded_price_history h
+         WHERE h.cardId = gp.cardId AND LOWER(h.grader) = 'psa' AND h.grade = '10'
+           AND h.price > 0 AND h.date <= ?
+       )`,
+    [cutoffDate]
   );
-  return row?.price ?? null;
+  return rows.map((r) => r.cardId);
+}
+
+export interface SlabUniverseOptions {
+  /** Restrict to these cards (bounded research samples). */
+  cardIds?: string[];
+}
+
+/**
+ * Slab universe as it stood at `cutoffDate`: every market-derived gate (quote
+ * count, span, price range) is applied later from history up to the cutoff, so
+ * a card is not dropped for what its price did afterwards and a card that only
+ * starts trading later is not included. Card identity and match verification
+ * still come from the current `graded_prices` row; no history is kept for them.
+ */
+export async function fetchSlabUniverseAsOf(
+  cutoffDate: string,
+  options: SlabUniverseOptions = {}
+): Promise<SlabUniverseCard[]> {
+  const ids = options.cardIds && options.cardIds.length > 0 ? options.cardIds : null;
+  const rows: Array<{
+    cardId: string;
+    cardName: string;
+    setId: string | null;
+    setName: string | null;
+    cardNumber: string | null;
+    rarity: string | null;
+    productId: string | null;
+    latestPrice: number;
+    setReleaseDate: string | null;
+    imageSmall: string | null;
+    imageLarge: string | null;
+  }> = [];
+  const select = (idClause: string) => `SELECT
+       gp.cardId,
+       COALESCE(NULLIF(TRIM(cm.cardName), ''), gp.cardName) AS cardName,
+       COALESCE(cm.setId, gp.setId) AS setId,
+       COALESCE(cm.setName, gp.setName) AS setName,
+       cm.cardNumber,
+       COALESCE(NULLIF(TRIM(cm.rarity), ''), cc.rarity) AS rarity,
+       gp.productId,
+       gp.price AS latestPrice,
+       cc.setReleaseDate,
+       MIN(NULLIF(cm.imageSmall, '')) AS imageSmall,
+       MIN(NULLIF(cm.imageLarge, '')) AS imageLarge
+     FROM graded_prices gp
+     LEFT JOIN card_mappings cm ON cm.cardId = gp.cardId
+     LEFT JOIN catalog_cards cc ON cc.cardId = gp.cardId
+     WHERE LOWER(gp.grader) = 'psa'
+       AND gp.grade = '10'
+       AND COALESCE(gp.verified, 0) = 1
+       AND COALESCE(NULLIF(TRIM(cm.cardName), ''), gp.cardName) IS NOT NULL
+       AND EXISTS (
+         SELECT 1 FROM graded_price_history h
+         WHERE h.cardId = gp.cardId AND LOWER(h.grader) = 'psa' AND h.grade = '10'
+           AND h.price > 0 AND h.date <= ?
+       )
+       ${idClause}
+     GROUP BY gp.cardId
+     ORDER BY gp.cardId`;
+  if (ids) {
+    for (let i = 0; i < ids.length; i += 400) {
+      const chunk = ids.slice(i, i + 400);
+      rows.push(
+        ...(await all<(typeof rows)[number]>(
+          select(`AND gp.cardId IN (${chunk.map(() => '?').join(',')})`),
+          [cutoffDate, ...chunk]
+        ))
+      );
+    }
+  } else {
+    rows.push(...(await all<(typeof rows)[number]>(select(''), [cutoffDate])));
+  }
+
+  return preferCatalogOverTcgcsv(rows).map((r) => ({
+    cardId: r.cardId,
+    cardName: r.cardName,
+    setId: r.setId || '',
+    setName: r.setName || '',
+    cardNumber: r.cardNumber || undefined,
+    rarity: r.rarity || undefined,
+    productId: r.productId,
+    uniqueIdentifier: slabUid(r.cardId),
+    variantKey: 'psa10',
+    setReleaseDate: r.setReleaseDate,
+    latestPrice: r.latestPrice,
+    dataPointCount: 0,
+    imageSmall: r.imageSmall,
+    imageLarge: r.imageLarge,
+  }));
 }
 
 export async function fetchSlabUniverse(
@@ -246,25 +385,22 @@ export async function fetchSlabUniverse(
   }));
 }
 
-export async function fetchAllPsa10HistoryByCard(): Promise<Map<string, SourcedPricePoint[]>> {
-  const rows = await all<{ cardId: string; date: string; price: number; source?: string }>(
-    `SELECT cardId, date, price, source
+export async function fetchAllPsa10HistoryByCard(): Promise<Map<string, SlabPricePoint[]>> {
+  const rows = await all<SlabHistoryRow & { cardId: string }>(
+    `SELECT cardId, date, price, source, variantKey
      FROM graded_price_history
      WHERE LOWER(grader) = ? AND grade = ? AND price > 0
-     ORDER BY cardId ASC, date ASC`,
+     ORDER BY cardId ASC, date ASC, variantKey ASC`,
     [SLAB_GRADER, SLAB_GRADE]
   );
-  const byCard = new Map<string, SourcedPricePoint[]>();
+  const mixed = new Map<string, SlabPricePoint[]>();
   for (const r of rows) {
-    const list = byCard.get(r.cardId) ?? [];
-    list.push({
-      date: r.date,
-      price: r.price,
-      marketPrice: r.price,
-      source: r.source || 'pricecharting',
-    });
-    byCard.set(r.cardId, list);
+    const list = mixed.get(r.cardId) ?? [];
+    list.push(toSlabPoint(r));
+    mixed.set(r.cardId, list);
   }
+  const byCard = new Map<string, SlabPricePoint[]>();
+  for (const [cardId, list] of mixed) byCard.set(cardId, primaryVariantSeries(list));
   return byCard;
 }
 
@@ -392,7 +528,11 @@ export async function runSlabPredictions(): Promise<SlabRunResult> {
     succeeded: 0,
     failed: 0,
   });
-  const calibrationModels = await getCalibrationModels();
+  // Slabs use their own calibration partition. A horizon without enough matured
+  // slab outcomes borrows the raw-card curve, and the run says so.
+  const liveCalibration = await getLiveCalibration('psa10');
+  const calibrationModels = liveCalibration.models;
+  logger.info('Slab calibration basis by horizon', liveCalibration.basis);
 
   const insertStmt = `INSERT OR IGNORE INTO slab_predictions (
     run_id, card_id, prediction_date, current_price,
@@ -504,6 +644,12 @@ export async function runSlabPredictions(): Promise<SlabRunResult> {
     const { updateSlabActualResults } = await import('./slabForwardTest');
     const ft = await updateSlabActualResults();
     logger.info(`Slab forward-test update after prediction run: ${ft.updated} rows`);
+    // Matured slab outcomes feed the slab partition only; this run is excluded.
+    const collected = await collectSlabForwardTestSamples(runId);
+    if (collected > 0) {
+      await rebuildAllCalibrationModels('psa10');
+      logger.info(`Slab calibration: ${collected} new matured samples`);
+    }
   } catch (err) {
     logger.warn('Slab forward-test update after prediction run failed:', err);
   }
@@ -795,7 +941,7 @@ export async function getSlabOverview(): Promise<{
     else if (bullishShare < 0.45) marketDirection = 'bearish';
   }
 
-  const calibrationModels = await getCalibrationModels();
+  const calibrationModels = (await getLiveCalibration('psa10')).models;
 
   const mapMover = (r: any) => ({
     cardId: r.card_id,

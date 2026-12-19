@@ -1,0 +1,26 @@
+FAIL src/services/__tests__/setScopeReconcile.test.ts (41.284 s)
+  Evolving Skies reconciliation (frozen figures)
+    ✕ with nothing owned and every card priced, cost to complete equals the value in the same summary (204 ms)
+
+  ● Evolving Skies reconciliation (frozen figures) › with nothing owned and every card priced, cost to complete equals the value in the same summary
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 802898
+    Received: 798499
+
+      47 |     expect(summary.ownedCount).toBe(0);
+      48 |     expect(Math.round(summary.masterSetValue * 100)).toBe(FROZEN.masterCents);
+    > 49 |     expect(Math.round(summary.costToComplete * 100)).toBe(
+         |                                                      ^
+      50 |       Math.round(summary.masterSetValue * 100)
+      51 |     );
+      52 |   });
+
+      at Object.<anonymous> (src/services/__tests__/setScopeReconcile.test.ts:49:54)
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 1 total
+Snapshots:   0 total
+Time:        42.8 s
+Ran all test suites matching /src\/services\/__tests__\/setScopeReconcile.test.ts/i.

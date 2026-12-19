@@ -14,7 +14,12 @@ import dealsRouter from './routes/deals';
 import gradingRouter from './routes/grading';
 import captureSessionsRouter from './routes/captureSessions';
 import tradesRouter from './routes/trades';
+import quotesRouter from './routes/quotes';
+import replayRouter from './routes/replay';
+import journalRouter from './routes/journal';
+import { createDeviceHistoryLimiter, opsRouter } from './ops';
 import { getDb } from './db/database';
+import { isIsolatedEnv } from './isolated/isolation';
 import {
   updatePriceData,
   getRunDate,
@@ -44,6 +49,7 @@ import { createAlertsRouter } from './routes/alerts';
 import { createPortfolioRouter } from './routes/portfolio';
 import { createBinderRouter } from './routes/binders';
 import { createWatchlistsRouter } from './routes/watchlists';
+import { createShowModeRouter } from './routes/showMode';
 
 export interface AppServices {
   authService: AuthService;
@@ -227,7 +233,7 @@ function registerAdminRoutes(app: express.Express): void {
 
 function registerHealthRoutes(app: express.Express): void {
   app.get('/health', (_req, res) => {
-    maybeRecoverStalePrices();
+    if (!isIsolatedEnv()) maybeRecoverStalePrices();
     res.status(200).json({
       status: 'healthy',
       timestamp: new Date().toISOString(),
@@ -236,7 +242,8 @@ function registerHealthRoutes(app: express.Express): void {
   });
 
   app.get('/api/health', async (_req, res) => {
-    maybeRecoverStalePrices();
+    // A health probe must never start an ingestion run from an isolated process.
+    if (!isIsolatedEnv()) maybeRecoverStalePrices();
     try {
       const prices = await getPriceFreshness();
       res.json({
@@ -244,15 +251,18 @@ function registerHealthRoutes(app: express.Express): void {
         timestamp: new Date().toISOString(),
         version: '1.0.0',
         environment: env.nodeEnv,
+        isolated: isIsolatedEnv(),
         prices,
       });
     } catch (error: any) {
+      // The raw message can name SQL or file paths: it stays in the log.
+      logger.error('Health check: price store check failed', { error: error?.message });
       res.json({
         status: 'healthy',
         timestamp: new Date().toISOString(),
         version: '1.0.0',
         environment: env.nodeEnv,
-        prices: { error: error.message },
+        prices: { error: 'Price store check failed' },
       });
     }
   });
@@ -319,6 +329,7 @@ export function registerRoutes(app: express.Express, services: AppServices): voi
 
   app.use('/api/auth', createAuthRouter(authService));
   app.use('/api/alerts', createAlertsRouter(alertService));
+  app.use('/api/portfolio/history/device', createDeviceHistoryLimiter());
   app.use('/api/portfolio', createPortfolioRouter(portfolioService));
   app.use('/api/watchlists', createWatchlistsRouter(watchlistService));
   app.use('/api/prices', priceHistoryRouter);
@@ -334,6 +345,11 @@ export function registerRoutes(app: express.Express, services: AppServices): voi
   app.use('/api/ebay/marketplace-account-deletion', ebayNotificationsRouter);
   app.use('/api/grading', gradingRouter);
   app.use('/api/trades', tradesRouter);
+  app.use('/api/quotes', quotesRouter);
+  app.use('/api/show', createShowModeRouter(services));
+  app.use('/api/replay', replayRouter);
+  app.use('/api/journal', journalRouter);
+  app.use('/api/ops', opsRouter);
   app.use('/api/capture-sessions', captureSessionLimiter, captureSessionsRouter);
 
   registerAdminRoutes(app);

@@ -1,6 +1,9 @@
+import type { AlbumCover } from './types';
+
 /**
- * Binder covers are a per-viewer display choice. The binder API has no
- * cover field, so the choice is kept in this browser only.
+ * Binder cover colours. The album stores its choice (a swatch, or the art of
+ * a card in it); this browser keeps a copy so the colour shows before the
+ * album loads and for binders saved before covers were stored.
  */
 export interface BinderCover {
   id: string;
@@ -40,8 +43,8 @@ function read(): Record<string, string> {
   }
 }
 
-export function coverFor(binderId: number): BinderCover {
-  const id = read()[String(binderId)];
+export function coverFor(binderId: number, stored?: AlbumCover | null): BinderCover {
+  const id = stored?.kind === 'swatch' && stored.id ? stored.id : read()[String(binderId)];
   return (
     BINDER_COVERS.find((c) => c.id === id) ??
     BINDER_COVERS[binderId % 3 === 0 ? 1 : binderId % 3 === 1 ? 0 : 2]

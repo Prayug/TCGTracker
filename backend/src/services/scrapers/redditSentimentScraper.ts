@@ -1,5 +1,69 @@
-import { ScrapedSignal, SignalScraper } from './types';
 import { logger } from '../../utils/logger';
+import { ScrapedSignal, ScraperDeps, SignalScraper, timedFetch } from './types';
+
+interface RedditPost {
+  title?: string;
+  selftext?: string;
+  permalink?: string;
+  author?: string;
+  upvote_ratio?: number;
+  num_comments?: number;
+  created_utc?: number;
+}
+
+interface RedditListing {
+  data?: { children?: Array<{ data?: RedditPost }> };
+}
+
+const MAX_POST_AGE_HOURS = 48;
+const HOUR_MS = 60 * 60 * 1000;
+
+function riskTypeOf(text: string): string {
+  if (/\b(ban|banned|errata)\b/.test(text)) return 'ban_list';
+  if (/\b(tournament|regionals?|competitive)\b/.test(text)) return 'tournament_meta';
+  if (/\b(reprint|reprinted|reprints)\b/.test(text)) return 'reprint';
+  if (/\bprice\b/.test(text) && /\b(drop|dropped|crash|crashed)\b/.test(text))
+    return 'manipulation';
+  return 'character_hype';
+}
+
+/**
+ * Turns one subreddit listing into signals. Pure: the caller supplies the
+ * clock. Every recent post is returned; whether it is about a card, character
+ * or set is decided later by the entity linker, not by loose keyword hits.
+ */
+export function parseRedditListing(listing: RedditListing, now: number): ScrapedSignal[] {
+  const signals: ScrapedSignal[] = [];
+  for (const child of listing.data?.children ?? []) {
+    const post = child.data;
+    if (!post?.title || !post.permalink || typeof post.created_utc !== 'number') continue;
+
+    const publishedMs = post.created_utc * 1000;
+    const ageHours = (now - publishedMs) / HOUR_MS;
+    if (ageHours > MAX_POST_AGE_HOURS || ageHours < -1) continue;
+
+    const text = `${post.title} ${post.selftext ?? ''}`.toLowerCase();
+    // Approval is the only read we have on a post's reception; a missing ratio is neutral.
+    const ratio = typeof post.upvote_ratio === 'number' ? post.upvote_ratio : 0.5;
+    const engagement = Math.min(0.2, (post.num_comments ?? 0) / 500);
+    const sentiment = Math.max(-1, Math.min(1, (ratio - 0.5) * 2 + engagement));
+
+    signals.push({
+      sourceUrl: `https://reddit.com${post.permalink}`,
+      sourceType: 'social',
+      title: post.title.slice(0, 200),
+      summary: post.selftext?.slice(0, 300) || post.title.slice(0, 300),
+      sentiment,
+      relevance: 0.5,
+      riskType: riskTypeOf(text),
+      expiresAt: new Date(now + 2 * 24 * HOUR_MS).toISOString(),
+      publishedAt: new Date(publishedMs).toISOString(),
+      publishedPrecision: 'exact',
+      author: post.author && post.author !== '[deleted]' ? post.author : null,
+    });
+  }
+  return signals;
+}
 
 /**
  * Scrapes r/pokemontcg hot posts for card-related sentiment signals.
@@ -8,136 +72,34 @@ import { logger } from '../../utils/logger';
 export class RedditSentimentScraper implements SignalScraper {
   name = 'reddit';
 
-  private readonly SUBREDDITS = ['pokemontcg', 'PokemonTCG'];
-  private readonly CARD_KEYWORDS = [
-    'charizard',
-    'pikachu',
-    'mew',
-    'lugia',
-    'umbreon',
-    'espeon',
-    'rayquaza',
-    'arceus',
-    ' Giratina',
-    'palkia',
-    'darkrai',
-    'sunny',
-    'moonbreon',
-    'moon',
-    'alt art',
-    'illustration rare',
-    'special illustration',
-    'secret rare',
-    'hyper rare',
-    'rainbow',
-    'gold',
-    'vmax',
-    'vstar',
-    'ex',
-    'gx',
-    'v ',
-  ];
+  private readonly SUBREDDITS = ['pokemontcg', 'OnePieceTCG'];
+
+  constructor(private readonly deps: ScraperDeps = {}) {}
 
   async scrape(): Promise<ScrapedSignal[]> {
     const signals: ScrapedSignal[] = [];
-
     for (const sub of this.SUBREDDITS) {
       try {
-        const posts = await this.fetchSubredditPosts(sub);
-        signals.push(...posts);
+        signals.push(...(await this.fetchSubredditPosts(sub)));
       } catch (err) {
         logger.warn(`Reddit scraper failed for r/${sub}:`, err);
       }
     }
-
     logger.info(`Reddit scraper found ${signals.length} signals`);
     return signals;
   }
 
   private async fetchSubredditPosts(subreddit: string): Promise<ScrapedSignal[]> {
-    const response = await fetch(`https://www.reddit.com/r/${subreddit}/hot.json?limit=25`, {
-      headers: {
-        'User-Agent': 'TCGTracker/1.0 (card price analysis bot)',
-      },
-    });
-
+    const response = await timedFetch(
+      this.deps,
+      `https://www.reddit.com/r/${subreddit}/hot.json?limit=25`,
+      { headers: { 'User-Agent': 'TCGTracker/1.0 (card price analysis bot)' } }
+    );
     if (!response.ok) {
       logger.warn(`Reddit API returned ${response.status} for r/${subreddit}`);
       return [];
     }
-
-    const data = (await response.json()) as {
-      data: {
-        children: Array<{
-          data: {
-            title: string;
-            selftext: string;
-            url: string;
-            permalink: string;
-            score: number;
-            upvote_ratio: number;
-            num_comments: number;
-            created_utc: number;
-          };
-        }>;
-      };
-    };
-
-    const signals: ScrapedSignal[] = [];
-    const now = Date.now();
-
-    for (const child of data.data.children) {
-      const post = child.data;
-      const ageHours = (now / 1000 - post.created_utc) / 3600;
-
-      // Only process posts from the last 48 hours
-      if (ageHours > 48) continue;
-
-      const titleLower = post.title.toLowerCase();
-      const textLower = (post.selftext || '').toLowerCase();
-      const combined = `${titleLower} ${textLower}`;
-
-      // Check if post mentions specific cards
-      const mentionedCards = this.CARD_KEYWORDS.filter((kw) => combined.includes(kw));
-      if (mentionedCards.length === 0) continue;
-
-      // Compute sentiment from upvote ratio and engagement
-      const upvoteSentiment = (post.upvote_ratio - 0.5) * 2; // [-1, 1]
-      const engagementBoost = Math.min(0.2, post.num_comments / 500);
-      const sentiment = Math.max(-1, Math.min(1, upvoteSentiment + engagementBoost));
-
-      // Determine signal type
-      let riskType = 'character_hype';
-      if (combined.includes('ban') || combined.includes('errata')) {
-        riskType = 'ban_list';
-      } else if (
-        combined.includes('tournament') ||
-        combined.includes('regionals') ||
-        combined.includes('competitive')
-      ) {
-        riskType = 'tournament_meta';
-      } else if (combined.includes('reprint') || combined.includes('promo')) {
-        riskType = 'reprint';
-      } else if (
-        combined.includes('price') &&
-        (combined.includes('drop') || combined.includes('crash'))
-      ) {
-        riskType = 'manipulation';
-      }
-
-      signals.push({
-        cardName: mentionedCards[0]?.toUpperCase(),
-        sourceUrl: `https://reddit.com${post.permalink}`,
-        sourceType: 'social',
-        title: post.title.slice(0, 200),
-        summary: post.selftext?.slice(0, 300) || post.title,
-        sentiment,
-        relevance: Math.min(1, mentionedCards.length * 0.3 + 0.2),
-        riskType,
-        expiresAt: new Date(now + 2 * 24 * 60 * 60 * 1000).toISOString(),
-      });
-    }
-
-    return signals;
+    const listing = (await response.json()) as RedditListing;
+    return parseRedditListing(listing, (this.deps.now ?? Date.now)());
   }
 }

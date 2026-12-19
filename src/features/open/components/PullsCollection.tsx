@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { PullCard, SavedPull } from '../types';
 import { onePiecePackService, rarityRank } from '../services/onePiecePackService';
 import { PullCardView } from './PullCardView';
 import { opRarityStyle, OP_RARITY_LABELS } from './opRarityStyles';
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog';
+import { EmptyState } from '../../../components/exchange/States';
 import { cn } from '../../../lib/utils';
 
 interface PullsCollectionProps {
@@ -81,16 +82,10 @@ export const PullsCollection: React.FC<PullsCollectionProps> = ({ refreshKey = 0
 
   if (pulls.length === 0) {
     return (
-      <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border-strong bg-surface-inset px-6 py-12 text-center">
-        <BookOpen className="h-8 w-8 text-ink-muted" />
-        <div>
-          <p className="text-sm font-semibold text-ink-primary">No saved pulls yet</p>
-          <p className="mt-1 max-w-sm text-xs text-ink-muted">
-            Open a pack or booster box, then save your pulls — they'll be kept in your browser and
-            grouped by set here.
-          </p>
-        </div>
-      </div>
+      <EmptyState title="No saved pulls yet">
+        Open a pack or booster box, then save the pulls you like. They are kept in this browser,
+        grouped by set, and never added to your vault.
+      </EmptyState>
     );
   }
 
@@ -104,7 +99,7 @@ export const PullsCollection: React.FC<PullsCollectionProps> = ({ refreshKey = 0
               <span
                 key={rarity}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold',
+                  'inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 text-xs font-medium',
                   opRarityStyle(rarity as PullCard['rarity']).badge
                 )}
               >
@@ -154,8 +149,8 @@ export const PullsCollection: React.FC<PullsCollectionProps> = ({ refreshKey = 0
         isOpen={confirmClear}
         onConfirm={clearAll}
         onCancel={() => setConfirmClear(false)}
-        title="Clear saved collection?"
-        message={`Remove all ${pulls.length} saved pulls from this browser. This cannot be undone.`}
+        title="Clear simulated collection?"
+        message={`Remove all ${pulls.length} simulated pulls from this browser. Your vault is not touched. This cannot be undone.`}
         confirmLabel="Clear collection"
       />
     </div>

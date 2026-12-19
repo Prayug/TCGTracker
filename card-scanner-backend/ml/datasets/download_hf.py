@@ -66,7 +66,20 @@ def download_pokemon_tcg_grading(out_dir: Path, max_samples: int | None = None) 
         except Exception as e:
             print(f"skip {count}: {e}")
             continue
-        meta.append({"file": fname, "grade": grade, "side": side, "dataset": used})
+        meta.append(
+            {
+                "file": fname,
+                "grade": grade,
+                "side": side,
+                "dataset": used,
+                "session": used,
+                # These public sets are photos of slabbed cards: the label with
+                # the grade is in frame, and the grade field is taken on trust.
+                "captureType": "slab",
+                "gradeVisible": True,
+                "labelSource": "unverified-dataset-label",
+            }
+        )
         count += 1
         if count % 100 == 0:
             print(f"  saved {count}")

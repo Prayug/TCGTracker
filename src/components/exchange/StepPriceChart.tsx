@@ -2,6 +2,7 @@ import { useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent
 import { formatCurrency } from '../../utils/cardDisplay';
 import { toIsoDate } from '../../utils/priceHistory';
 import { cn } from '@/lib/utils';
+import { timeTicks } from './timeAxis';
 import { useElementWidth } from './useElementWidth';
 
 export interface PricePoint {
@@ -9,12 +10,27 @@ export interface PricePoint {
   price: number;
 }
 
-interface Series {
+export interface PriceSeries {
   key: string;
   label: string;
   color: string;
   points: PricePoint[];
+  /**
+   * Asking prices are not sales. An `ask` series is drawn dashed with hollow
+   * square points so it reads apart from observed prices without colour.
+   */
+  kind?: 'observed' | 'ask';
 }
+
+/** A dated vertical marker: a source change, a reprint, a cutoff. */
+export interface ChartMarker {
+  /** ISO day. */
+  date: string;
+  /** Short words printed at the top of the line: "Source changed". */
+  label: string;
+}
+
+const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 
 const DAY = 86_400_000;
 
@@ -38,13 +54,31 @@ function axisMoney(v: number): string {
   return `$${v.toFixed(2)}`;
 }
 
-function fmtDate(t: number, withYear = false): string {
+function fmtDate(t: number): string {
   return new Date(t).toLocaleDateString('en-US', {
     month: 'short',
-    day: withYear ? 'numeric' : undefined,
-    year: withYear ? 'numeric' : '2-digit',
+    day: 'numeric',
+    year: 'numeric',
     timeZone: 'UTC',
   });
+}
+
+/**
+ * What a screen reader hears about the series: the count, the dates and the
+ * spread. A flat series holds at one price; it does not range from a price to
+ * the same price.
+ */
+function observationSummary(
+  count: number,
+  firstT: number,
+  lastT: number,
+  low: number,
+  high: number
+): string {
+  if (count === 1) return `One observation, on ${fmtDate(firstT)}, at ${formatCurrency(low)}`;
+  const span = `${count} observations from ${fmtDate(firstT)} to ${fmtDate(lastT)}`;
+  if (low === high) return `${span}, holding at ${formatCurrency(low)}`;
+  return `${span}, ranging ${formatCurrency(low)} to ${formatCurrency(high)}`;
 }
 
 /**
@@ -55,21 +89,43 @@ function fmtDate(t: number, withYear = false): string {
  *
  * Keyboard: focus the chart and use ←/→ to move between observations.
  * A data table is available for screen readers and anyone who wants numbers.
+ *
+ * `cursorDay` with `onCursorDay` shares one time cursor between charts;
+ * `markers` draws dated vertical lines; `emptyText` replaces the chart with
+ * an explanation when there is nothing to draw (without it the chart renders
+ * nothing, as before).
  */
 export function StepPriceChart({
   series,
   height = 240,
-  gapDays = 21,
+  gapDays = 7,
   unitLabel = 'USD',
   title,
   className,
+  cursorDay,
+  onCursorDay,
+  markers,
+  emptyText,
+  domain,
 }: {
-  series: Series[];
+  series: PriceSeries[];
   height?: number;
   gapDays?: number;
   unitLabel?: string;
   title: string;
   className?: string;
+  /** ISO day under a cursor shared with other charts; null for none. Omit for a private cursor. */
+  cursorDay?: string | null;
+  onCursorDay?: (day: string | null) => void;
+  markers?: ChartMarker[];
+  /** Said in place of the chart when no series has an observation. */
+  emptyText?: string;
+  /**
+   * Hold the axes still while points arrive (a replay reveal): the chart spans
+   * at least these days (ISO) and prices, and grows only if a point falls
+   * outside them.
+   */
+  domain?: { from?: string; to?: string; min?: number; max?: number };
 }) {
   const id = useId();
   const ref = useRef<SVGSVGElement>(null);
@@ -92,10 +148,19 @@ export function StepPriceChart({
   );
 
   const all = prepared.flatMap((s) => s.pts);
-  const tMin = Math.min(...all.map((p) => p.t));
-  const tMax = Math.max(...all.map((p) => p.t));
-  const vMinRaw = Math.min(...all.map((p) => p.v));
-  const vMaxRaw = Math.max(...all.map((p) => p.v));
+  const dayT = (day?: string) => (day ? Date.parse(`${toIsoDate(day)}T12:00:00Z`) : NaN);
+  const keep = (v: number | undefined) => (v != null && Number.isFinite(v) && v > 0 ? [v] : []);
+  const fixedT = [dayT(domain?.from), dayT(domain?.to)].filter((t) => Number.isFinite(t));
+  const fixedV = [...keep(domain?.min), ...keep(domain?.max)];
+  const tMin = Math.min(...all.map((p) => p.t), ...fixedT);
+  const tMax = Math.max(...all.map((p) => p.t), ...fixedT);
+  const vMinRaw = Math.min(...all.map((p) => p.v), ...fixedV);
+  const vMaxRaw = Math.max(...all.map((p) => p.v), ...fixedV);
+  // The summary speaks of the observations only, never of a fixed axis bound.
+  const seenTMin = Math.min(...all.map((p) => p.t));
+  const seenTMax = Math.max(...all.map((p) => p.t));
+  const seenVMin = Math.min(...all.map((p) => p.v));
+  const seenVMax = Math.max(...all.map((p) => p.v));
   const pad = (vMaxRaw - vMinRaw) * 0.12 || vMaxRaw * 0.08 || 1;
   const vMin = Math.max(0, vMinRaw - pad);
   const vMax = vMaxRaw + pad;
@@ -111,28 +176,30 @@ export function StepPriceChart({
   const primary = prepared[0];
   const timeline = primary?.pts ?? [];
 
-  // Month ticks
-  const xTicks = useMemo(() => {
-    if (!(tMax > tMin)) return [tMin];
-    const spanDays = (tMax - tMin) / DAY;
-    const stepMonths = spanDays > 540 ? 6 : spanDays > 200 ? 2 : spanDays > 70 ? 1 : 0;
-    const out: number[] = [];
-    if (stepMonths === 0) {
-      const n = 4;
-      for (let i = 0; i <= n; i++) out.push(tMin + ((tMax - tMin) * i) / n);
-      return out;
-    }
-    const d = new Date(tMin);
-    d.setUTCDate(1);
-    d.setUTCMonth(d.getUTCMonth() + 1);
-    while (d.getTime() <= tMax) {
-      out.push(d.getTime());
-      d.setUTCMonth(d.getUTCMonth() + stepMonths);
-    }
-    return out;
-  }, [tMin, tMax]);
+  // Day labels for short spans, month labels for long ones; see timeAxis.ts.
+  const xTicks = useMemo(() => timeTicks(tMin, tMax, width < 420 ? 4 : 5), [tMin, tMax, width]);
 
-  if (prepared.length === 0) return null;
+  if (prepared.length === 0) {
+    return emptyText ? (
+      <p className={cn('text-meta text-ink-muted', className)}>{emptyText}</p>
+    ) : null;
+  }
+
+  // With a shared cursor the inspected point is the one in force on that day.
+  let sharedIndex: number | null | undefined;
+  if (cursorDay !== undefined) {
+    sharedIndex = null;
+    if (cursorDay != null) {
+      for (let i = 0; i < timeline.length; i += 1) {
+        if (isoDay(timeline[i].t) <= cursorDay) sharedIndex = i;
+      }
+    }
+  }
+  const active = sharedIndex !== undefined ? sharedIndex : hover;
+  const moveCursor = (index: number | null) => {
+    setHover(index);
+    onCursorDay?.(index == null ? null : isoDay(timeline[index].t));
+  };
 
   const pathFor = (pts: { t: number; v: number }[]) => {
     const solid: string[] = [];
@@ -168,23 +235,23 @@ export function StepPriceChart({
         best = i;
       }
     });
-    setHover(best);
+    moveCursor(best);
   };
 
   const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
     if (timeline.length === 0) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault();
-      setHover((h) => {
-        const cur = h ?? timeline.length - 1;
-        return Math.min(timeline.length - 1, Math.max(0, cur + (e.key === 'ArrowRight' ? 1 : -1)));
-      });
-    } else if (e.key === 'Home') setHover(0);
-    else if (e.key === 'End') setHover(timeline.length - 1);
-    else if (e.key === 'Escape') setHover(null);
+      const cur = active ?? timeline.length - 1;
+      moveCursor(
+        Math.min(timeline.length - 1, Math.max(0, cur + (e.key === 'ArrowRight' ? 1 : -1)))
+      );
+    } else if (e.key === 'Home') moveCursor(0);
+    else if (e.key === 'End') moveCursor(timeline.length - 1);
+    else if (e.key === 'Escape') moveCursor(null);
   };
 
-  const hp = hover != null ? timeline[hover] : null;
+  const hp = active != null ? timeline[active] : null;
   const gapCount = timeline.filter(
     (p, i) => i > 0 && (p.t - timeline[i - 1].t) / DAY > gapDays
   ).length;
@@ -192,8 +259,7 @@ export function StepPriceChart({
   return (
     <figure className={cn('w-full', className)} aria-labelledby={`${id}-cap`}>
       <figcaption id={`${id}-cap`} className="sr-only">
-        {title}. {timeline.length} observations from {fmtDate(tMin, true)} to {fmtDate(tMax, true)},
-        ranging {formatCurrency(vMinRaw)} to {formatCurrency(vMaxRaw)} ({unitLabel}).
+        {`${title}. ${observationSummary(timeline.length, seenTMin, seenTMax, seenVMin, seenVMax)} (${unitLabel}).`}
       </figcaption>
       <div className="relative" ref={wrapRef}>
         <svg
@@ -207,9 +273,9 @@ export function StepPriceChart({
           preserveAspectRatio="none"
           className="block touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           onPointerMove={onMove}
-          onPointerLeave={() => setHover(null)}
+          onPointerLeave={() => moveCursor(null)}
           onKeyDown={onKey}
-          onBlur={() => setHover(null)}
+          onBlur={() => moveCursor(null)}
         >
           {ticks.map((t) => (
             <g key={t}>
@@ -231,23 +297,60 @@ export function StepPriceChart({
               </text>
             </g>
           ))}
-          {xTicks.map((t) => (
-            <text
-              key={t}
-              x={x(t)}
-              y={height - 8}
-              textAnchor="middle"
-              className="fill-[var(--chart-tick)] font-mono text-[11px]"
-            >
-              {fmtDate(t)}
-            </text>
-          ))}
+          {xTicks.map((tick) => {
+            const px = x(tick.t);
+            // A month label near either edge leans inward so it is never clipped.
+            const anchor =
+              tick.anchor !== 'middle'
+                ? tick.anchor
+                : px > width - m.right - 24
+                  ? 'end'
+                  : px < m.left + 24
+                    ? 'start'
+                    : 'middle';
+            return (
+              <text
+                key={tick.t}
+                x={px}
+                y={height - 8}
+                textAnchor={anchor}
+                className="fill-[var(--chart-tick)] font-mono text-[11px]"
+              >
+                {tick.label}
+              </text>
+            );
+          })}
+          {(markers ?? []).map((mk) => {
+            const t = Date.parse(`${toIsoDate(mk.date)}T12:00:00Z`);
+            if (!Number.isFinite(t) || t < tMin || t > tMax) return null;
+            const px = x(t);
+            return (
+              <g key={`${mk.date}-${mk.label}`}>
+                <line
+                  x1={px}
+                  x2={px}
+                  y1={m.top}
+                  y2={m.top + ih}
+                  stroke="var(--ink-secondary)"
+                  strokeDasharray="1 3"
+                />
+                <text
+                  x={px > width * 0.7 ? px - 4 : px + 4}
+                  y={m.top + 9}
+                  textAnchor={px > width * 0.7 ? 'end' : 'start'}
+                  className="fill-[var(--ink-secondary)] font-sans text-[10.5px]"
+                >
+                  {mk.label}
+                </text>
+              </g>
+            );
+          })}
           <line
             x1={m.left}
             x2={width - m.right}
             y1={m.top + ih}
             y2={m.top + ih}
-            stroke="var(--border-strong)"
+            stroke="var(--chart-axis, var(--border-strong))"
           />
 
           {prepared.map((s) => {
@@ -268,11 +371,24 @@ export function StepPriceChart({
                   stroke={s.color}
                   strokeWidth={1.75}
                   strokeLinejoin="round"
+                  strokeDasharray={s.kind === 'ask' ? '6 3' : undefined}
                 />
                 {s.pts.length <= 120
-                  ? s.pts.map((p) => (
-                      <circle key={p.t} cx={x(p.t)} cy={y(p.v)} r={1.8} fill={s.color} />
-                    ))
+                  ? s.pts.map((p) =>
+                      s.kind === 'ask' ? (
+                        <rect
+                          key={p.t}
+                          x={x(p.t) - 2}
+                          y={y(p.v) - 2}
+                          width={4}
+                          height={4}
+                          fill="var(--surface-base)"
+                          stroke={s.color}
+                        />
+                      ) : (
+                        <circle key={p.t} cx={x(p.t)} cy={y(p.v)} r={1.8} fill={s.color} />
+                      )
+                    )
                   : null}
               </g>
             );
@@ -310,7 +426,7 @@ export function StepPriceChart({
             }}
             aria-live="polite"
           >
-            <p className="font-mono text-[11px] text-ink-muted">{fmtDate(hp.t, true)}</p>
+            <p className="font-mono text-[11px] text-ink-muted">{fmtDate(hp.t)}</p>
             {prepared.map((s) => {
               const at = [...s.pts].reverse().find((p) => p.t <= hp.t);
               return (
@@ -337,8 +453,15 @@ export function StepPriceChart({
           {prepared.length > 1
             ? prepared.map((s) => (
                 <span key={s.key} className="inline-flex items-center gap-1.5">
-                  <span className="h-[2px] w-3" style={{ background: s.color }} />
+                  <span
+                    className="h-0 w-4 border-t-2"
+                    style={{
+                      borderColor: s.color,
+                      borderTopStyle: s.kind === 'ask' ? 'dashed' : 'solid',
+                    }}
+                  />
                   {s.label}
+                  {s.kind === 'ask' ? ' (asking, dashed)' : ''}
                 </span>
               ))
             : null}
@@ -374,7 +497,7 @@ export function StepPriceChart({
                 <tbody>
                   {[...timeline].reverse().map((p) => (
                     <tr key={p.t}>
-                      <td className="font-mono">{fmtDate(p.t, true)}</td>
+                      <td className="font-mono">{fmtDate(p.t)}</td>
                       {prepared.map((s) => {
                         const at = s.pts.find((q) => q.t === p.t);
                         return (

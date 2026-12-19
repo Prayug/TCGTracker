@@ -38,10 +38,115 @@ export type TaggedMover = {
   exemplar: MoneyFlowExemplar;
   /** Raw feed identity (uid) or slab series key. Used to collapse duplicate series. */
   uniqueIdentifier?: string | null;
+  /** The raw finish as the price feed names it ("1st Edition Holofoil"); null for slabs. */
+  variant?: string | null;
 };
 
 /** Ranked tape length — analysis still uses the full universe. */
 export const MONEY_FLOW_TAPE_LIMIT = 100;
+
+/**
+ * Every tracked print up to this many is listed with its move, so the page can
+ * show the exact rows behind a segment and narrow the read to a collector's own
+ * cards. Past the cap the smallest dollar moves are left out and counted.
+ */
+export const MONEY_FLOW_MEMBER_LIMIT = 4000;
+
+/**
+ * Past the cap, this many of the largest percent rises and of the largest
+ * percent falls are listed as well, so a ranking by percent is not built from
+ * the largest dollar moves alone (cheap cards that doubled sit far down those).
+ */
+export const MONEY_FLOW_PERCENT_LEADERS = 250;
+
+/** One tracked print and its move, in integer cents. */
+export interface MoneyFlowMember {
+  key: string;
+  cardId: string | null;
+  name: string;
+  setId: string | null;
+  setName: string | null;
+  finish: MoneyFlowFinish;
+  /**
+   * The raw finish this row prices ("Holofoil", "1st Edition Holofoil"), so two
+   * finishes of one card never read as the same print; null for PSA 10 rows.
+   */
+  variant: string | null;
+  era: MoneyFlowEra;
+  specials: MoneyFlowSpecial[];
+  previousCents: number;
+  currentCents: number;
+  moveCents: number;
+  changePercent: number;
+}
+
+/** Compared series the overview did not count, by reason (set by the service). */
+export interface MoneyFlowOverviewExclusions {
+  /** Compared series under the overview floor at either end of the window. */
+  belowFloor: { raw: number; psa10: number };
+  /** Extra PSA 10 series of a card already counted (one per card, the largest move kept). */
+  slabFinishesMerged: number;
+  /** Repeated series of one print, counted once. */
+  duplicates: number;
+}
+
+/** The overview plus the rows it was computed from. */
+export type MoneyFlowOverview = MoneyFlowResponse & {
+  members: MoneyFlowMember[];
+  /** Tracked prints in the read; more than members.length when the list was capped. */
+  membersTotal: number;
+  /** Series from another game found on a Pokémon feed and left out (set by the service). */
+  otherGameExcluded?: number;
+  overviewExcluded?: MoneyFlowOverviewExclusions;
+};
+
+function toMember(m: TaggedMover): MoneyFlowMember {
+  const previousCents = Math.round(m.previousPrice * 100);
+  const currentCents = Math.round(m.currentPrice * 100);
+  return {
+    key: moverIdentity(m),
+    cardId: m.exemplar.cardId,
+    name: m.exemplar.productName,
+    setId: m.exemplar.setId,
+    setName: m.exemplar.setName,
+    finish: m.finish,
+    variant: m.finish === 'raw' ? m.variant?.trim() || null : null,
+    era: m.era,
+    specials: m.specials,
+    previousCents,
+    currentCents,
+    moveCents: currentCents - previousCents,
+    changePercent: m.changePercent,
+  };
+}
+
+const byDollars = (a: MoneyFlowMember, b: MoneyFlowMember) =>
+  Math.abs(b.moveCents) - Math.abs(a.moveCents) || a.key.localeCompare(b.key);
+const byPercent = (a: MoneyFlowMember, b: MoneyFlowMember) =>
+  Math.abs(b.changePercent) - Math.abs(a.changePercent) || a.key.localeCompare(b.key);
+
+/**
+ * Largest dollar moves first; ties in a fixed order so the same rows list the
+ * same way. Past `limit`, each side's `percentLeaders` largest percent moves
+ * are kept too.
+ */
+export function listMoneyFlowMembers(
+  tagged: TaggedMover[],
+  limit = MONEY_FLOW_MEMBER_LIMIT,
+  percentLeaders = MONEY_FLOW_PERCENT_LEADERS
+): MoneyFlowMember[] {
+  const all = tagged.map(toMember).sort(byDollars);
+  if (all.length <= limit) return all;
+  const kept = new Set(all.slice(0, limit));
+  for (const rising of [true, false]) {
+    all
+      .filter((m) => (rising ? m.moveCents > 0 : m.moveCents < 0))
+      .sort(byPercent)
+      .slice(0, percentLeaders)
+      .forEach((m) => kept.add(m));
+  }
+  return [...kept].sort(byDollars);
+}
 
 function moverIdentity(m: TaggedMover): string {
   if (m.finish === 'psa10') {
@@ -282,8 +387,9 @@ export function buildMoneyFlowFromTagged(
   days: number,
   taggedInput: TaggedMover[],
   date: string | null = null,
-  filteredOutCount = 0
-): MoneyFlowResponse {
+  filteredOutCount = 0,
+  generatedAt: string = new Date().toISOString()
+): MoneyFlowOverview {
   const tagged = dedupeMoneyFlowUniverse(taggedInput);
   const totalGainers = tagged.filter((m) => m.changePercent > 0).length;
   const totalLosers = tagged.filter((m) => m.changePercent < 0).length;
@@ -360,7 +466,7 @@ export function buildMoneyFlowFromTagged(
   return {
     days,
     date,
-    generatedAt: new Date().toISOString(),
+    generatedAt,
     headline: buildHeadline(
       days,
       date,
@@ -382,6 +488,8 @@ export function buildMoneyFlowFromTagged(
     mostActive,
     topGainers,
     topLosers,
+    members: listMoneyFlowMembers(tagged),
+    membersTotal: tagged.length,
   };
 }
 
@@ -426,36 +534,47 @@ function buildMarketSummary(
   };
 }
 
+/**
+ * The page's breadth buckets (src/features/money-flow/lib/overview.ts), so the
+ * served counts can stand in for a member list that is capped. Unchanged prints
+ * have their own bucket instead of hiding in the smallest rise.
+ */
 const BREADTH_SPECS: Array<{
   key: string;
   label: string;
   minPct: number | null;
   maxPct: number | null;
 }> = [
-  { key: 'lt_n10', label: '<−10%', minPct: null, maxPct: -10 },
-  { key: 'n10_n5', label: '−10–5%', minPct: -10, maxPct: -5 },
-  { key: 'n5_0', label: '−5–0%', minPct: -5, maxPct: 0 },
-  { key: '0_5', label: '0–5%', minPct: 0, maxPct: 5 },
-  { key: '5_10', label: '5–10%', minPct: 5, maxPct: 10 },
-  { key: 'gt_10', label: '10%+', minPct: 10, maxPct: null },
+  { key: 'lt_n10', label: 'Down 10% or more', minPct: null, maxPct: -10 },
+  { key: 'n10_n5', label: 'Down 5 to 10%', minPct: -10, maxPct: -5 },
+  { key: 'n5_0', label: 'Down under 5%', minPct: -5, maxPct: 0 },
+  { key: 'flat', label: 'Unchanged', minPct: 0, maxPct: 0 },
+  { key: '0_5', label: 'Up under 5%', minPct: 0, maxPct: 5 },
+  { key: '5_10', label: 'Up 5 to 10%', minPct: 5, maxPct: 10 },
+  { key: 'gt_10', label: 'Up 10% or more', minPct: 10, maxPct: null },
 ];
 
+export function breadthBucketOf(pct: number): string {
+  if (pct === 0) return 'flat';
+  if (pct < 0) return pct <= -10 ? 'lt_n10' : pct <= -5 ? 'n10_n5' : 'n5_0';
+  return pct >= 10 ? 'gt_10' : pct >= 5 ? '5_10' : '0_5';
+}
+
 function buildBreadthBuckets(tagged: TaggedMover[]): MoneyFlowBreadthBucket[] {
-  const n = tagged.length || 1;
+  const counts = new Map<string, number>();
+  for (const m of tagged) {
+    const key = breadthBucketOf(m.changePercent);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
   return BREADTH_SPECS.map((spec) => {
-    const count = tagged.filter((m) => {
-      const v = m.changePercent;
-      const geMin = spec.minPct == null || v >= spec.minPct;
-      const ltMax = spec.maxPct == null || v < spec.maxPct;
-      return geMin && ltMax;
-    }).length;
+    const count = counts.get(spec.key) ?? 0;
     return {
       key: spec.key,
       label: spec.label,
       minPct: spec.minPct,
       maxPct: spec.maxPct,
       count,
-      sharePct: round2((count / n) * 100),
+      sharePct: tagged.length > 0 ? round2((count / tagged.length) * 100) : 0,
     };
   });
 }

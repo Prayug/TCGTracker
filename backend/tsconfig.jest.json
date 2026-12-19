@@ -1,0 +1,13 @@
+{
+  // Used by ts-jest only; the build still uses tsconfig.json.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // Type-check imports of the shared package from source, the way jest.config.js's
+    // moduleNameMapper loads them. App code that a test loads from outside backend/
+    // (the vault client in portfolio.realClient.test.ts) then resolves without the
+    // repository-root install, which CI's backend job does not run.
+    "paths": {
+      "@tcgtracker/shared": ["../packages/shared/src/index.ts"]
+    }
+  }
+}

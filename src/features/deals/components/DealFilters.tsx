@@ -2,12 +2,12 @@ import { FilterBar, FilterChip } from '../../../components/layout/PageShell';
 import type { DealFiltersState, DealSort } from '../types';
 
 const SORTS: { id: DealSort; label: string }[] = [
-  { id: 'best', label: 'Best Deal' },
+  { id: 'best', label: 'Best deal' },
   { id: 'discount_pct', label: 'Largest %' },
   { id: 'savings', label: 'Largest $' },
-  { id: 'price', label: 'Lowest Price' },
-  { id: 'market', label: 'Highest Market' },
-  { id: 'ending', label: 'Ending Soon' },
+  { id: 'price', label: 'Lowest price' },
+  { id: 'market', label: 'Highest market' },
+  { id: 'ending', label: 'Ending soon' },
 ];
 
 export function DealFilters({
@@ -32,8 +32,8 @@ export function DealFilters({
         ))}
       </FilterBar>
 
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border-subtle bg-surface-raised/60 p-3">
-        <label className="text-xs text-ink-muted">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-[12.5px] text-ink-muted">
           Min discount %
           <input
             type="number"
@@ -44,7 +44,7 @@ export function DealFilters({
             className="input mt-1 h-9 w-24"
           />
         </label>
-        <label className="text-xs text-ink-muted">
+        <label className="text-[12.5px] text-ink-muted">
           Min savings $
           <input
             type="number"
@@ -54,7 +54,7 @@ export function DealFilters({
             className="input mt-1 h-9 w-24"
           />
         </label>
-        <label className="text-xs text-ink-muted">
+        <label className="text-[12.5px] text-ink-muted">
           Min market $
           <input
             type="number"
@@ -64,7 +64,7 @@ export function DealFilters({
             className="input mt-1 h-9 w-28"
           />
         </label>
-        <label className="text-xs text-ink-muted">
+        <label className="text-[12.5px] text-ink-muted">
           Auction margin %
           <input
             type="number"
@@ -77,7 +77,7 @@ export function DealFilters({
             className="input mt-1 h-9 w-24"
           />
         </label>
-        <label className="text-xs text-ink-muted">
+        <label className="text-[12.5px] text-ink-muted">
           Set
           <input
             type="text"
@@ -87,7 +87,7 @@ export function DealFilters({
             className="input mt-1 h-9 w-40"
           />
         </label>
-        <label className="flex items-center gap-2 text-xs text-ink-secondary">
+        <label className="flex min-h-11 items-center gap-2 text-[12.5px] text-ink-secondary sm:min-h-9">
           <input
             type="checkbox"
             checked={filters.freeShipping}
@@ -117,7 +117,7 @@ export function DealFilters({
           }
           className="text-xs"
         >
-          Auction only
+          Auctions only
         </FilterChip>
         <FilterChip
           active={filters.gradingCompany === 'psa'}

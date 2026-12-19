@@ -24,7 +24,6 @@ const envSchema = z.object({
   VITE_SENTRY_DSN: z.string().optional(),
   VITE_SENTRY_ENVIRONMENT: z.string().default('development'),
   VITE_GA_TRACKING_ID: z.string().optional(),
-  VITE_CARD_SCANNER_API_URL: z.string().optional(),
   VITE_POKEMON_TCG_API_BASE_URL: z.string().optional(),
 });
 
