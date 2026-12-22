@@ -91,4 +91,33 @@ describe('show mode wishlist port', () => {
         .sort((a, b) => a.card_id.localeCompare(b.card_id));
     expect(strip(after)).toEqual(strip(before));
   });
+
+  it('restores a want even when a remove for the same card is waiting its turn', async () => {
+    const port = watchlistWants(watchlist);
+    const [want] = await port.find(alice.id, [
+      { game: 'pokemon', cardId: 'forty', finish: 'holofoil' },
+    ]);
+    // Just before the restore reads its row back, ask for that row's removal. If the
+    // remove can start now, let it finish first; if it has to queue, carry on.
+    const get = db.get.bind(db) as (...args: unknown[]) => sqlite3.Database;
+    const run = jest.spyOn(db, 'run');
+    let removing: Promise<void> | undefined;
+    jest.spyOn(db, 'get').mockImplementation(((...args: unknown[]) => {
+      if (removing || !String(args[0]).includes('FROM user_watchlists')) return get(...args);
+      const before = run.mock.calls.length;
+      removing = watchlist.remove(alice.id, want.card_id, 'wishlist');
+      setImmediate(() => {
+        if (run.mock.calls.length > before) void removing?.then(() => get(...args));
+        else get(...args);
+      });
+      return db;
+    }) as never);
+    try {
+      await port.restore(alice.id, [want]);
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect(removing).toBeDefined();
+    await removing;
+  });
 });

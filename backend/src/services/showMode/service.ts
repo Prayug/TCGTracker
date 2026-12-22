@@ -148,6 +148,20 @@ const VAULT_FIELD_WORDS: Record<string, string> = {
 export const SHOW_SHARE_DEFAULT_MINUTES = 120;
 export const SHOW_SHARE_MAX_MINUTES = 7 * 24 * 60;
 
+/** Each new try means another purchase was recorded in the session, so this is never near in use. */
+const MAX_ACCEPT_TRIES = 20;
+
+/** For a statement on `show_offers`: nobody has recorded a purchase of the row's offer. */
+const NO_PURCHASE_OF_OFFER = `NOT EXISTS (
+  SELECT 1 FROM show_transactions t
+  WHERE t.user_id = show_offers.user_id AND t.session_id = show_offers.session_id
+    AND t.offer_id = show_offers.offer_id)`;
+
+/** For any statement: the offer named by (user, session, offer) has not been declined. */
+const OFFER_IS_DRAFT = `EXISTS (
+  SELECT 1 FROM show_offers
+  WHERE user_id = ? AND session_id = ? AND offer_id = ? AND status = 'draft')`;
+
 export class ShowModeService {
   private readonly now: () => Date;
   private readonly newToken: () => string;
@@ -340,7 +354,8 @@ export class ShowModeService {
     const tradeLines = input.tradeLines ?? [];
     const tradeCreditCents = tradeLines.reduce((sum, line) => sum + line.creditCents, 0);
     const now = this.now().toISOString();
-    await runDb(
+    // The offer can be decided after the check above, so the write checks again itself.
+    const { changes } = await runDb(
       this.db,
       `INSERT INTO show_offers
          (user_id, session_id, offer_id, status, cash_cents, trade_credit_cents, trade_percent_ppm,
@@ -353,7 +368,8 @@ export class ShowModeService {
          lines_json = excluded.lines_json,
          trade_lines_json = excluded.trade_lines_json,
          note = excluded.note,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at
+       WHERE show_offers.status = 'draft' AND ${NO_PURCHASE_OF_OFFER}`,
       [
         userId,
         sessionId,
@@ -368,6 +384,9 @@ export class ShowModeService {
         now,
       ]
     );
+    if (changes === 0) {
+      throw new ShowError('offer_already_decided', 'This offer was already decided.', 409);
+    }
     return this.offer(userId, sessionId, offerId);
   }
 
@@ -384,12 +403,19 @@ export class ShowModeService {
     }
     if (row.status !== 'declined') {
       const now = this.now().toISOString();
-      await runDb(
+      // One statement decides: a purchase recorded since the check above wins, and
+      // acceptOffer's INSERT refuses an offer this statement declined first.
+      const { changes } = await runDb(
         this.db,
         `UPDATE show_offers SET status = 'declined', decline_reason = ?, decided_at = ?, updated_at = ?
-         WHERE user_id = ? AND session_id = ? AND offer_id = ?`,
+         WHERE user_id = ? AND session_id = ? AND offer_id = ? AND status = 'draft'
+           AND ${NO_PURCHASE_OF_OFFER}`,
         [reason, now, now, userId, sessionId, offerId]
       );
+      if (changes === 0 && (await this.transactionForOffer(userId, sessionId, offerId))) {
+        throw new ShowError('offer_already_decided', 'This offer was already accepted.', 409);
+      }
+      // Otherwise a twin of this request declined it first, which is the answer asked for.
       await this.revokeShares(userId, sessionId, offerId);
     }
     return this.offer(userId, sessionId, offerId);
@@ -450,11 +476,12 @@ export class ShowModeService {
       expiresAt,
     });
     const token = this.newToken();
-    await runDb(
+    // A decline revokes the links it finds, so a link must not appear after one.
+    const { changes } = await runDb(
       this.db,
       `INSERT INTO show_offer_shares
          (token_hash, user_id, session_id, offer_id, payload_json, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${OFFER_IS_DRAFT}`,
       [
         sha256(token),
         userId,
@@ -463,8 +490,14 @@ export class ShowModeService {
         JSON.stringify(payload),
         expiresAt,
         now.toISOString(),
+        userId,
+        sessionId,
+        offerId,
       ]
     );
+    if (changes === 0) {
+      throw new ShowError('offer_already_decided', 'A declined offer cannot be shared.', 409);
+    }
     return { token, path: `/show/offer/${token}`, expiresAt };
   }
 
@@ -535,22 +568,32 @@ export class ShowModeService {
     const requestHash = sha256(stable({ sessionId, offerId, input }));
 
     let row = await this.recordedDecision(userId, sessionId, offerId, idempotencyKey);
-    if (!row) {
+    for (let tries = 1; !row; tries += 1) {
       const offer = await this.requireOffer(userId, sessionId, offerId);
       if (offer.status === 'declined') {
         throw new ShowError('offer_already_decided', 'This offer was declined.', 409);
       }
       // The plan is built from this same read of the offer, so the cash recorded below
       // matches the lots it plans.
-      const { preview, plan } = await this.plan(userId, sessionId, offerId, input, offer);
+      const { preview, plan, purchasesSeen } = await this.plan(
+        userId,
+        sessionId,
+        offerId,
+        input,
+        offer
+      );
       if (plan) {
         try {
+          // One statement decides. It records nothing if the offer was declined since it
+          // was read, or if the session gained a purchase the plan's budget did not count.
           await runDb(
             this.db,
             `INSERT INTO show_transactions
              (user_id, session_id, offer_id, transaction_id, idempotency_key, request_hash,
               vault_mutation_id, vault_device_id, cash_cents, trade_credit_cents, plan_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE ${OFFER_IS_DRAFT}
+             AND (SELECT COUNT(*) FROM show_transactions WHERE user_id = ? AND session_id = ?) = ?`,
             [
               userId,
               sessionId,
@@ -564,6 +607,12 @@ export class ShowModeService {
               offer.trade_credit_cents,
               JSON.stringify(plan),
               this.now().toISOString(),
+              userId,
+              sessionId,
+              offerId,
+              userId,
+              sessionId,
+              purchasesSeen,
             ]
           );
         } catch (error) {
@@ -585,9 +634,10 @@ export class ShowModeService {
           }
         );
       }
-      if (!row) {
-        // Defensive: rows are only ever added, so a refused insert leaves a row to find.
-        throw new ShowError('offer_already_decided', 'This offer was already accepted.', 409);
+      // Still nothing: the offer was declined, or another offer's purchase came first.
+      // Look at the offer again and plan against what is recorded now.
+      if (!row && tries >= MAX_ACCEPT_TRIES) {
+        throw new ShowError('busy', 'Other purchases are being recorded. Try again.', 503);
       }
     }
     if (
@@ -634,12 +684,7 @@ export class ShowModeService {
       entry = await this.deps.ledger.find(userId, row.vault_mutation_id);
     }
     if (entry?.status === 'applied' && entry.undoneBy === null && row.wants_resolved_at === null) {
-      await this.deps.wants.resolve(userId, plan.wants);
-      await runDb(
-        this.db,
-        'UPDATE show_transactions SET wants_resolved_at = ? WHERE user_id = ? AND transaction_id = ?',
-        [this.now().toISOString(), userId, row.transaction_id]
-      );
+      await this.resolveWants(userId, row, plan.wants);
     }
     const view = await this.transactionView(userId, row, replayed, vaultLots);
     if (view.status === 'failed') {
@@ -648,6 +693,58 @@ export class ShowModeService {
       });
     }
     return view;
+  }
+
+  /**
+   * Take the bought cards off the wishlist, once. The step is claimed before anything
+   * is removed, so an undo that overlaps it sees the claim and restores the entries;
+   * and the vault is read again afterwards, because that undo may have restored them
+   * before they were removed here. Restoring twice is harmless.
+   */
+  private async resolveWants(
+    userId: number,
+    row: TransactionRow,
+    wants: WantSnapshot[]
+  ): Promise<void> {
+    const claim = await runDb(
+      this.db,
+      `UPDATE show_transactions SET wants_resolved_at = ?
+       WHERE user_id = ? AND transaction_id = ? AND wants_resolved_at IS NULL`,
+      [this.now().toISOString(), userId, row.transaction_id]
+    );
+    if (claim.changes === 0) return;
+    let failure: { error: unknown } | null = null;
+    try {
+      await this.deps.wants.resolve(userId, wants);
+    } catch (error) {
+      failure = { error };
+    }
+    const entry = await this.deps.ledger.find(userId, row.vault_mutation_id);
+    if (entry && entry.undoneBy !== null) {
+      await this.restoreWants(userId, row.transaction_id, wants);
+    } else if (failure) {
+      // Give the claim back, so the retry this error asks for finishes the step.
+      await this.releaseWants(userId, row.transaction_id);
+    }
+    if (failure) throw failure.error;
+  }
+
+  /** Put the entries back, then drop the claim: a fault in between leaves it for the next undo. */
+  private async restoreWants(
+    userId: number,
+    transactionId: string,
+    wants: WantSnapshot[]
+  ): Promise<void> {
+    await this.deps.wants.restore(userId, wants);
+    await this.releaseWants(userId, transactionId);
+  }
+
+  private async releaseWants(userId: number, transactionId: string): Promise<void> {
+    await runDb(
+      this.db,
+      'UPDATE show_transactions SET wants_resolved_at = NULL WHERE user_id = ? AND transaction_id = ?',
+      [userId, transactionId]
+    );
   }
 
   /** Reverse a purchase as a whole: the lots, the traded cards, the budget and the wishlist. */
@@ -707,13 +804,10 @@ export class ShowModeService {
       }
       vaultLots = result.lots;
     }
-    if (row.wants_resolved_at !== null) {
-      await this.deps.wants.restore(userId, plan.wants);
-      await runDb(
-        this.db,
-        'UPDATE show_transactions SET wants_resolved_at = NULL WHERE user_id = ? AND transaction_id = ?',
-        [userId, transactionId]
-      );
+    // Read again: the purchase's wishlist step may have started since this request did.
+    const latest = await this.transactionForOffer(userId, row.session_id, row.offer_id);
+    if (latest && latest.wants_resolved_at !== null) {
+      await this.restoreWants(userId, transactionId, plan.wants);
     }
     return this.transactionView(userId, row, replayed, vaultLots);
   }
@@ -770,7 +864,12 @@ export class ShowModeService {
     offerId: string,
     input: show.ShowAcceptInput,
     offerRow?: OfferRow
-  ): Promise<{ preview: show.ShowAcceptancePreview; plan: Plan | null }> {
+  ): Promise<{
+    preview: show.ShowAcceptancePreview;
+    plan: Plan | null;
+    /** How many of the session's purchases the budget below counts. Rows are only ever added. */
+    purchasesSeen: number;
+  }> {
     const transactionId = this.transactionIdFor(userId, sessionId, offerId);
     const session = await this.session(userId, sessionId);
     const offer = offerRow ?? (await this.requireOffer(userId, sessionId, offerId));
@@ -793,7 +892,16 @@ export class ShowModeService {
       }))
     );
 
-    const spent = this.budgetOf(session, await this.transactions(userId, sessionId));
+    // A purchase that is recorded but not in the vault yet is about to be, so its cash is spent.
+    const purchases = await this.transactions(userId, sessionId);
+    const spent = this.budgetOf(
+      session,
+      purchases.map((entry) =>
+        entry.status === 'pending' && entry.offerId !== offerId
+          ? { ...entry, status: 'applied' }
+          : entry
+      )
+    );
     const budget = {
       ...spent,
       afterCents: Math.max(0, spent.leftCents - offer.cash_cents),
@@ -819,6 +927,7 @@ export class ShowModeService {
     const stop = (status: show.ShowAcceptancePreview['status'], message: string) => ({
       preview: { ...preview, status, message },
       plan: null,
+      purchasesSeen: purchases.length,
     });
     if (allocation.status !== 'ok') {
       return stop(
@@ -952,6 +1061,7 @@ export class ShowModeService {
     }
     return {
       preview,
+      purchasesSeen: purchases.length,
       plan: {
         transactionId,
         kind,
@@ -983,10 +1093,8 @@ export class ShowModeService {
   }
 
   private async sendToVault(userId: number, mutation: Omit<VaultMutation, 'baseVersion'>) {
-    const state = await this.deps.vault.getVaultState(userId);
-    const parsed = parseVaultMutationBatch({
-      mutations: [{ ...mutation, baseVersion: state.version }],
-    });
+    // The vault fills in the version it holds when it applies the group.
+    const parsed = parseVaultMutationBatch({ mutations: [{ ...mutation, baseVersion: 0 }] });
     if (!parsed.ok) {
       throw new ShowError(
         'invalid_request',
@@ -997,8 +1105,7 @@ export class ShowModeService {
         }
       );
     }
-    const response = await this.deps.vault.applyVaultMutations(userId, parsed.value);
-    return response.results[0];
+    return this.deps.vault.applyServerGroup(userId, parsed.value.mutations[0]);
   }
 
   /** Every lot the collector holds, by id. */
@@ -1077,7 +1184,9 @@ export class ShowModeService {
         ? 'accepted'
         : transaction?.status === 'undone'
           ? 'undone'
-          : row.status;
+          : transaction?.status === 'failed'
+            ? 'failed'
+            : row.status;
     return {
       offerId: row.offer_id,
       sessionId: row.session_id,
