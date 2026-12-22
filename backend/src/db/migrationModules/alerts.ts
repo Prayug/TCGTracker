@@ -1,4 +1,5 @@
 import type { Database } from 'sqlite3';
+import { inferVaultGame } from '@tcgtracker/shared';
 import type { Migration } from '../migrationTypes';
 
 /**
@@ -136,6 +137,30 @@ export const alertsMigrations: Migration[] = [
       );
     },
     // Dropping the ledger would lose delivery history; the added columns are harmless.
+    down: async () => undefined,
+  },
+  {
+    // Alerts stored before migration 180 had no game, so its default labelled
+    // One Piece alerts as Pokémon and they looked for a price that never exists.
+    // The card id says which game it is.
+    id: 181,
+    name: 'alerts_one_piece_game',
+    up: async (db) => {
+      const rows = await new Promise<Array<{ id: number; card_id: string }>>((resolve, reject) =>
+        db.all(
+          `SELECT id, card_id FROM price_alerts WHERE game = 'pokemon'`,
+          (err, found: Array<{ id: number; card_id: string }>) =>
+            err ? reject(err) : resolve(found || [])
+        )
+      );
+      for (const row of rows) {
+        if (inferVaultGame(String(row.card_id), null).game !== 'onepiece') continue;
+        await run(
+          db,
+          `UPDATE price_alerts SET game = 'onepiece' WHERE id = ${Number(row.id)} AND game = 'pokemon'`
+        );
+      }
+    },
     down: async () => undefined,
   },
 ];

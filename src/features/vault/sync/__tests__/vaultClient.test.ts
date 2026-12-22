@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { knownCost, summarizeVaultLots, UNKNOWN_COST } from '@tcgtracker/shared';
+import {
+  knownCost,
+  parseVaultMutationBatch,
+  summarizeVaultLots,
+  UNKNOWN_COST,
+} from '@tcgtracker/shared';
 import type { VaultLot, VaultLotInput, VaultMutationBatchRequest } from '@tcgtracker/shared';
 import { VaultClient, VaultLocalError } from '../vaultClient';
 import type { VaultSyncApi } from '../vaultClient';
@@ -297,8 +302,225 @@ describe('migration of the old local arrays', () => {
     expect(d.client.getLots()).toHaveLength(2); // visible at once, even offline
     await settle(d.client);
     expect(server.lot('a', 'v1')).toMatchObject({ notes: 'server truth', cost: knownCost(900) });
-    expect(server.lot('a', 'local-only')?.cost).toEqual(knownCost(1200));
     expect(d.client.getLot('v1')?.notes).toBe('server truth');
+    // The lot the account lacks is not sent unasked, and not lost either.
+    expect(server.lot('a', 'local-only')).toBeUndefined();
+    const held = d.client.getConflicts();
+    expect(held).toMatchObject([{ source: 'device_only', localLots: [{ lotId: 'local-only' }] }]);
+    d.client.resolveConflict(held[0].id, 'keep_mine');
+    await settle(d.client);
+    expect(server.lot('a', 'local-only')?.cost).toEqual(knownCost(1200));
+    expect(d.client.getStatus().phase).toBe('synced');
+  });
+});
+
+describe('the first sync of a device the old site filled', () => {
+  const entry = (id: string, cardId = UMBREON.id) => ({
+    id,
+    card: { ...UMBREON, id: cardId },
+    purchasePrice: 12,
+    costKnown: true,
+    quantity: 1,
+    condition: 'near-mint',
+    purchaseDate: '2025-01-02',
+    game: 'pokemon',
+  });
+  const held = (client: VaultClient) =>
+    client
+      .getConflicts()
+      .filter((c) => c.source === 'device_only')
+      .map((c) => c.localLots[0].lotId)
+      .sort();
+  const open = (server: FakeVaultServer) =>
+    server
+      .lots('a')
+      .filter((l) => !l.deletedAt)
+      .map((l) => l.lotId)
+      .sort();
+
+  /** An account whose server already holds `lots`, and a device with old arrays. */
+  async function returning(lots: VaultLotInput[], entries: unknown[]) {
+    const server = new FakeVaultServer();
+    const other = device(server);
+    other.session.user = 'a';
+    for (const l of lots) other.client.addLot(l);
+    await settle(other.client);
+    const d = device(server);
+    d.session.user = 'a';
+    d.storage.setItem('tcg_vault_cards_pokemon', JSON.stringify(entries));
+    return { server, d };
+  }
+
+  it('does not bring back holdings deleted on another device', async () => {
+    const { server, d } = await returning(
+      [lot({ lotId: 'kept' })],
+      [entry('kept'), entry('gone-1', 'sv3-1'), entry('gone-2', 'sv3-2')]
+    );
+    await settle(d.client);
+    expect(open(server)).toEqual(['kept']);
+    expect(d.client.getLots().map((l) => l.lotId)).toEqual(['kept']);
+    expect(held(d.client)).toEqual(['gone-1', 'gone-2']);
+    expect(d.client.exportAll()).toContain('gone-1');
+
+    // The decision survives a reload, and leaving them out is final.
+    const reopened = d.open();
+    await settle(reopened);
+    expect(held(reopened)).toEqual(['gone-1', 'gone-2']);
+    reopened.resolveDeviceOnly('keep_server');
+    await settle(reopened);
+    const again = d.open();
+    await settle(again);
+    expect(open(server)).toEqual(['kept']);
+    expect(again.getStatus()).toMatchObject({ phase: 'synced', conflicts: 0 });
+  });
+
+  it('adds every held lot back when the collector asks for it', async () => {
+    const { server, d } = await returning(
+      [lot({ lotId: 'kept' })],
+      [entry('kept'), entry('mine-1', 'sv3-1'), entry('mine-2', 'sv3-2')]
+    );
+    await settle(d.client);
+    d.client.resolveDeviceOnly('keep_mine');
+    await settle(d.client);
+    expect(open(server)).toEqual(['kept', 'mine-1', 'mine-2']);
+    expect(d.client.getStatus()).toMatchObject({ phase: 'synced', conflicts: 0 });
+  });
+
+  it('does not count a copy twice when the old site had merged two into one row', async () => {
+    const { server, d } = await returning(
+      [lot({ lotId: 'first', quantity: 2 })],
+      [entry('first'), entry('second')]
+    );
+    await settle(d.client);
+    expect(summarizeVaultLots(server.lots('a'), () => null).copies).toBe(2);
+    expect(summarizeVaultLots(d.client.getAllLots(), () => null).copies).toBe(2);
+    expect(d.client.getConflicts()[0].message).toContain('Your account holds 2 × this card');
+  });
+
+  it('does not refill an account that was emptied after the old site had synced it', async () => {
+    const { server, d } = await returning([], [entry('gone')]);
+    d.storage.setItem('tcg_vault_synced', '1');
+    await settle(d.client);
+    expect(open(server)).toEqual([]);
+    expect(held(d.client)).toEqual(['gone']);
+  });
+
+  it('still sends everything to an account that was never used', async () => {
+    const { server, d } = await returning([], [entry('v1'), entry('v2', 'sv3-2')]);
+    await settle(d.client);
+    expect(open(server)).toEqual(['v1', 'v2']);
+    expect(d.client.getConflicts()).toEqual([]);
+  });
+
+  it('treats arrays the old site rewrote after a failed first sync the same way', async () => {
+    const { server, d } = await returning([lot({ lotId: 'kept' })], [entry('kept')]);
+    d.link.online = false;
+    d.client.getLots();
+    await settle(d.client);
+    // Back on the old site, which writes its own copy of the arrays.
+    d.storage.setItem(
+      'tcg_vault_cards_pokemon',
+      JSON.stringify([entry('kept'), entry('late', 'sv3-9')])
+    );
+    d.link.online = true;
+    const back = d.open();
+    await settle(back);
+    expect(open(server)).toEqual(['kept']);
+    expect(held(back)).toEqual(['late']);
+  });
+});
+
+describe('lots the server does not hold any more', () => {
+  /** The server validates requests as the real one does: a bad request is refused whole. */
+  function strict(link: ReturnType<FakeVaultServer['connect']>, refuses: (id: string) => boolean) {
+    const send = link.sendMutations.bind(link);
+    link.sendMutations = async (request: VaultMutationBatchRequest) => {
+      const bad =
+        !parseVaultMutationBatch(request).ok ||
+        request.mutations.some((m) =>
+          m.ops.some((op) => op.type === 'lot.create' && refuses(op.lot.lotId))
+        );
+      if (bad) {
+        const issues = [{ path: 'mutations.0.ops.0.lot', message: 'refused' }];
+        throw { response: { status: 400, data: { code: 'invalid_request', issues } } };
+      }
+      return send(request);
+    };
+  }
+
+  /** A device that synced `count` lots, then met a server that was reset. */
+  async function afterReset(count: number, refuses: (id: string) => boolean = () => false) {
+    const d = device(new FakeVaultServer());
+    d.session.user = 'a';
+    for (let i = 0; i < count; i += 1) d.client.addLot(lot({ lotId: `l${i}`, quantity: 2 }));
+    await settle(d.client);
+    return {
+      d,
+      async restore() {
+        const server = new FakeVaultServer();
+        server.epoch = 'epoch-2';
+        const link = server.connect(() => 'a');
+        strict(link, refuses);
+        const client = d.open(link);
+        await settle(client);
+        return { server, client };
+      },
+    };
+  }
+
+  it('sends a sold-out lot with its sales, and the lots beside it', async () => {
+    const { d, restore } = await afterReset(3);
+    d.client.sellLot('l1', {
+      saleId: 's1',
+      quantity: 2,
+      unitPriceCents: 900,
+      soldAt: '2026-02-01',
+    });
+    await settle(d.client);
+    expect(d.client.getLot('l1')?.quantity).toBe(0);
+
+    const { server, client } = await restore();
+    expect(client.getConflicts()).toEqual([]);
+    expect(
+      server
+        .lots('a')
+        .map((l) => [l.lotId, l.quantity, l.sales.map((s) => s.saleId)])
+        .sort()
+    ).toEqual([
+      ['l0', 2, []],
+      ['l1', 0, ['s1']],
+      ['l2', 2, []],
+    ]);
+  });
+
+  it('one lot the server refuses does not take the others with it', async () => {
+    const { restore } = await afterReset(9, (id) => id === 'l4');
+    const { server, client } = await restore();
+    expect(server.lots('a')).toHaveLength(8);
+    expect(client.getLots()).toHaveLength(8);
+    expect(client.getOutbox()).toEqual([]);
+    const conflicts = client.getConflicts();
+    expect(conflicts).toMatchObject([{ source: 'rejected' }]);
+    expect(conflicts[0].localLots.map((l) => l.lotId)).toEqual(['l4']);
+  });
+
+  it('deleting a lot that is already gone needs no decision', async () => {
+    const server = new FakeVaultServer();
+    const phone = device(server);
+    phone.session.user = 'a';
+    phone.client.addLot(lot({ lotId: 'x' }));
+    await settle(phone.client);
+    const laptop = device(server);
+    laptop.session.user = 'a';
+    await settle(laptop.client);
+    laptop.link.online = false;
+    laptop.client.removeLot('x');
+    phone.client.removeLot('x');
+    await settle(phone.client);
+    laptop.link.online = true;
+    await settle(laptop.client);
+    expect(laptop.client.getStatus()).toMatchObject({ phase: 'synced', conflicts: 0 });
+    expect(laptop.client.getLots()).toEqual([]);
   });
 });
 

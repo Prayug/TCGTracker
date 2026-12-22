@@ -23,7 +23,7 @@ function statusLine(status: VaultSyncStatus): string {
   if (status.phase === 'guest')
     return 'Saved on this device only. Sign in to keep it on your account.';
   if (status.conflicts > 0) {
-    return `${status.conflicts} change${status.conflicts === 1 ? '' : 's'} could not be saved to your account and need a decision.`;
+    return `${status.conflicts} ${status.conflicts === 1 ? 'item needs' : 'items need'} a decision before your vault matches your account.`;
   }
   if (status.guestImportWaiting)
     return 'Cards saved before you signed in are waiting to be merged.';
@@ -74,6 +74,7 @@ export function VaultSyncPanel({ className }: { className?: string }) {
   };
 
   const { status, preview, conflicts } = state;
+  const deviceOnly = conflicts.filter((c) => c.source === 'device_only').length;
   return (
     <Section
       id="vault-sync"
@@ -164,6 +165,31 @@ export function VaultSyncPanel({ className }: { className?: string }) {
         </div>
       )}
 
+      {deviceOnly > 1 && (
+        <div className="mt-4 min-w-0">
+          <p className="text-sm">
+            {deviceOnly} lots are on this device but not on your account. Decide one by one below,
+            or all at once.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => act(() => vaultClient.resolveDeviceOnly('keep_server'))}
+            >
+              Leave all {deviceOnly} out
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => act(() => vaultClient.resolveDeviceOnly('keep_mine'))}
+            >
+              Add all {deviceOnly} to my account
+            </button>
+          </div>
+        </div>
+      )}
+
       {conflicts.length > 0 && (
         <ul className="mt-4 space-y-3" aria-label="Changes that need a decision">
           {conflicts.map((conflict) => {
@@ -192,7 +218,7 @@ export function VaultSyncPanel({ className }: { className?: string }) {
                       act(() => vaultClient.resolveConflict(conflict.id, 'keep_server'))
                     }
                   >
-                    Keep the account’s copy
+                    {conflict.source === 'device_only' ? 'Leave it out' : 'Keep the account’s copy'}
                   </button>
                   {conflict.source !== 'rejected' && (
                     <button
@@ -202,7 +228,11 @@ export function VaultSyncPanel({ className }: { className?: string }) {
                         act(() => vaultClient.resolveConflict(conflict.id, 'keep_mine'))
                       }
                     >
-                      {conflict.source === 'guest_import' ? 'Keep both' : 'Apply my change again'}
+                      {conflict.source === 'device_only'
+                        ? 'Add to my account'
+                        : conflict.source === 'guest_import'
+                          ? 'Keep both'
+                          : 'Apply my change again'}
                     </button>
                   )}
                 </div>
