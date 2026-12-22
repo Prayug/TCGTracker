@@ -10,8 +10,8 @@
  * Rules this file holds to:
  * - a change is always a named operation on a named lot; no array ever means
  *   "replace everything";
- * - a lot leaves local state only through an explicit, game-scoped delete or
- *   a server tombstone;
+ * - a lot leaves local state only through an explicit, game-scoped delete, a
+ *   server tombstone, or into the conflict list, where the collector decides;
  * - anything that cannot be decoded is kept verbatim.
  */
 import {
@@ -45,6 +45,8 @@ const STATE_PREFIX = 'tcg_vault_lots_v1:';
 const ACTIVE_KEY = 'tcg_vault_lots_v1_active';
 const SNAPSHOT_KEY = 'tcg_vault_lots_v1_snapshots';
 const LEGACY_KEY = 'tcg_vault_cards';
+/** Set by the old client once it had matched its arrays with an account. */
+const LEGACY_SYNCED_KEY = 'tcg_vault_synced';
 const PROJECTION_KEYS: Record<VaultGame, string> = {
   pokemon: 'tcg_vault_cards_pokemon',
   onepiece: 'tcg_vault_cards_onepiece',
@@ -73,11 +75,14 @@ export interface VaultSyncApi {
   }): Promise<VaultLotListResponse>;
 }
 
-/** A change the server would not apply, or a guest lot that clashes with the account. */
+/**
+ * A change the server would not apply, a guest lot that clashes with the
+ * account, or a lot from the old local arrays that the account does not hold.
+ */
 export interface VaultSyncConflict {
   id: string;
   at: string;
-  source: 'sync' | 'guest_import' | 'rejected';
+  source: 'sync' | 'guest_import' | 'rejected' | 'device_only';
   label: string | null;
   /** The mutation as it was sent, so nothing the collector entered is lost. */
   mutation: VaultMutation | null;
@@ -266,6 +271,44 @@ export function lotToInput(lot: VaultLot, lotId = lot.lotId): VaultLotInput {
       .filter((l) => l.removedAt === null)
       .map((l) => ({ linkId: l.linkId, kind: l.kind, ref: l.ref, data: l.data })),
   };
+}
+
+/**
+ * The operations that rebuild a lot the server does not hold, sales included.
+ * `lot.create` starts a lot with the copies it was bought with, so sold copies
+ * are added back and then sold again.
+ */
+function recreateOps(lot: VaultLot, lotId = lot.lotId): VaultLotOperation[] {
+  const sales = lot.sales.filter((s) => s.voidedAt === null);
+  const bought = lot.quantity + sales.reduce((sum, s) => sum + s.quantity, 0);
+  return [
+    { type: 'lot.create', lot: { ...lotToInput(lot, lotId), quantity: bought } },
+    ...sales.map(
+      (s): VaultLotOperation => ({
+        type: 'lot.sell',
+        lotId,
+        sale: {
+          saleId: s.saleId,
+          quantity: s.quantity,
+          unitPriceCents: s.unitPriceCents,
+          feesCents: s.feesCents,
+          soldAt: s.soldAt,
+          notes: s.notes,
+        },
+      })
+    ),
+  ];
+}
+
+/** Pack per-lot groups of operations into mutations without splitting a lot. */
+function packGroups(groups: VaultLotOperation[][], size: number): VaultLotOperation[][] {
+  const packed: VaultLotOperation[][] = [];
+  for (const group of groups) {
+    const last = packed[packed.length - 1];
+    if (last && last.length + group.length <= size) last.push(...group);
+    else packed.push([...group]);
+  }
+  return packed;
 }
 
 function sameJson(a: unknown, b: unknown): boolean {
@@ -486,7 +529,7 @@ export class VaultClient {
         this.pushSnapshot({ reason: 'pre_migration', at: this.nowIso(), identity, data });
         snapshotted = true;
       }
-      state = this.adoptEntries(state, list, game, active === null);
+      state = this.adoptEntries(state, list, game, active === null || !state.fullPulled);
       dirty = true;
     };
 
@@ -548,11 +591,13 @@ export class VaultClient {
     if (migration && state.identity !== GUEST) {
       // Old clients filled these arrays from the account, so the server most
       // likely holds them already. Keep them locally and decide after a pull.
-      const applied = this.applyLocal(state, ops);
-      if (applied.ok) {
-        state.lots = applied.lots;
-        state.unconfirmed = [...new Set([...state.unconfirmed, ...created])];
+      for (const op of ops) {
+        const applied = this.applyLocal(state, [op]);
+        if (applied.ok) state.lots = applied.lots;
       }
+      state.unconfirmed = [
+        ...new Set([...state.unconfirmed, ...created.filter((id) => state.lots[id])]),
+      ];
       return state;
     }
     // One lot that cannot be applied must not hold the others back.
@@ -1018,6 +1063,35 @@ export class VaultClient {
     });
   }
 
+  /**
+   * Replace a refused import by two halves, so one lot the server will not
+   * take does not hold back the others. Returns false when it holds one lot.
+   */
+  private splitImport(state: VaultLocalState, index: number): boolean {
+    const mutation = state.outbox[index];
+    if (mutation.kind !== 'import') return false;
+    const lotIds = [...this.touchedBy([mutation])];
+    if (lotIds.length < 2) return false;
+    const first = new Set(lotIds.slice(0, Math.ceil(lotIds.length / 2)));
+    const inFirst = (op: VaultOperation) => first.has(operationLotId(op) ?? '');
+    const halves = [mutation.ops.filter(inFirst), mutation.ops.filter((op) => !inFirst(op))];
+    state.outbox = state.outbox.flatMap((m) => {
+      if (m === mutation) {
+        return halves.map((ops, i) => ({
+          ...m,
+          mutationId: this.newId('m'),
+          seq: m.seq + i,
+          ops,
+        }));
+      }
+      return [m.seq > mutation.seq ? { ...m, seq: m.seq + 1 } : m];
+    });
+    state.nextSeq += 1;
+    // Its undo would name a change the server never applied.
+    state.undo = state.undo.filter((u) => u.mutationId !== mutation.mutationId);
+    return true;
+  }
+
   private async runSync(identity: string): Promise<boolean> {
     if (this.identity() !== identity) return false;
     this.open();
@@ -1041,6 +1115,10 @@ export class VaultClient {
         }
         const parked = this.read(identity);
         const index = parked.outbox.findIndex((m) => m.mutationId === batch[0].mutationId);
+        if (index >= 0 && this.splitImport(parked, index)) {
+          this.write(parked, false);
+          continue; // still one change at a time
+        }
         if (index >= 0) {
           this.parkRefused(parked, index, 'The server could not accept this change.');
           this.write(parked, true);
@@ -1090,6 +1168,18 @@ export class VaultClient {
         const pending = this.touchedBy(state.outbox);
         if (result.status === 'applied') {
           for (const lot of result.lots) if (!pending.has(lot.lotId)) state.lots[lot.lotId] = lot;
+          continue;
+        }
+        if (
+          mutation.ops.every((op) => op.type === 'lot.delete') &&
+          result.conflicts.length === mutation.ops.length &&
+          result.conflicts.every((c) => c.code === 'lot_not_found' || c.code === 'lot_deleted')
+        ) {
+          // Everything it deletes is already gone from the account: nothing to decide.
+          for (const c of result.conflicts) {
+            if (c.lotId && c.serverLot && !pending.has(c.lotId)) state.lots[c.lotId] = c.serverLot;
+          }
+          state.undo = state.undo.filter((u) => u.mutationId !== mutation.mutationId);
           continue;
         }
         // Conflict: the server changed nothing. Keep what was entered, show the server's copy.
@@ -1187,20 +1277,47 @@ export class VaultClient {
     }
     state.unconfirmed = state.unconfirmed.filter((id) => !onServer.has(id));
     if (full) {
-      // A lot this device holds that the server does not: it was never sent
-      // (old local data), or the server was restored. Send it; never drop it.
       const missing = Object.values(state.lots).filter(
         (lot) => !onServer.has(lot.lotId) && !pending.has(lot.lotId) && lot.deletedAt === null
       );
-      for (let i = 0; i < missing.length; i += IMPORT_CHUNK) {
-        this.enqueue(
-          state,
-          missing
-            .slice(i, i + IMPORT_CHUNK)
-            .map((lot) => ({ type: 'lot.create', lot: lotToInput(lot) })),
-          'import',
-          'Lots held on this device'
+      // A lot from the old arrays may have been deleted on another device: the
+      // old client kept no record of deletions. Where the account shows it has
+      // been in use, neither send such a lot nor drop it; the collector decides.
+      const accountUsed = onServer.size > 0 || this.storage.getItem(LEGACY_SYNCED_KEY) !== null;
+      const unconfirmed = new Set(accountUsed ? state.unconfirmed : []);
+      for (const lot of missing) {
+        if (!unconfirmed.has(lot.lotId)) continue;
+        delete state.lots[lot.lotId];
+        const twin = lots.find(
+          (l) =>
+            isOpenLot(l) &&
+            l.game === lot.game &&
+            l.cardId === lot.cardId &&
+            l.condition === lot.condition
         );
+        state.conflicts.push({
+          id: this.newId('device'),
+          at: this.nowIso(),
+          source: 'device_only',
+          label: null,
+          mutation: null,
+          conflicts: [],
+          localLots: [lot],
+          message:
+            'On this device but not on your account. It was deleted on another device, or never saved.' +
+            (twin
+              ? ` Your account holds ${twin.quantity} × this card in the same condition, which may already count it.`
+              : ''),
+        });
+      }
+      // Any other lot the server lacks was on the account before (the server
+      // was restored) or belongs to an unused account. Send it; never drop it.
+      const resend = missing.filter((lot) => !unconfirmed.has(lot.lotId));
+      for (const ops of packGroups(
+        resend.map((lot) => recreateOps(lot)),
+        IMPORT_CHUNK
+      )) {
+        this.enqueue(state, ops, 'import', 'Lots held on this device');
       }
       state.unconfirmed = [];
       state.fullPulled = true;
@@ -1334,6 +1451,10 @@ export class VaultClient {
     const state = this.open();
     const conflict = state.conflicts.find((c) => c.id === conflictId);
     if (!conflict) return;
+    if (conflict.source === 'device_only') {
+      this.settleDeviceOnly(state, [conflict], choice);
+      return;
+    }
     if (choice === 'keep_mine') {
       const ops: VaultLotOperation[] = [];
       if (conflict.mutation) {
@@ -1356,6 +1477,40 @@ export class VaultClient {
       }
     }
     state.conflicts = state.conflicts.filter((c) => c.id !== conflictId);
+    this.write(state, true);
+    this.scheduleSync();
+  }
+
+  /** Settle every lot that is only on this device in one go. */
+  resolveDeviceOnly(choice: 'keep_server' | 'keep_mine'): void {
+    const state = this.open();
+    this.settleDeviceOnly(
+      state,
+      state.conflicts.filter((c) => c.source === 'device_only'),
+      choice
+    );
+  }
+
+  /** `keep_mine` puts the lots back on the account, sales included; `keep_server` leaves them out. */
+  private settleDeviceOnly(
+    state: VaultLocalState,
+    settled: VaultSyncConflict[],
+    choice: 'keep_server' | 'keep_mine'
+  ): void {
+    if (settled.length === 0) return;
+    if (choice === 'keep_mine') {
+      const groups = settled
+        .flatMap((c) => c.localLots)
+        .map((lot) => recreateOps(lot, state.lots[lot.lotId] ? this.newLotId() : lot.lotId));
+      for (const ops of packGroups(groups, IMPORT_CHUNK)) {
+        const applied = this.applyLocal(state, ops);
+        if (!applied.ok) throw new VaultLocalError(applied.code, applied.message, applied.opIndex);
+        state.lots = applied.lots;
+        this.enqueue(state, ops, 'import', 'Lots held on this device');
+      }
+    }
+    const ids = new Set(settled.map((c) => c.id));
+    state.conflicts = state.conflicts.filter((c) => !ids.has(c.id));
     this.write(state, true);
     this.scheduleSync();
   }

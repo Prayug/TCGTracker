@@ -634,3 +634,42 @@ describe('alerts under corrections, pauses and failing mail', () => {
     expect(email).toMatchObject({ status: 'cancelled', lastError: 'email alerts turned off' });
   });
 });
+
+describe('alerts stored before alerts had a game', () => {
+  it('relabels One Piece card ids once and leaves every other alert alone', async () => {
+    const db = new sqlite3.Database(':memory:');
+    await alertsMigrations[0].up(db);
+    const add = (cardId: string, game: string) =>
+      runDb(
+        db,
+        `INSERT INTO price_alerts (user_id, card_id, card_name, target_price, condition, game)
+         VALUES (1, ?, 'Card', 5, 'below', ?)`,
+        [cardId, game]
+      );
+    await add('OP05-119', 'pokemon');
+    await add('OP-05::OP05-119_p1::Monkey.D.Luffy', 'pokemon');
+    await add('P-001', 'pokemon');
+    await add('sv3pt5-199', 'pokemon');
+    await add('pop5-17', 'pokemon');
+    await add('ST10-005', 'onepiece');
+
+    const relabel = alertsMigrations.find((m) => m.id === 181);
+    await relabel?.up(db);
+    await relabel?.up(db);
+
+    const rows = await allDbRows<{ card_id: string; game: string; target_price: number }>(
+      db,
+      'SELECT card_id, game, target_price FROM price_alerts ORDER BY id'
+    );
+    expect(rows.map((row) => [row.card_id, row.game])).toEqual([
+      ['OP05-119', 'onepiece'],
+      ['OP-05::OP05-119_p1::Monkey.D.Luffy', 'onepiece'],
+      ['P-001', 'onepiece'],
+      ['sv3pt5-199', 'pokemon'],
+      ['pop5-17', 'pokemon'],
+      ['ST10-005', 'onepiece'],
+    ]);
+    expect(rows.every((row) => row.target_price === 5)).toBe(true);
+    await new Promise<void>((resolve) => db.close(() => resolve()));
+  });
+});

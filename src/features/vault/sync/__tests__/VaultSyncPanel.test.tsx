@@ -93,4 +93,40 @@ describe('VaultSyncPanel', () => {
     expect(screen.queryByRole('button', { name: 'Merge into my account' })).toBeNull();
     expect(vaultClient.snapshots().some((s) => s.reason === 'pre_merge')).toBe(true);
   });
+
+  it('asks before adding lots that only this device holds', async () => {
+    const entry = (id: string, cardId: string) => ({
+      id,
+      card: { ...card, id: cardId },
+      purchasePrice: 5,
+      quantity: 1,
+      condition: 'near-mint',
+      purchaseDate: '2025-01-02',
+      game: 'pokemon',
+    });
+    user.current = { id: 8 };
+    localStorage.setItem(
+      'tcg_vault_cards_pokemon',
+      JSON.stringify([entry('d1', 'sv3-1'), entry('d2', 'sv3-2')])
+    );
+    localStorage.setItem('tcg_vault_synced', '1');
+    fetchVaultLots.mockResolvedValue({
+      epoch: 'e1',
+      version: 1,
+      resyncRequired: false,
+      lots: [],
+      nextCursor: null,
+    });
+
+    render(<VaultSyncPanel />);
+    const leaveOut = await screen.findByRole('button', { name: 'Leave all 2 out' });
+    expect(screen.getByRole('button', { name: 'Add all 2 to my account' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Add to my account' })).toHaveLength(2);
+    expect(sendVaultMutations).not.toHaveBeenCalled();
+
+    fireEvent.click(leaveOut);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Leave/ })).toBeNull());
+    expect(sendVaultMutations).not.toHaveBeenCalled();
+    expect(vaultClient.getLots()).toEqual([]);
+  });
 });
