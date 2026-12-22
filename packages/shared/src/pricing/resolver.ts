@@ -36,7 +36,7 @@ import {
   type QuotePolicy,
   type QuotePurpose,
 } from './policies';
-import { traceRefFor } from './trace';
+import { traceRefFor, type Sha256Hex } from './trace';
 
 export interface QuoteRequest {
   identity: QuoteIdentity;
@@ -233,24 +233,58 @@ function instantOf(value: string): number | null {
   return Number.isNaN(time) ? null : time;
 }
 
-function isAfterCutoff(observation: PriceObservation, cutoff: string, cutoffDay: string): boolean {
-  if (observation.asOfDay > cutoffDay) return true;
-  if (!observation.firstAvailableAt) return false;
+type CutoffTest = (observation: PriceObservation) => boolean;
+
+/**
+ * Tells whether an observation was filed or first available after the cutoff.
+ * Every row an ingestion run wrote shares one arrival time, so each distinct
+ * time is judged once.
+ */
+function afterCutoffTest(cutoff: string, cutoffDay: string): CutoffTest {
   // A date-only cutoff covers its whole market day.
-  if (/^\d{4}-\d{2}-\d{2}$/.test(cutoff.trim())) {
-    const availableDay = marketDayOfInstant(observation.firstAvailableAt);
-    return availableDay != null && availableDay > cutoffDay;
-  }
-  const available = instantOf(observation.firstAvailableAt);
-  const limit = instantOf(cutoff);
-  return available != null && limit != null && available > limit;
+  const wholeDay = /^\d{4}-\d{2}-\d{2}$/.test(cutoff.trim());
+  const limit = wholeDay ? null : instantOf(cutoff);
+  const arrivedLate = (firstAvailableAt: string): boolean => {
+    if (wholeDay) {
+      const availableDay = marketDayOfInstant(firstAvailableAt);
+      return availableDay != null && availableDay > cutoffDay;
+    }
+    const available = instantOf(firstAvailableAt);
+    return available != null && limit != null && available > limit;
+  };
+  const judged = new Map<string, boolean>();
+  return (observation) => {
+    if (observation.asOfDay > cutoffDay) return true;
+    if (!observation.firstAvailableAt) return false;
+    let late = judged.get(observation.firstAvailableAt);
+    if (late === undefined) {
+      late = arrivedLate(observation.firstAvailableAt);
+      judged.set(observation.firstAvailableAt, late);
+    }
+    return late;
+  };
+}
+
+type IdentityKeys = (identity: QuoteIdentity) => string;
+
+/** `identityKey`, built once per identity object: the figures of one row share theirs. */
+function identityKeys(): IdentityKeys {
+  const keys = new Map<QuoteIdentity, string>();
+  return (identity) => {
+    let key = keys.get(identity);
+    if (key === undefined) {
+      key = identityKey(identity);
+      keys.set(identity, key);
+    }
+    return key;
+  };
 }
 
 /** Latest row of each feed + kind + scope series at the cutoff, with its history summarised. */
 function seriesHeads(
   observations: readonly PriceObservation[],
-  cutoff: string,
-  cutoffDay: string
+  isAfterCutoff: CutoffTest,
+  keyOf: IdentityKeys
 ): { heads: Head[]; afterCutoff: PriceObservation[]; seriesCount: number; lateRows: number } {
   const series = new Map<string, PriceObservation[]>();
   for (const observation of observations) {
@@ -259,7 +293,7 @@ function seriesHeads(
       observation.marketplace,
       observation.kind,
       observation.sourceKey,
-      identityKey(observation.identity),
+      keyOf(observation.identity),
     ].join('\u0001');
     const list = series.get(key);
     if (list) list.push(observation);
@@ -275,7 +309,7 @@ function seriesHeads(
     const usable: PriceObservation[] = [];
     const late: PriceObservation[] = [];
     for (const row of rows) {
-      if (isAfterCutoff(row, cutoff, cutoffDay)) late.push(row);
+      if (isAfterCutoff(row)) late.push(row);
       else usable.push(row);
     }
     late.sort((a, b) => compareText(a.asOfDay, b.asOfDay) || compareText(a.id, b.id));
@@ -380,7 +414,8 @@ function rejection(
 function canonicalInput(
   request: QuoteRequest,
   cutoffDay: string,
-  observations: readonly PriceObservation[]
+  observations: readonly PriceObservation[],
+  keyOf: IdentityKeys
 ): string {
   const money = (m: Money | null): string => (m ? `${m.minor}${m.currency}${m.scale}` : 'null');
   const rate = (r: FxRate): string => `${r.base}>${r.quote}@${r.rate}@${r.asOf ?? '-'}@${r.source}`;
@@ -393,7 +428,7 @@ function canonicalInput(
         o.feed,
         o.feedClass,
         o.sourceKey,
-        identityKey(o.identity),
+        keyOf(o.identity),
         money(o.amount),
         o.preConverted ? `${money(o.preConverted.amount)}/${rate(o.preConverted.fx)}` : '-',
         o.asOfDay,
@@ -450,18 +485,26 @@ function decidingCriterion(winner: Eligible, loser: Eligible): RankCriterion {
   return 'tie_break';
 }
 
+export interface ResolveOptions {
+  /** The runtime's own SHA-256, used for the trace reference. Never changes the result. */
+  sha256?: Sha256Hex;
+}
+
 export function resolveQuote(
   request: QuoteRequest,
-  observations: readonly PriceObservation[]
+  observations: readonly PriceObservation[],
+  options: ResolveOptions = {}
 ): ResolvedQuote {
   const policy: QuotePolicy = QUOTE_POLICIES[request.purpose];
   const cutoffDay = marketDayOfInstant(request.cutoff) ?? request.cutoff.slice(0, 10);
   const allowedKinds = request.identity.asset.kind === 'slab' ? policy.slabKinds : policy.rawKinds;
 
+  const isAfterCutoff = afterCutoffTest(request.cutoff, cutoffDay);
+  const keyOf = identityKeys();
   const { heads, afterCutoff, seriesCount, lateRows } = seriesHeads(
     observations,
-    request.cutoff,
-    cutoffDay
+    isAfterCutoff,
+    keyOf
   );
   const rejected: RejectedCandidate[] = [];
   const eligible: Eligible[] = [];
@@ -649,7 +692,7 @@ export function resolveQuote(
     if (observation.kind !== 'sale') continue;
     if (observation.amount == null || observation.amount.minor <= 0) continue;
     if (observation.flags.quarantined) continue;
-    if (isAfterCutoff(observation, request.cutoff, cutoffDay)) continue;
+    if (isAfterCutoff(observation)) continue;
     if (scopeMismatches(request.identity, observation.identity).length > 0) continue;
     const normalized = normalize(observation, request.currency, request.fx);
     if (!normalized) continue;
@@ -741,6 +784,6 @@ export function resolveQuote(
       : observations.length === 0
         ? 'no_observations'
         : 'no_eligible_observation',
-    traceRef: traceRefFor(canonicalInput(request, cutoffDay, observations)),
+    traceRef: traceRefFor(canonicalInput(request, cutoffDay, observations, keyOf), options.sha256),
   };
 }

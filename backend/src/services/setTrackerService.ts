@@ -689,8 +689,12 @@ type SlotQuote = Pick<ResolvedCardSlot, 'price' | 'priceDate' | 'priceSource'>;
 const UNKNOWN_QUOTE: SlotQuote = { price: null, priceDate: null, priceSource: null };
 
 const SYSTEM_CLOCK: QuoteClock = { now: () => new Date() };
-/** Cards per quote-service call, the bound `/api/quotes/batch` applies. */
-const QUOTE_BATCH_CARDS = 100;
+/**
+ * Cards per quote-service call. Turning a batch's stored rows into
+ * observations holds the API's only thread, so a batch stays small enough for
+ * other requests to run between two of them.
+ */
+const QUOTE_BATCH_CARDS = 25;
 
 /** The variant key a slot asks the resolver for; null asks for the card's default finish. */
 const slotVariantKey = (def: CatalogSlotDef): string | null => def.catalogKey ?? def.finish ?? null;

@@ -102,7 +102,14 @@ export function sha256Hex(text: string): string {
   return h.map((word) => word.toString(16).padStart(8, '0')).join('');
 }
 
-/** Trace reference for a canonical input string: `qt1-` plus 24 hex characters. */
-export function traceRefFor(canonicalInput: string): string {
-  return `qt1-${sha256Hex(canonicalInput).slice(0, 24)}`;
+/** Hex SHA-256 of a string's UTF-8 bytes. */
+export type Sha256Hex = (text: string) => string;
+
+/**
+ * Trace reference for a canonical input string: `qt1-` plus 24 hex characters.
+ * A runtime with its own SHA-256 may pass it as `sha256`; it must return what
+ * `sha256Hex` returns, only faster.
+ */
+export function traceRefFor(canonicalInput: string, sha256: Sha256Hex = sha256Hex): string {
+  return `qt1-${sha256(canonicalInput).slice(0, 24)}`;
 }
