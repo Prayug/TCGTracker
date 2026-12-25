@@ -12,15 +12,7 @@ interface RouteCase {
   knownGuestFailure?: { path: string; status: number[]; reason: string };
   /** Routes whose content depends on the selected game are run for both. */
   games?: Array<'pokemon' | 'onepiece'>;
-  /** How long its content and its requests may take to settle, where longer than the default. */
-  settleTimeout?: number;
 }
-
-// A set page shows its cards once the API has quoted the set, and quoting holds the API's
-// only thread. At the seed's as-of date its content took 5-7 s in a full run, up to 16 s
-// beside another set page and up to 27 s with three workers; its last request settled up to
-// 25 s after that.
-const SET_QUOTE_WAIT = 45_000;
 
 const BOTH: Array<'pokemon' | 'onepiece'> = ['pokemon', 'onepiece'];
 
@@ -38,7 +30,7 @@ const ROUTES: RouteCase[] = [
   { path: '/trade' },
   { path: '/binders' },
   { path: '/sets', games: BOTH },
-  { path: '/sets/swsh7', settleTimeout: SET_QUOTE_WAIT },
+  { path: '/sets/swsh7' },
   { path: '/packs' },
   { path: '/open' },
   { path: '/scanner' },
@@ -74,12 +66,7 @@ const ROUTES: RouteCase[] = [
   },
 ];
 
-async function openRoute(
-  page: Page,
-  path: string,
-  game: 'pokemon' | 'onepiece',
-  settleTimeout?: number
-): Promise<void> {
+async function openRoute(page: Page, path: string, game: 'pokemon' | 'onepiece'): Promise<void> {
   await page.addInitScript((selected) => {
     window.localStorage.setItem('tcgtracker_game', selected);
   }, game);
@@ -90,12 +77,11 @@ async function openRoute(
   await expect
     .poll(async () => ((await main.innerText()) ?? '').trim().length, {
       message: `${path} renders readable content`,
-      timeout: settleTimeout,
     })
     .toBeGreaterThan(20);
   await expect(page.getByText('Something went wrong')).toHaveCount(0);
   // Let lazy sections and their requests settle so failures are recorded.
-  await page.waitForLoadState('networkidle', { timeout: settleTimeout });
+  await page.waitForLoadState('networkidle');
   await expect(page.getByText('Something went wrong')).toHaveCount(0);
 }
 
@@ -104,7 +90,7 @@ for (const route of ROUTES) {
     test(`${route.path} renders (${game})`, async ({ page, health }) => {
       const known = route.knownGuestFailure;
       if (known) health.allow(known.path, known.status, known.reason);
-      await openRoute(page, route.path, game, route.settleTimeout);
+      await openRoute(page, route.path, game);
     });
   }
 }
@@ -135,6 +121,6 @@ test('a seeded card shows its name and a price', async ({ page }) => {
 
 test('the Evolving Skies checklist lists its cards', async ({ page }) => {
   await page.goto('/sets/swsh7');
-  await expect(page.getByText(/Evolving Skies/).first()).toBeVisible({ timeout: SET_QUOTE_WAIT });
+  await expect(page.getByText(/Evolving Skies/).first()).toBeVisible();
   await expect(page.getByText(/Umbreon VMAX/).first()).toBeVisible();
 });

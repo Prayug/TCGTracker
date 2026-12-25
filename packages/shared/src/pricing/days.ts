@@ -31,6 +31,23 @@ export function daysBetween(from: string, to: string): number | null {
   return a == null || b == null ? null : b - a;
 }
 
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/** Building a formatter costs far more than using one, so each zone keeps its own. */
+function dayFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = dayFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    dayFormatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
 /**
  * Calendar day of an instant in the market timezone. A date-only input is
  * returned as written.
@@ -47,12 +64,7 @@ export function marketDayOfInstant(
     : trimmed;
   const time = Date.parse(iso);
   if (Number.isNaN(time)) return isoDayOf(trimmed);
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date(time));
+  const parts = dayFormatter(timeZone).formatToParts(new Date(time));
   const pick = (type: string): string => {
     const part = parts.find((p) => p.type === type);
     return part ? part.value : '';

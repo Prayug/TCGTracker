@@ -1,4 +1,6 @@
 import { pricing } from '@tcgtracker/shared';
+import { createEventLoopBreather } from '../utils/eventLoop';
+import { nativeSha256Hex } from '../utils/nativeSha256';
 import {
   loadOnePieceObservations,
   loadPokemonObservations,
@@ -92,7 +94,8 @@ export function resolveCardQuote(
       currency: query.currency ?? 'USD',
       snapshotId,
     },
-    loaded.observations
+    loaded.observations,
+    { sha256: nativeSha256Hex }
   );
   return {
     cardId: query.cardId,
@@ -149,11 +152,17 @@ export async function getCardQuotes(
     loadSnapshotId(),
     Promise.all(days.map((day) => loadFor(groups.get(day) as CardQuoteQuery[], day))),
   ]);
-  return queries.map((query, index) => {
+  // Resolving is all CPU. A long list lets other requests in between cards.
+  const breathe = createEventLoopBreather();
+  const quotes: Array<CardQuote | null> = [];
+  for (let index = 0; index < queries.length; index++) {
+    const query = queries[index];
     const loaded = loadedByDay[days.indexOf(dayOf(effective[index]))];
     const rows = loaded.get(`${query.game}\u0001${query.cardId}`);
-    return rows ? resolveCardQuote(query, rows, effective[index], snapshotId) : null;
-  });
+    quotes.push(rows ? resolveCardQuote(query, rows, effective[index], snapshotId) : null);
+    await breathe();
+  }
+  return quotes;
 }
 
 export async function getCardQuote(
