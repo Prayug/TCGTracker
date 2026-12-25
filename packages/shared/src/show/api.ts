@@ -104,7 +104,8 @@ export interface ShowOfferInput {
   note?: string | null;
 }
 
-export type ShowOfferStatus = 'draft' | 'declined' | 'accepted' | 'undone';
+/** `failed`: the offer was accepted but the vault refused the purchase. Make a new offer. */
+export type ShowOfferStatus = 'draft' | 'declined' | 'accepted' | 'undone' | 'failed';
 
 export interface ShowOffer {
   offerId: string;

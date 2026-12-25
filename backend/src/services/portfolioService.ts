@@ -693,6 +693,30 @@ export class PortfolioService {
     });
   }
 
+  /**
+   * Apply one group this server wrote itself, at the version the vault holds when its
+   * turn comes. A device sends the version it last saw, so that a change made since is
+   * reported instead of overwritten. The server has no older view to protect: reading
+   * the version in an earlier turn would only turn an unrelated write in between into
+   * a conflict that is then recorded under the group's id for good. The operations'
+   * own rules (enough copies left, an unused sale id) still apply.
+   */
+  async applyServerGroup(
+    userId: number,
+    mutation: Omit<VaultMutation, 'baseVersion'>
+  ): Promise<VaultMutationResult> {
+    return this.locked(async () => {
+      const session = await this.openSession(userId);
+      const result = await this.applyClientMutation(
+        session,
+        { ...mutation, baseVersion: session.version },
+        null
+      );
+      await this.flush(session);
+      return result;
+    });
+  }
+
   async getVaultStats(userId: number, game?: VaultGame): Promise<VaultStatsResponse> {
     const { version, lots } = await this.locked(async () => {
       const session = await this.openSession(userId);

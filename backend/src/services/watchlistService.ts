@@ -196,13 +196,16 @@ export class WatchlistService {
   }
 
   async upsert(userId: number, item: WatchlistSyncItem): Promise<WatchlistEntry> {
-    await exclusive(this.db, () => this.upsertRow(userId, item));
-    const row = await getDbRow<WatchlistEntry>(
-      this.db,
-      `SELECT * FROM user_watchlists
-       WHERE user_id = ? AND card_id = ? AND list_type = ? AND game = ?`,
-      [userId, watchlistRowKey(item), item.listType, item.game || 'pokemon']
-    );
+    // Read back in the same turn: a remove queued behind this write must not run in between.
+    const row = await exclusive(this.db, async () => {
+      await this.upsertRow(userId, item);
+      return getDbRow<WatchlistEntry>(
+        this.db,
+        `SELECT * FROM user_watchlists
+         WHERE user_id = ? AND card_id = ? AND list_type = ? AND game = ?`,
+        [userId, watchlistRowKey(item), item.listType, item.game || 'pokemon']
+      );
+    });
     if (!row) throw new Error('Failed to upsert watchlist item');
     return row;
   }

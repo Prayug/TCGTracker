@@ -162,6 +162,118 @@ function beforeFirstPlan(before: () => Promise<void>): {
   return { restore: () => spy.mockRestore(), ran: () => ran, result: () => held };
 }
 
+/**
+ * Run `work` once, just before or just after the first call of any of `methods`, so a
+ * whole second request lands between two steps of the first. `afterEach` removes the hook.
+ */
+function holdFirst(
+  target: object,
+  methods: string[],
+  when: 'before' | 'after',
+  work: () => Promise<unknown>
+): { ran: () => boolean } {
+  const host = target as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  let ran = false;
+  for (const method of methods) {
+    const original = host[method];
+    jest.spyOn(host, method).mockImplementation(async function (this: unknown, ...args) {
+      const isHeld = !ran;
+      ran = true;
+      if (isHeld && when === 'before') await work();
+      const result = await original.apply(this, args);
+      if (isHeld && when === 'after') await work();
+      return result;
+    });
+  }
+  return { ran: () => ran };
+}
+
+const offerPath = (offerId: string) => `/api/show/sessions/${SESSION}/offers/${offerId}`;
+
+const decline = (app: express.Express, user: TestUser, reason: string, offerId = 'o1') =>
+  request(app)
+    .post(`${offerPath(offerId)}/decline`)
+    .set(user.auth)
+    .send({ reason });
+
+/** Accept an offer whose cards need no choices. */
+const buy = (app: express.Express, user: TestUser, offerId: string) =>
+  request(app)
+    .post(`${offerPath(offerId)}/accept`)
+    .set(user.auth)
+    .send({ confirm: true, idempotencyKey: `${offerId}-key-1234` });
+
+const putOffer = (app: express.Express, user: TestUser, offerId: string, offer: object) =>
+  request(app).put(offerPath(offerId)).set(user.auth).send(offer);
+
+async function offerNow(app: express.Express, user: TestUser, offerId = 'o1') {
+  const res = await request(app).get(`/api/show/sessions/${SESSION}`).set(user.auth).expect(200);
+  return res.body.data.offers.find((offer: { offerId: string }) => offer.offerId === offerId);
+}
+
+async function summary(app: express.Express, user: TestUser) {
+  const res = await request(app)
+    .get(`/api/show/sessions/${SESSION}/summary`)
+    .set(user.auth)
+    .expect(200);
+  return res.body.data;
+}
+
+/** Two offers that each trade away one copy of the same lot. */
+async function seedTrades(w: World, app: express.Express, quantity: number) {
+  await seed(w, app);
+  const created = await w.vault.applyVaultMutations(w.alice.id, {
+    mutations: [
+      {
+        mutationId: 'm-spare',
+        deviceId: 'phone',
+        seq: 1,
+        baseVersion: 0,
+        ops: [
+          {
+            type: 'lot.create',
+            lot: {
+              lotId: 'lot-spare',
+              game: 'pokemon',
+              cardId: 'spare',
+              cardName: 'Spare card',
+              condition: 'Near Mint',
+              quantity,
+              cost: { state: 'known', unitCents: 1_200 },
+            },
+          },
+        ],
+      },
+    ],
+  });
+  expect(created.results[0].status).toBe('applied');
+  for (const [offerId, itemId] of [
+    ['t1', 'a'],
+    ['t2', 'b'],
+  ]) {
+    await putOffer(app, w.alice, offerId, {
+      itemIds: [itemId],
+      cashCents: 1_000,
+      tradeLines: [{ lotId: 'lot-spare', quantity: 1, creditCents: 2_000 }],
+    }).expect(200);
+  }
+}
+
+const wantForty = (w: World) =>
+  w.watchlist.upsert(w.alice.id, {
+    id: 'want-forty',
+    cardId: 'forty',
+    cardName: 'Card forty',
+    game: 'pokemon',
+    listType: 'wishlist',
+  });
+
+const wishlist = async (w: World) =>
+  (await w.watchlist.getForUser(w.alice.id, 'wishlist')).map((want) => want.card_id);
+
+const undoOf = (app: express.Express, user: TestUser, transactionId: string) =>
+  request(app).post(`/api/show/transactions/${transactionId}/undo`).set(user.auth);
+
 async function budgetLeft(app: express.Express, user: TestUser): Promise<number> {
   const res = await request(app).get(`/api/show/sessions/${SESSION}`).set(user.auth).expect(200);
   return res.body.data.budget.leftCents;
@@ -422,5 +534,251 @@ describe('Card Show Mode under concurrent and late requests', () => {
     // Unknown, expired and revoked links answer alike.
     expect(expired.body).toEqual(revoked.body);
     expect((await seller('x'.repeat(43)).expect(404)).body).toEqual(revoked.body);
+  });
+
+  it('refuses a decline when the offer is bought after the decline checked it', async () => {
+    const app = w.boot();
+    await seed(w, app);
+    let bought: request.Response | undefined;
+    const hold = holdFirst(ShowModeService.prototype, ['decided'], 'after', async () => {
+      bought = await accept(w.boot(), w.alice, 'one-key-1234');
+    });
+    const declined = await decline(app, w.alice, 'Too dear');
+    expect(hold.ran()).toBe(true);
+    expect(bought?.status).toBe(200);
+    expect(declined.status).toBe(409);
+    expect(declined.body.code).toBe('offer_already_decided');
+    expect(await offerNow(app, w.alice)).toMatchObject({ status: 'accepted', declineReason: null });
+    const day = await summary(app, w.alice);
+    expect(day.summary.declinedOffers).toBe(0);
+    expect(day.transactions).toHaveLength(1);
+  });
+
+  it('refuses a purchase when the offer is declined after the purchase read it', async () => {
+    const app = w.boot();
+    await seed(w, app);
+    let declined: request.Response | undefined;
+    const hold = beforeFirstPlan(async () => {
+      declined = await decline(w.boot(), w.alice, 'Too dear');
+    });
+    const bought = await accept(app, w.alice, 'one-key-1234');
+    expect(hold.ran()).toBe(true);
+    expect(declined?.status).toBe(200);
+    expect(bought.status).toBe(409);
+    expect(bought.body.code).toBe('offer_already_decided');
+    expect(await tableCount(w.db, 'show_transactions')).toBe(0);
+    expect(await liveShowLots(w, w.alice)).toHaveLength(0);
+    expect(await offerNow(app, w.alice)).toMatchObject({ status: 'declined' });
+    expect(await budgetLeft(app, w.alice)).toBe(30_000);
+  });
+
+  it('answers a decline sent twice at once alike and keeps the first reason', async () => {
+    const app = w.boot();
+    await seed(w, app);
+    let twin: request.Response | undefined;
+    holdFirst(ShowModeService.prototype, ['decided'], 'after', async () => {
+      twin = await decline(w.boot(), w.alice, 'First');
+    });
+    const late = await decline(app, w.alice, 'Second');
+    expect([twin?.status, late.status]).toEqual([200, 200]);
+    expect(late.body.data).toMatchObject({ status: 'declined', declineReason: 'First' });
+  });
+
+  it('asks before going over budget when another purchase spends it after the plan', async () => {
+    const app = w.boot();
+    await seed(w, app, w.alice, 15_000);
+    await putOffer(app, w.alice, 'o2', { itemIds: ['a'], cashCents: 9_000 }).expect(200);
+    let other: request.Response | undefined;
+    const hold = holdFirst(ShowModeService.prototype, ['plan'], 'after', async () => {
+      other = await buy(w.boot(), w.alice, 'o2');
+    });
+    const first = await accept(app, w.alice, 'one-key-1234');
+    expect(hold.ran()).toBe(true);
+    expect(other?.status).toBe(200);
+    expect(first.status).toBe(422);
+    expect(first.body.preview.status).toBe('over-budget');
+    expect(await tableCount(w.db, 'show_transactions')).toBe(1);
+    expect(await budgetLeft(app, w.alice)).toBe(6_000);
+  });
+
+  it('counts a purchase that is recorded but not in the vault yet against the budget', async () => {
+    const app = w.boot();
+    await seed(w, app, w.alice, 15_000);
+    await putOffer(app, w.alice, 'o2', { itemIds: ['a'], cashCents: 9_000 }).expect(200);
+    let other: request.Response | undefined;
+    const hold = holdFirst(ShowModeService.prototype, ['settle'], 'before', async () => {
+      other = await buy(w.boot(), w.alice, 'o2');
+    });
+    const first = await accept(app, w.alice, 'one-key-1234');
+    expect(hold.ran()).toBe(true);
+    expect(first.status).toBe(200);
+    expect(other?.status).toBe(422);
+    expect(other?.body.preview.status).toBe('over-budget');
+    expect(await budgetLeft(app, w.alice)).toBe(6_000);
+  });
+
+  it('records both purchases when they fit the budget, however they overlap', async () => {
+    const app = w.boot();
+    await seed(w, app);
+    await putOffer(app, w.alice, 'o2', { itemIds: ['a'], cashCents: 9_000 }).expect(200);
+    let other: request.Response | undefined;
+    holdFirst(ShowModeService.prototype, ['plan'], 'after', async () => {
+      other = await buy(w.boot(), w.alice, 'o2');
+    });
+    const first = await accept(app, w.alice, 'one-key-1234');
+    expect([first.status, other?.status]).toEqual([200, 200]);
+    expect(first.body.data.replayed).toBe(false);
+    expect(await budgetLeft(app, w.alice)).toBe(12_000);
+  });
+
+  it('sells two copies of one lot to two offers accepted at once', async () => {
+    const app = w.boot();
+    await seedTrades(w, app, 2);
+    let other: request.Response | undefined;
+    // The last step before the vault's own turn, whichever way the group is sent.
+    const hold = holdFirst(
+      PortfolioService.prototype,
+      ['applyVaultMutations', 'applyServerGroup'],
+      'before',
+      async () => {
+        other = await buy(w.boot(), w.alice, 't2');
+      }
+    );
+    const first = await buy(app, w.alice, 't1');
+    expect(hold.ran()).toBe(true);
+    expect([first.status, other?.status]).toEqual([200, 200]);
+    const { lots } = await w.vault.listVaultLots(w.alice.id, { includeDeleted: true });
+    const spare = lots.find((lot) => lot.lotId === 'lot-spare');
+    expect(spare).toMatchObject({ quantity: 0 });
+    expect(spare?.sales).toHaveLength(2);
+    expect(await liveShowLots(w, w.alice)).toHaveLength(2);
+  });
+
+  it('shows an offer as failed when its last copy was traded away first', async () => {
+    const app = w.boot();
+    await seedTrades(w, app, 1);
+    let other: request.Response | undefined;
+    holdFirst(
+      PortfolioService.prototype,
+      ['applyVaultMutations', 'applyServerGroup'],
+      'before',
+      async () => {
+        other = await buy(w.boot(), w.alice, 't2');
+      }
+    );
+    const first = await buy(app, w.alice, 't1');
+    expect(other?.status).toBe(200);
+    expect(first.status).toBe(409);
+    expect(first.body.code).toBe('vault_conflict');
+    expect(await offerNow(app, w.alice, 't1')).toMatchObject({ status: 'failed' });
+    expect(await offerNow(app, w.alice, 't2')).toMatchObject({ status: 'accepted' });
+    // Nothing of the refused purchase was kept, and it is not counted.
+    expect(await liveShowLots(w, w.alice)).toHaveLength(1);
+    expect(await budgetLeft(app, w.alice)).toBe(29_000);
+    expect((await summary(app, w.alice)).transactions).toHaveLength(1);
+  });
+
+  it.each([
+    ['bought', () => accept(w.boot(), w.alice, 'one-key-1234'), 'accepted'],
+    ['declined', () => decline(w.boot(), w.alice, 'Too dear'), 'declined'],
+  ])('refuses to rewrite an offer %s while the edit was being built', async (_, decide, status) => {
+    const app = w.boot();
+    await seed(w, app);
+    let decision: request.Response | undefined;
+    const hold = holdFirst(ShowModeService.prototype, ['stack'], 'after', async () => {
+      decision = await decide();
+    });
+    const edited = await putOffer(app, w.alice, 'o1', { itemIds: ['a'], cashCents: 100 });
+    expect(hold.ran()).toBe(true);
+    expect(decision?.status).toBe(200);
+    expect(edited.status).toBe(409);
+    expect(edited.body.code).toBe('offer_already_decided');
+    const kept = await offerNow(app, w.alice);
+    expect(kept).toMatchObject({ status, cashCents: 9_000 });
+    expect(kept.lines).toHaveLength(3);
+  });
+
+  it('keeps the wishlist entry when an undo runs inside the wishlist step', async () => {
+    const app = w.boot();
+    await seed(w, app);
+    await wantForty(w);
+    let undone: request.Response | undefined;
+    const hold = holdFirst(WatchlistService.prototype, ['remove'], 'before', async () => {
+      const { transactionId } = await offerNow(app, w.alice);
+      undone = await undoOf(w.boot(), w.alice, transactionId);
+    });
+    await accept(app, w.alice, 'undo-key-1234').expect(200);
+    expect(hold.ran()).toBe(true);
+    expect(undone?.body.data.status).toBe('undone');
+    expect(await wishlist(w)).toEqual(['forty']);
+  });
+
+  it('keeps the wishlist entry when the wishlist step runs inside an undo', async () => {
+    const app = w.boot();
+    await seed(w, app);
+    await wantForty(w);
+    // The undo starts once the vault holds the purchase, and is then held at its own vault
+    // step until the purchase has taken the entry off the wishlist and answered.
+    const service = ShowModeService.prototype as unknown as {
+      sendToVault(...args: unknown[]): Promise<unknown>;
+    };
+    const send = service.sendToVault;
+    let release = () => undefined as void;
+    const purchaseDone = new Promise<void>((resolve) => (release = resolve));
+    let undoing: Promise<request.Response> | undefined;
+    let calls = 0;
+    jest.spyOn(service, 'sendToVault').mockImplementation(async function (
+      this: unknown,
+      ...args: unknown[]
+    ) {
+      calls += 1;
+      if (calls === 2) {
+        undoAtVault();
+        await purchaseDone;
+        return send.apply(this, args);
+      }
+      const result = await send.apply(this, args);
+      const { transactionId } = await offerNow(app, w.alice);
+      const reached = new Promise<void>((resolve) => (undoAtVault = resolve));
+      undoing = undoOf(w.boot(), w.alice, transactionId).then((res) => res);
+      await reached;
+      return result;
+    });
+    let undoAtVault = () => undefined as void;
+    await accept(app, w.alice, 'undo-key-1234').expect(200);
+    expect(await wishlist(w)).toEqual([]);
+    release();
+    expect((await undoing)?.body.data.status).toBe('undone');
+    expect(calls).toBe(2);
+    expect(await wishlist(w)).toEqual(['forty']);
+  });
+
+  it('finishes the wishlist step on a retry when it failed the first time', async () => {
+    const app = w.boot();
+    await seed(w, app);
+    await wantForty(w);
+    jest.spyOn(WatchlistService.prototype, 'remove').mockRejectedValueOnce(new Error('disk fault'));
+    await accept(app, w.alice, 'one-key-1234').expect(500);
+    expect(await wishlist(w)).toEqual(['forty']);
+    await accept(app, w.alice, 'one-key-1234').expect(200);
+    expect(await wishlist(w)).toEqual([]);
+  });
+
+  it('makes no seller link for an offer declined while the link was being built', async () => {
+    const app = w.boot();
+    await seedTrades(w, app, 1);
+    let declined: request.Response | undefined;
+    const hold = holdFirst(ShowModeService.prototype, ['vaultLots'], 'after', async () => {
+      declined = await decline(w.boot(), w.alice, 'Too dear', 't1');
+    });
+    const shared = await request(app)
+      .post(`${offerPath('t1')}/share`)
+      .set(w.alice.auth)
+      .send({});
+    expect(hold.ran()).toBe(true);
+    expect(declined?.status).toBe(200);
+    expect(shared.status).toBe(409);
+    expect(shared.body.code).toBe('offer_already_decided');
+    expect(await tableCount(w.db, 'show_offer_shares')).toBe(0);
   });
 });
